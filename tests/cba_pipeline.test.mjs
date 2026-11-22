@@ -2,11 +2,13 @@ process.env.NODE_ENV = 'test';
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createCipheriv } from 'node:crypto';
 import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { CbaScraper } from '../src/scrapers/cba/CbaScraper.mjs';
 import { CbaHarvester } from '../src/scrapers/cba/harvesters/CbaHarvester.mjs';
+import { CbaClubCupClient, decryptClubCupResponse } from '../src/scrapers/cba/CbaClubCupClient.mjs';
 import {
 	parseCbaGame,
 	formatUpTime,
@@ -163,6 +165,32 @@ const DAY_FEED_GAMES = {
 		scheduleTime: '2026-10-10 15:00:00',
 		homeTeamScore: 88,
 		visitingTeamScore: 91
+	},
+	clubCup: {
+		scheduleId: '100099004',
+		homeTeamId: '29124',
+		visitingTeamId: '29129',
+		homeTeamName: '广东东阳光',
+		visitingTeamName: '辽宁本钢',
+		matchTypeId: 62,
+		scheduleTypeName: 'A组淘汰赛',
+		groupName: 'A组淘汰赛',
+		status: 4,
+		scheduleTime: '2026-11-10 19:35:00',
+		homeTeamScore: 98,
+		visitingTeamScore: 95
+	},
+	clubCupWithoutLabel: {
+		scheduleId: '100099005',
+		homeTeamId: '29124',
+		visitingTeamId: '29129',
+		homeTeamName: '广东东阳光',
+		visitingTeamName: '辽宁本钢',
+		matchTypeId: 62,
+		status: 4,
+		scheduleTime: '2026-11-22 19:35:00',
+		homeTeamScore: 98,
+		visitingTeamScore: 95
 	}
 };
 
@@ -206,7 +234,7 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 		assert.equal(harvester.buildDayUrl('2024-12-01'), '/schedules/day?day=2024-12-01&auto=0');
 	});
 
-	test('CbaHarvester.parseScheduleGame should parse in-scope games and reject exhibitions', () => {
+	test('CbaHarvester.parseScheduleGame should include Club Cup special events and reject unrelated exhibitions', () => {
 		const harvester = new CbaHarvester();
 
 		const finalGame = harvester.parseScheduleGame(DAY_FEED_GAMES.final, '2026');
@@ -230,13 +258,48 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 		assert.equal(scheduledGame.isFinal, false);
 		assert.equal(scheduledGame.homeScore, null);
 
-		// All-Star / tournament fixtures (matchTypeId outside 1/2) are out of scope.
+		// Non-Cup exhibitions / All-Star fixtures (matchTypeId outside 1/2) remain out of scope.
 		assert.equal(harvester.parseScheduleGame(DAY_FEED_GAMES.exhibition, '2026'), null);
+		const clubCupGame = harvester.parseScheduleGame(DAY_FEED_GAMES.clubCup, '2026');
+		assert.ok(clubCupGame);
+		assert.equal(clubCupGame.competitionId, 'cba_club_cup');
+		assert.equal(clubCupGame.eventName, 'CBA Club Cup');
+		assert.equal(clubCupGame.isSpecialEvent, true);
+		const clubCupWithoutLabel = harvester.parseScheduleGame(DAY_FEED_GAMES.clubCupWithoutLabel, '2026');
+		assert.equal(clubCupWithoutLabel?.competitionId, 'cba_club_cup', 'official Club Cup match type 62 is sufficient for classification');
 
 		// Malformed records never produce a game entry.
 		assert.equal(harvester.parseScheduleGame(null, '2026'), null);
 		assert.equal(harvester.parseScheduleGame('not-an-object', '2026'), null);
 		assert.equal(harvester.parseScheduleGame({ ...DAY_FEED_GAMES.final, scheduleId: '' }, '2026'), null);
+	});
+
+	test('CbaClubCupClient decrypts the official AES response wrapper', () => {
+		const key = Buffer.from('uVayqL4ONKjFbVzQ', 'utf8');
+		const cipher = createCipheriv('aes-128-ecb', key, null);
+		const encrypted = Buffer.concat([cipher.update(Buffer.from('{"ok":true}', 'utf8')), cipher.final()]).toString('base64');
+		assert.deepEqual(decryptClubCupResponse(encrypted), { ok: true });
+		assert.ok(new CbaClubCupClient());
+	});
+
+	test('CbaScraper routes Club Cup play-by-play requests to the dedicated Cup API', async () => {
+		const scraper = new CbaScraper();
+		scraper.bypassNetwork = false;
+		scraper.gameIndex = new Map([['100111742', {
+			scheduleId: '100111742', competitionId: 'cba_club_cup', eventName: 'CBA Club Cup', isSpecialEvent: true
+		}]]);
+		const endpoints = [];
+		scraper.clubCupClient.request = async (endpoint) => {
+			endpoints.push(endpoint);
+			if (endpoint.includes('schedule-eventses')) return { records: [{ type: 1 }] };
+			return { homePlayers: [], visitingPlayers: [] };
+		};
+		scraper.fetchTeamIds = async () => ({ homeTeamId: '29131', awayTeamId: '29118' });
+		const pbp = await scraper.fetchPbp('CBA2026_100111742');
+		assert.ok(endpoints.some(endpoint => endpoint.includes('schedule-eventses')));
+		assert.equal(pbp.competitionId, 'cba_club_cup');
+		assert.equal(pbp.eventName, 'CBA Club Cup');
+		assert.equal(pbp.isSpecialEvent, true);
 	});
 
 	test('CbaHarvester should month pre-filter the day walk and mark non-final fixtures as unplayed', async () => {
@@ -248,6 +311,7 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 
 		/** @type {string[]} */
 		const requestedUrls = [];
+		const cupRequestedUrls = [];
 		harvester.request = async (url) => {
 			requestedUrls.push(String(url));
 			if (url.includes('/schedules/month?')) {
@@ -271,26 +335,37 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 			}
 			return [];
 		};
+		harvester.clubCupClient.request = async (url) => {
+			cupRequestedUrls.push(String(url));
+			if (url.includes('/schedules/month?') && url.includes('year=2026&month=11')) {
+				return [{ scheduleNum: 8, scheduleTime: '2026-11-21 00:00:00' }];
+			}
+			if (url.includes('/schedules/day?day=2026-11-21')) return [DAY_FEED_GAMES.clubCup];
+			return [];
+		};
 
 		try {
 			const slugs = await harvester.getSeasonGameSlugs('2026');
-			assert.equal(slugs.length, 2, 'Both in-scope fixtures must be preserved');
+			assert.equal(slugs.length, 3, 'Regular fixtures and Cup fixtures from the separate API must be preserved');
 			assert.ok(slugs.some(s => s.endsWith('-CBA2026_100099001')));
 			assert.ok(slugs.some(s => s.endsWith('-CBA2026_100099002')));
+			assert.ok(slugs.some(s => s.endsWith('-CBA2026_100099004')));
 			assert.ok(!slugs.some(s => s.includes('100099003')), 'Exhibition games must be excluded');
 
 			// Final past game stays fetchable; non-final fixture is skipped.
 			assert.deepEqual([...harvester.unplayedGameIds], ['100099002']);
 			assert.equal(scraper.unplayedGameIds, harvester.unplayedGameIds, 'Scraper must receive the unplayed set');
 			assert.equal(scraper.gameIndex, harvester.gameIndex, 'Scraper must receive the game index');
-			assert.equal(harvester.gameIndex.size, 2);
+			assert.equal(harvester.gameIndex.size, 3);
 			assert.equal(harvester.gameIndex.get('100099001').homeScore, 98);
+			assert.equal(harvester.gameIndex.get('100099004').competitionId, 'cba_club_cup');
 
 			// 12 month pre-filter requests, but only game-hosting days are walked.
 			assert.equal(requestedUrls.filter(u => u.includes('/schedules/month?')).length, 12);
 			assert.equal(requestedUrls.filter(u => u.includes('/schedules/day?')).length, 2, 'Only game days may be walked');
 			assert.ok(!requestedUrls.some(u => u.includes('day=2026-12-02')), 'Zero-game days must never be walked');
 			assert.ok(requestedUrls.every(u => u.startsWith('/schedules/')), 'All requests must target schedule feeds');
+			assert.ok(cupRequestedUrls.some(u => u.includes('day=2026-11-21')), 'Cup-only schedule date must be read from the separate Cup API');
 		} finally {
 			process.env.NODE_ENV = originalNodeEnv;
 		}
@@ -568,6 +643,10 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 					gameId: 'CBA2024_90010',
 					season: year,
 					gameDate: '2024-12-05',
+					competitionId: 'cba_club_cup',
+					matchTypeId: 3,
+					eventName: 'CBA Club Cup',
+					isSpecialEvent: true,
 					homeTeam: {
 						teamId: '29124',
 						teamName: '广东东阳光',
@@ -600,6 +679,10 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 			const reconciled = await transformCBA(unitDir, year);
 			assert.equal(reconciled.teams.length, 2, 'The skeleton game must not produce team rows');
 			assert.equal(reconciled.players.length, 3, '2 players + 1 variance row');
+			assert.equal(reconciled.games[0].competition_id, 'cba_club_cup');
+			assert.equal(reconciled.games[0].event_type, 'special_event');
+			assert.equal(reconciled.games[0].event_name, 'CBA Club Cup');
+			assert.equal(reconciled.games[0].is_special_event, 1);
 
 			const varianceRow = reconciled.players.find(p => p.player_name === 'Team/Bench');
 			assert.ok(varianceRow);
@@ -645,8 +728,17 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 		assert.equal(transformed.players.length, 9, '3 + 2 + 2 + 2 mock players, no variance rows');
 		assert.equal(transformed.teams.length, 4, 'One team row per game side');
 		assert.equal(transformed.competitions[0].id, 'cba');
+		assert.ok(transformed.competitions.some(competition => competition.id === 'cba_club_cup' && competition.type === 'special_event'));
 		assert.equal(transformed.catalog_teams.length, 4);
 		assert.equal(transformed.games.length, 2);
+		transformed.games.push({
+			...transformed.games[0],
+			id: 'CBA2024_CLUB_CUP_TEST',
+			competition_id: 'cba_club_cup',
+			event_type: 'special_event',
+			event_name: 'CBA Club Cup',
+			is_special_event: 1
+		});
 
 		const humingxuan = transformed.players.find(p => p.game_id === 'CBA2024_20001' && p.player_id === '90001');
 		assert.ok(humingxuan);
@@ -717,13 +809,20 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 			assert.ok(teamStats.some(t => t.team_id === 'zhejiang-golden-bulls' && t.pts === 78));
 			assert.ok(teamStats.some(t => t.team_id === 'xinjiang-flying-tigers' && t.pts === 85));
 			assert.equal(db.prepare('SELECT COUNT(*) AS n FROM competitions WHERE id = ?').get('cba').n, 1);
+			assert.equal(db.prepare('SELECT COUNT(*) AS n FROM competitions WHERE id = ?').get('cba_club_cup').n, 1);
 			assert.equal(db.prepare('SELECT COUNT(*) AS n FROM teams').get().n, 4);
 			assert.ok(db.prepare('SELECT COUNT(*) AS n FROM team_aliases').get().n >= 4);
 			assert.ok(db.prepare('SELECT COUNT(*) AS n FROM players').get().n >= 5);
-			assert.equal(db.prepare('SELECT COUNT(*) AS n FROM games').get().n, 2);
+			assert.equal(db.prepare('SELECT COUNT(*) AS n FROM games').get().n, 3);
 			const catalogGame = db.prepare('SELECT * FROM games WHERE id = ?').get('CBA2024_20001');
 			assert.equal(catalogGame.game_date, '2024-12-01');
 			assert.equal(catalogGame.home_team_id, 'guangdong-tigers');
+			assert.equal(catalogGame.event_type, 'league_game');
+			assert.equal(catalogGame.is_special_event, 0);
+			const cupGame = db.prepare('SELECT * FROM games WHERE id = ?').get('CBA2024_CLUB_CUP_TEST');
+			assert.equal(cupGame.competition_id, 'cba_club_cup');
+			assert.equal(cupGame.event_name, 'CBA Club Cup');
+			assert.equal(cupGame.is_special_event, 1);
 
 			// CBA must stay in its own database: no rows may carry another league key.
 			const strayRows = db.prepare("SELECT COUNT(*) AS n FROM player_game_stats WHERE game_id LIKE 'CBA%' AND league != 'cba'").get();

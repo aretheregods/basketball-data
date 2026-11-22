@@ -38,6 +38,10 @@ export const CBA_STATUS = Object.freeze({
  * @property {number|null} [homeScore] - Official home score (null before the game is final)
  * @property {number|null} [awayScore] - Official visiting score (null before the game is final)
  * @property {string} [gameDate] - Scheduled calendar date (`YYYY-MM-DD`)
+ * @property {number} [matchTypeId] - Official schedule match type
+ * @property {string} [competitionId] - Competition catalog key
+ * @property {string} [eventName] - Special event name, when applicable
+ * @property {boolean} [isSpecialEvent] - Whether this is an in-season special event
  */
 
 /**
@@ -85,6 +89,10 @@ export function createUnplayedSkeleton(gameId, season, meta = null) {
 		gameId,
 		season,
 		gameDate: (known && known.gameDate) || '',
+		competitionId: known?.competitionId || 'cba',
+		matchTypeId: known?.matchTypeId ?? null,
+		eventName: known?.eventName || null,
+		isSpecialEvent: Boolean(known?.isSpecialEvent),
 		homeTeam: {
 			teamId: (known && String(known.homeTeamId ?? '')) || '',
 			teamName: (known && known.homeTeamName) || 'Unplayed',
@@ -184,6 +192,10 @@ export function parseCbaGame(payload, gameId, season, meta = null) {
 		gameId,
 		season,
 		gameDate: (known && known.gameDate) || '',
+		competitionId: known?.competitionId || 'cba',
+		matchTypeId: known?.matchTypeId ?? null,
+		eventName: known?.eventName || null,
+		isSpecialEvent: Boolean(known?.isSpecialEvent),
 		homeTeam: {
 			teamId: metadataHasHome ? String(known.homeTeamId ?? '') : '',
 			teamName: homeTeamName,

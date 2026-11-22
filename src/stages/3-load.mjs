@@ -531,6 +531,10 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 					for (const alias of data.team_aliases || []) aliasStmt.run(alias.alias, alias.team_id);
 					const playerStmt = db.prepare(`INSERT OR REPLACE INTO players (id, canonical_name, normalized_name) VALUES (?, ?, ?)`);
 					for (const player of data.catalog_players || []) playerStmt.run(player.id, player.canonical_name, player.normalized_name);
+					if (league.toLowerCase() === 'cba') {
+						const catalogCompetitionStmt = db.prepare(`INSERT OR REPLACE INTO competitions (id, name, type) VALUES (?, ?, ?)`);
+						for (const competition of data.competitions || []) catalogCompetitionStmt.run(competition.id, competition.name, competition.type);
+					}
 				}
 				const seenTeams = new Set();
 				for (const team of (['bleague', 'cba', 'nbl'].includes(league.toLowerCase()) ? [] : teams)) {
@@ -540,8 +544,8 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 					teamStmt.run(id, team.team_name, 'US', 'nba');
 				}
 				if (Array.isArray(games)) {
-					const gameStmt = db.prepare(`INSERT OR REPLACE INTO games (id, competition_id, season_id, game_date, home_team_id, away_team_id, home_score, away_score) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
-					for (const game of games) gameStmt.run(game.id, game.competition_id, game.season_id, game.game_date, game.home_team_id, game.away_team_id, game.home_score, game.away_score);
+					const gameStmt = db.prepare(`INSERT OR REPLACE INTO games (id, competition_id, season_id, game_date, home_team_id, away_team_id, home_score, away_score, event_type, event_name, is_special_event) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+					for (const game of games) gameStmt.run(game.id, game.competition_id, game.season_id, game.game_date, game.home_team_id, game.away_team_id, game.home_score, game.away_score, game.event_type || 'league_game', game.event_name ?? null, game.is_special_event ? 1 : 0);
 				}
 			}
 		}

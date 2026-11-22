@@ -1,0 +1,14 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CBA Club Cup month schedule",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": ["scheduleNum", "scheduleTime"],
+    "properties": {
+      "scheduleNum": { "type": ["integer", "null"] },
+      "scheduleTime": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$" }
+    },
+    "additionalProperties": true
+  }
+}

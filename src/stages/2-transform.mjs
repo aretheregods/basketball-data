@@ -113,7 +113,7 @@ export async function transformStage(league, year, options = {}) {
 			transformFn = (gameId, rawData) => transformBLeaguePbp(gameId, rawData, `BLEAGUE${year}`);
 		} else if (league.toLowerCase().startsWith('cba')) {
 			const { transformCbaPbp } = await import('../scrapers/cba/pbp/CbaPbpTransformer.mjs');
-			transformFn = (gameId, rawData) => transformCbaPbp(gameId, rawData, `CBA${year}`);
+			transformFn = (gameId, rawData) => transformCbaPbp(gameId, rawData, rawData?.competitionId === 'cba_club_cup' ? 'cba_club_cup' : `CBA${year}`);
 		} else if (league.toLowerCase().startsWith('europe')) {
 			const { transformEuroleaguePbp } = await import('../scrapers/europe/pbp/EuroleaguePbpTransformer.mjs');
 			const { transformAcbPbp } = await import('../scrapers/europe/pbp/AcbPbpTransformer.mjs');

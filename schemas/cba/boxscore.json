@@ -7,6 +7,10 @@
     "gameId": { "type": "string" },
     "season": { "type": "string" },
     "gameDate": { "type": "string" },
+    "competitionId": { "type": "string", "enum": ["cba", "cba_club_cup"] },
+    "matchTypeId": { "type": ["integer", "null"] },
+    "eventName": { "type": ["string", "null"] },
+    "isSpecialEvent": { "type": "boolean" },
     "homeTeam": {
       "type": "object",
       "properties": {

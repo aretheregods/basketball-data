@@ -2,6 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { HTTPClient } from '#utils';
 import { CbaHarvester } from './harvesters/CbaHarvester.mjs';
+import { CbaClubCupClient } from './CbaClubCupClient.mjs';
 import { parseCbaGame, createUnplayedSkeleton } from './parsers/CbaParser.mjs';
 
 /**
@@ -9,6 +10,17 @@ import { parseCbaGame, createUnplayedSkeleton } from './parsers/CbaParser.mjs';
  * @type {string}
  */
 const CBA_API_BASE = 'https://data-server.cbaleague.com/api';
+
+/**
+ * @description Identifies Club Cup records from the official match type or event labels.
+ * @param {Record<string, any>} source - Schedule or base-info record
+ * @returns {boolean} Whether the record belongs to the CBA Club Cup
+ */
+function isCbaClubCupRecord(source) {
+	const name = [source.competitionName, source.competition_name, source.competition, source.matchTypeName, source.match_type_name, source.matchType, source.scheduleTypeName, source.groupName, source.gameTypeName, source.game_type_name, source.tournamentName, source.tournament_name, source.eventName, source.event_name, source.matchName, source.match_name, source.seriesName, source.roundName, source.round_name, source.roundDesc, source.round_desc, source.title, source.name]
+		.filter(value => value !== null && value !== undefined).join(' ');
+	return Number(source.matchTypeId) === 62 || /俱乐部杯|club\s*cup/i.test(name);
+}
 
 /**
  * @description Parsed components of a unified CBA game identifier.
@@ -100,6 +112,8 @@ export class CbaScraper extends HTTPClient {
 		super(CBA_API_BASE, { 'isEncrypt': 'no', 'content-type': 'application/json' });
 		this.options = options;
 		this.harvester = new CbaHarvester(this);
+		/** @type {CbaClubCupClient} Official Club Cup box score and play-by-play client */
+		this.clubCupClient = this.harvester.clubCupClient;
 		this.gameSlugs = [];
 		/** @type {Set<string>} Schedule IDs of fixtures that have not reached a final state */
 		this.unplayedGameIds = new Set();
@@ -171,7 +185,8 @@ export class CbaScraper extends HTTPClient {
 	 */
 	async fetchBoxPayload(scheduleId) {
 		try {
-			const payload = await super.request('/player-match-datas/data-count', {
+			const client = this.getGameApiClient(scheduleId);
+			const payload = await client.request('/player-match-datas/data-count', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({ scheduleId: String(scheduleId) })
@@ -181,6 +196,16 @@ export class CbaScraper extends HTTPClient {
 			console.warn(`⚠️ [CbaScraper] data-count fetch failed for ${scheduleId}: ${error.message}`);
 			return null;
 		}
+	}
+
+	/**
+	 * @description Selects the official API host associated with a harvested game.
+	 * @param {string|number} scheduleId - Official CBA schedule ID
+	 * @returns {HTTPClient|CbaClubCupClient} API client for the game
+	 */
+	getGameApiClient(scheduleId) {
+		const game = this.gameIndex instanceof Map ? this.gameIndex.get(String(scheduleId)) : null;
+		return game?.competitionId === 'cba_club_cup' ? this.clubCupClient : this;
 	}
 
 	/**
@@ -207,11 +232,16 @@ export class CbaScraper extends HTTPClient {
 			awayTeamName: '',
 			homeScore: null,
 			awayScore: null,
-			gameDate: ''
+			gameDate: '',
+			matchTypeId: null,
+			competitionId: 'cba',
+			eventName: null,
+			isSpecialEvent: false
 		};
 
+		const apiClient = this.getGameApiClient(key);
 		try {
-			const info = await super.request(`/team-match-datas/getMatchDataReport/baseInfo/${key}`, {}, 1, 500);
+			const info = await apiClient.request(`/team-match-datas/getMatchDataReport/baseInfo/${key}`, {}, 1, 500);
 			if (info && typeof info === 'object') {
 				meta.homeTeamId = String(info.hostTeamId ?? '');
 				meta.awayTeamId = String(info.guestTeamId ?? '');
@@ -220,6 +250,10 @@ export class CbaScraper extends HTTPClient {
 				meta.homeScore = info.hostScore ?? null;
 				meta.awayScore = info.guestScore ?? null;
 				meta.gameDate = String(info.scheduleTime ?? '').slice(0, 10);
+				meta.matchTypeId = Number.isFinite(Number(info.matchTypeId)) ? Number(info.matchTypeId) : null;
+				meta.isSpecialEvent = isCbaClubCupRecord(info);
+				meta.competitionId = meta.isSpecialEvent ? 'cba_club_cup' : 'cba';
+				meta.eventName = meta.isSpecialEvent ? 'CBA Club Cup' : null;
 			}
 		} catch (error) {
 			console.warn(`⚠️ [CbaScraper] baseInfo lookup failed for ${key}: ${error.message}`);
@@ -228,12 +262,16 @@ export class CbaScraper extends HTTPClient {
 		// Without a harvest-time index the final-state gate comes from the day feed.
 		if (meta.gameDate) {
 			try {
-				const dayGames = await super.request(`/schedules/day?day=${meta.gameDate}&auto=0`, {}, 1, 500);
+				const dayGames = await apiClient.request(`/schedules/day?day=${meta.gameDate}&auto=0`, {}, 1, 500);
 				const found = Array.isArray(dayGames)
 					? dayGames.find(game => game && String(game.scheduleId) === key)
 					: null;
 				if (found && found.status !== null && found.status !== undefined) {
 					meta.status = Number(found.status);
+					meta.matchTypeId = Number.isFinite(Number(found.matchTypeId)) ? Number(found.matchTypeId) : meta.matchTypeId;
+					meta.isSpecialEvent = isCbaClubCupRecord(found);
+					meta.competitionId = meta.isSpecialEvent ? 'cba_club_cup' : 'cba';
+					meta.eventName = meta.isSpecialEvent ? 'CBA Club Cup' : null;
 				}
 			} catch (error) {
 				console.warn(`⚠️ [CbaScraper] Day status lookup failed for ${key}: ${error.message}`);
@@ -345,7 +383,7 @@ export class CbaScraper extends HTTPClient {
 		}
 
 		try {
-			const roster = await super.request(`/schedules/getPlayersByScheduleId/${scheduleKey}`, {}, 1, 500);
+			const roster = await this.getGameApiClient(scheduleKey).request(`/schedules/getPlayersByScheduleId/${scheduleKey}`, {}, 1, 500);
 			const host = Array.isArray(roster?.hostPlayers) ? roster.hostPlayers : [];
 			const guest = Array.isArray(roster?.guestPlayers) ? roster.guestPlayers : [];
 			return {
@@ -372,6 +410,8 @@ export class CbaScraper extends HTTPClient {
 	 */
 	async fetchPbp(gameId, year = null) {
 		const { scheduleKey } = this.parseGameId(gameId);
+		const scheduleMeta = this.gameIndex instanceof Map ? this.gameIndex.get(scheduleKey) : null;
+		const apiClient = scheduleMeta?.competitionId === 'cba_club_cup' ? this.clubCupClient : this;
 
 		// Test mode bypasses the network entirely.
 		if (this.bypassNetwork) {
@@ -385,7 +425,7 @@ export class CbaScraper extends HTTPClient {
 		// 1. Event rows: one request returns the entire game.
 		let eventPage;
 		try {
-			eventPage = await super.request('/schedule-eventses/filterPage?startNum=0', {
+			eventPage = await apiClient.request('/schedule-eventses/filterPage?startNum=0', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({ scheduleId: scheduleKey, quarterNum: null })
@@ -401,7 +441,7 @@ export class CbaScraper extends HTTPClient {
 		/** @type {Array<{playerId: string, cnAlias: string, gameStart: number, side: 'home'|'away'}>} */
 		let players = [];
 		try {
-			const other = await super.request('/player-match-datas/schedule-other-data', {
+			const other = await apiClient.request('/player-match-datas/schedule-other-data', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({ scheduleId: scheduleKey })
@@ -429,7 +469,16 @@ export class CbaScraper extends HTTPClient {
 			console.warn(`⚠️ [CbaScraper] Play-by-play feed for ${gameId} returned 0 rows. Returning empty play-by-play.`);
 		}
 
-		return { scheduleId: scheduleKey, homeTeamId, awayTeamId, players, events };
+		return {
+			scheduleId: scheduleKey,
+			homeTeamId,
+			awayTeamId,
+			competitionId: scheduleMeta?.competitionId || 'cba',
+			eventName: scheduleMeta?.eventName || null,
+			isSpecialEvent: Boolean(scheduleMeta?.isSpecialEvent),
+			players,
+			events
+		};
 	}
 
 	/**

@@ -1,0 +1,26 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CBA Club Cup day schedule",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": ["scheduleId", "matchTypeId", "status", "scheduleTime", "homeTeamId", "visitingTeamId", "homeTeamName", "visitingTeamName"],
+    "properties": {
+      "scheduleId": { "type": ["integer", "string"] },
+      "matchTypeId": { "const": 62 },
+      "status": { "type": "integer" },
+      "scheduleTime": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$" },
+      "homeTeamId": { "type": ["integer", "string"] },
+      "visitingTeamId": { "type": ["integer", "string"] },
+      "homeTeamName": { "type": "string" },
+      "visitingTeamName": { "type": "string" },
+      "homeTeamScore": { "type": ["integer", "null"] },
+      "visitingTeamScore": { "type": ["integer", "null"] },
+      "scheduleTypeName": { "type": "string" },
+      "groupName": { "type": "string" },
+      "isReport": { "type": ["integer", "null"] },
+      "isEvents": { "type": ["integer", "null"] }
+    },
+    "additionalProperties": true
+  }
+}

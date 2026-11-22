@@ -1,0 +1,12 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CBA Club Cup player roster response",
+  "type": "object",
+  "properties": {
+    "hostPlayers": { "type": "array", "items": { "type": "object" } },
+    "guestPlayers": { "type": "array", "items": { "type": "object" } },
+    "homePlayers": { "type": "array", "items": { "type": "object" } },
+    "visitingPlayers": { "type": "array", "items": { "type": "object" } }
+  },
+  "additionalProperties": true
+}

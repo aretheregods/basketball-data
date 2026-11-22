@@ -1,4 +1,5 @@
 import { HTTPClient } from '#utils';
+import { CbaClubCupClient } from '../CbaClubCupClient.mjs';
 
 /**
  * @description A single CBA schedule entry discovered from the official day feed.
@@ -12,7 +13,11 @@ import { HTTPClient } from '#utils';
  * @property {number|null} visitingScore - Official visiting score (null before the game is final)
  * @property {string} gameDate - Scheduled calendar date in `YYYY-MM-DD`
  * @property {number} status - Game status (1 scheduled, 2 live, 4 final)
- * @property {number} matchTypeId - Match type (1 regular season, 2 playoffs)
+ * @property {number} matchTypeId - Official schedule match type
+ * @property {string} matchTypeName - Official schedule type or tournament label
+ * @property {string} competitionId - Competition catalog key (`cba` or `cba_club_cup`)
+ * @property {string|null} eventName - Special event name, when applicable
+ * @property {boolean} isSpecialEvent - Whether this is an in-season special event
  * @property {boolean} isFinal - True when the feed reports a final state (status 4)
  * @property {string} slug - Unified game slug (`{home}-vs-{away}-CBA{year}_{scheduleId}`)
  */
@@ -30,8 +35,8 @@ const DAY_REQUEST_DELAY_MS = 100;
 const FIRST_SUPPORTED_SEASON = 2015;
 
 /**
- * @description Match type IDs collected by this pipeline (regular season and playoffs only;
- * All-Star games, tournaments and other exhibition fixtures are excluded).
+ * @description Regular-season and playoff match types. Explicitly identified CBA Club Cup games
+ * are included separately; other tournament/exhibition and All-Star fixtures remain excluded.
  * @type {Set<number>}
  */
 const COLLECTED_MATCH_TYPES = new Set([1, 2]);
@@ -52,6 +57,8 @@ export class CbaHarvester extends HTTPClient {
 	constructor(scraperInstance) {
 		super('https://data-server.cbaleague.com/api', { 'isEncrypt': 'no' });
 		this.scraper = scraperInstance;
+		/** @type {CbaClubCupClient} Separate official API for Club Cup schedules */
+		this.clubCupClient = new CbaClubCupClient();
 		/** @type {Set<string>} Schedule IDs of fixtures that have not reached a final state */
 		this.unplayedGameIds = new Set();
 		/** @type {Map<string, CbaScheduleGame>} Schedule ID -> harvested game metadata */
@@ -85,8 +92,7 @@ export class CbaHarvester extends HTTPClient {
 
 	/**
 	 * @description Parses one raw day-feed game record into a structured schedule entry.
-	 * Non-regular-season/playoff fixtures (matchTypeId outside 1/2) are rejected here so All-Star
-	 * and tournament games never enter the harvest.
+	 * Regular-season and playoff games plus official Club Cup matchTypeId 62 enter the harvest.
 	 * @param {any} raw - Raw game record from `/schedules/day`
 	 * @param {string|number} seasonYear - Season start year used to build the unified slug
 	 * @returns {CbaScheduleGame|null} Parsed game, or null when the record is not an in-scope game
@@ -95,7 +101,11 @@ export class CbaHarvester extends HTTPClient {
 		if (!raw || typeof raw !== 'object') {
 			return null;
 		}
-		if (!COLLECTED_MATCH_TYPES.has(Number(raw.matchTypeId))) {
+		const typeText = [raw.competitionName, raw.competition_name, raw.competition, raw.matchTypeName, raw.match_type_name, raw.matchType, raw.scheduleTypeName, raw.groupName, raw.gameTypeName, raw.game_type_name, raw.tournamentName, raw.tournament_name, raw.eventName, raw.event_name, raw.matchName, raw.match_name, raw.seriesName, raw.roundName, raw.round_name, raw.roundDesc, raw.round_desc, raw.title, raw.name]
+			.filter(value => value !== null && value !== undefined).join(' ');
+		const scheduleDate = String(raw.scheduleTime ?? '').slice(0, 10);
+		const isClubCup = Number(raw.matchTypeId) === 62 || /俱乐部杯|club\s*cup/i.test(typeText);
+		if (!COLLECTED_MATCH_TYPES.has(Number(raw.matchTypeId)) && !isClubCup) {
 			return null;
 		}
 		const scheduleId = String(raw.scheduleId ?? '').trim();
@@ -105,7 +115,7 @@ export class CbaHarvester extends HTTPClient {
 		const homeTeamName = String(raw.homeTeamName ?? '').trim();
 		const visitingTeamName = String(raw.visitingTeamName ?? '').trim();
 		const status = Number(raw.status);
-		const gameDate = String(raw.scheduleTime ?? '').slice(0, 10);
+		const gameDate = scheduleDate;
 
 		return {
 			scheduleId,
@@ -118,6 +128,10 @@ export class CbaHarvester extends HTTPClient {
 			gameDate,
 			status: Number.isFinite(status) ? status : null,
 			matchTypeId: Number(raw.matchTypeId),
+			competitionId: isClubCup ? 'cba_club_cup' : 'cba',
+			eventName: isClubCup ? 'CBA Club Cup' : null,
+			isSpecialEvent: isClubCup,
+			matchTypeName: typeText.trim(),
 			isFinal: status === 4,
 			slug: `${homeTeamName}-vs-${visitingTeamName}-CBA${seasonYear}_${scheduleId}`
 		};
@@ -211,6 +225,35 @@ export class CbaHarvester extends HTTPClient {
 				if (this.requestDelayMs > 0) {
 					await new Promise(resolve => setTimeout(resolve, this.requestDelayMs));
 				}
+			}
+
+			// The Club Cup is served from a separate API host and uses matchTypeId 62.
+			// Its month feed includes zero-game dates, so only days with a positive count
+			// need to be walked.
+			try {
+				const monthRows = await this.clubCupClient.request(this.buildMonthUrl(calendarYear, month), {}, 1, 500);
+				requestCount += 1;
+				const cupDays = [...new Set((Array.isArray(monthRows) ? monthRows : [])
+					.filter(row => Number(row?.scheduleNum) > 0)
+					.map(row => String(row.scheduleTime ?? '').slice(0, 10))
+					.filter(day => /^\d{4}-\d{2}-\d{2}$/.test(day)))].sort();
+				for (const day of cupDays) {
+					try {
+						const dayGames = await this.clubCupClient.request(this.buildDayUrl(day), {}, 1, 500);
+						requestCount += 1;
+						for (const raw of Array.isArray(dayGames) ? dayGames : []) {
+							const game = this.parseScheduleGame(raw, seasonStart);
+							if (game && game.competitionId === 'cba_club_cup' && !discovered.has(game.scheduleId)) {
+								discovered.set(game.scheduleId, game);
+							}
+						}
+					} catch (error) {
+						console.warn(`⚠️ [CbaHarvester] Club Cup day schedule fetch failed for ${day}: ${error.message}`);
+					}
+					if (this.requestDelayMs > 0) await new Promise(resolve => setTimeout(resolve, this.requestDelayMs));
+				}
+			} catch (error) {
+				console.warn(`⚠️ [CbaHarvester] Club Cup month schedule fetch failed for ${month}/${calendarYear}: ${error.message}`);
 			}
 
 			console.log(`📅 [CbaHarvester] Scanned ${month}/${calendarYear}: ${discovered.size} unique CBA games discovered so far.`);

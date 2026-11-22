@@ -44,9 +44,16 @@ export function up(db, leagueId = '') {
 			home_team_id TEXT NOT NULL REFERENCES teams(id),
 			away_team_id TEXT NOT NULL REFERENCES teams(id),
 			home_score INTEGER,
-			away_score INTEGER
+			away_score INTEGER,
+			event_type TEXT NOT NULL DEFAULT 'league_game',
+			event_name TEXT,
+			is_special_event INTEGER NOT NULL DEFAULT 0
 		);
 	`);
+	const gameColumns = db.prepare('PRAGMA table_info(games)').all();
+	if (!gameColumns.some(column => column.name === 'event_type')) db.exec("ALTER TABLE games ADD COLUMN event_type TEXT NOT NULL DEFAULT 'league_game'");
+	if (!gameColumns.some(column => column.name === 'event_name')) db.exec('ALTER TABLE games ADD COLUMN event_name TEXT');
+	if (!gameColumns.some(column => column.name === 'is_special_event')) db.exec('ALTER TABLE games ADD COLUMN is_special_event INTEGER NOT NULL DEFAULT 0');
 }
 
 /**

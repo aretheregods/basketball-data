@@ -98,7 +98,10 @@ export async function transformCBA(rawDir, year) {
 	const allPlayers = [];
 	/** @type {Record<string, any>[]} */
 	const allTeams = [];
-	const competitions = [{ id: 'cba', name: 'Chinese Basketball Association', type: 'league' }];
+	const competitions = [
+		{ id: 'cba', name: 'Chinese Basketball Association', type: 'league' },
+		{ id: 'cba_club_cup', name: 'CBA Club Cup', type: 'special_event' }
+	];
 	const catalogTeams = new Map();
 	const teamAliases = new Map();
 	const catalogPlayers = new Map();
@@ -175,9 +178,12 @@ export async function transformCBA(rawDir, year) {
 				}
 			}
 			if (mappedHomeId && mappedAwayId && rawData.gameDate) games.push({
-				id: gameId, competition_id: 'cba', season_id: String(rawData.season || year), game_date: String(rawData.gameDate).slice(0, 10),
+				id: gameId, competition_id: rawData.competitionId === 'cba_club_cup' ? 'cba_club_cup' : 'cba', season_id: String(rawData.season || year), game_date: String(rawData.gameDate).slice(0, 10),
 				home_team_id: mappedHomeId, away_team_id: mappedAwayId,
-				home_score: Number.isFinite(homeScore) ? homeScore : null, away_score: Number.isFinite(awayScore) ? awayScore : null
+				home_score: Number.isFinite(homeScore) ? homeScore : null, away_score: Number.isFinite(awayScore) ? awayScore : null,
+				event_type: rawData.isSpecialEvent ? 'special_event' : 'league_game',
+				event_name: rawData.isSpecialEvent ? (rawData.eventName || 'CBA Club Cup') : null,
+				is_special_event: rawData.isSpecialEvent ? 1 : 0
 			});
 
 			const processCbaTeam = (teamObj, otherScore) => {
