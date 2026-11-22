@@ -328,6 +328,111 @@ export class CbaScraper extends HTTPClient {
 	}
 
 	/**
+	 * @description Resolves the home/away team IDs for a schedule ID. The harvest-time
+	 * `gameIndex` is authoritative and costs zero requests; standalone runs without a harvest
+	 * fall back to the roster endpoint (`getPlayersByScheduleId`), whose `hostPlayers` /
+	 * `guestPlayers` arrays each carry the side's `teamCbaId`.
+	 * @param {string} scheduleKey - Official CBA schedule ID
+	 * @returns {Promise<{homeTeamId: string|null, awayTeamId: string|null}>} Team IDs (null when unresolvable)
+	 */
+	async fetchTeamIds(scheduleKey) {
+		const indexed = (this.gameIndex instanceof Map) ? this.gameIndex.get(String(scheduleKey)) : null;
+		if (indexed && (indexed.homeTeamId || indexed.visitingTeamId)) {
+			return {
+				homeTeamId: indexed.homeTeamId ? String(indexed.homeTeamId) : null,
+				awayTeamId: indexed.visitingTeamId ? String(indexed.visitingTeamId) : null
+			};
+		}
+
+		try {
+			const roster = await super.request(`/schedules/getPlayersByScheduleId/${scheduleKey}`, {}, 1, 500);
+			const host = Array.isArray(roster?.hostPlayers) ? roster.hostPlayers : [];
+			const guest = Array.isArray(roster?.guestPlayers) ? roster.guestPlayers : [];
+			return {
+				homeTeamId: host[0]?.teamCbaId !== undefined && host[0]?.teamCbaId !== null ? String(host[0].teamCbaId) : null,
+				awayTeamId: guest[0]?.teamCbaId !== undefined && guest[0]?.teamCbaId !== null ? String(guest[0].teamCbaId) : null
+			};
+		} catch (error) {
+			console.warn(`⚠️ [CbaScraper] Roster lookup failed for ${scheduleKey}: ${error.message}`);
+			return { homeTeamId: null, awayTeamId: null };
+		}
+	}
+
+	/**
+	 * @description Resolves the normalized play-by-play payload for a game ID.
+	 * Order: mock (test mode) -> `schedule-eventses/filterPage` (whole game via
+	 * `quarterNum: null`) -> `schedule-other-data` (roster with `gameStart` starters) ->
+	 * team IDs from the harvest index (roster fallback). Fixtures without recorded
+	 * play-by-play (pre-2017 seasons) normalize to an empty `events` array so the extract
+	 * stage logs its "0 PBP actions" skip instead of failing schema validation.
+	 * @param {string} gameId - Unified game identifier (e.g. `CBA2024_100110655`)
+	 * @param {string|number} [year] - Season start year, kept for extractor API parity
+	 * @returns {Promise<Object>} Payload containing `events` and `players`
+	 * @throws {Error} When no schedule key can be derived or the events feed transport fails
+	 */
+	async fetchPbp(gameId, year = null) {
+		const { scheduleKey } = this.parseGameId(gameId);
+
+		// Test mode bypasses the network entirely.
+		if (this.bypassNetwork) {
+			return this.getMockPbpPayload(gameId);
+		}
+
+		if (!scheduleKey) {
+			throw new Error(`Unable to derive a CBA schedule key from game ID ${gameId}.`);
+		}
+
+		// 1. Event rows: one request returns the entire game.
+		let eventPage;
+		try {
+			eventPage = await super.request('/schedule-eventses/filterPage?startNum=0', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ scheduleId: scheduleKey, quarterNum: null })
+			}, 2, 1000);
+		} catch (error) {
+			throw new Error(`No CBA play-by-play events resolved for ${gameId}: ${error.message}`);
+		}
+		const events = (eventPage && typeof eventPage === 'object' && Array.isArray(eventPage.records))
+			? eventPage.records : [];
+
+		// 2. Roster with starter flags: the feed carries no player IDs and never records
+		//    starting-lineup entry substitutions, so lineups seed from `gameStart`.
+		/** @type {Array<{playerId: string, cnAlias: string, gameStart: number, side: 'home'|'away'}>} */
+		let players = [];
+		try {
+			const other = await super.request('/player-match-datas/schedule-other-data', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ scheduleId: scheduleKey })
+			}, 2, 1000);
+			players = [];
+			for (const [side, list] of [['home', other?.homePlayers], ['away', other?.visitingPlayers]]) {
+				for (const p of Array.isArray(list) ? list : []) {
+					if (!p || p.cnAlias === null || p.cnAlias === undefined || p.playerId === null || p.playerId === undefined) continue;
+					players.push({
+						playerId: String(p.playerId),
+						cnAlias: String(p.cnAlias),
+						gameStart: Number(p.gameStart) || 0,
+						side: /** @type {'home'|'away'} */ (side)
+					});
+				}
+			}
+		} catch (error) {
+			console.warn(`⚠️ [CbaScraper] schedule-other-data failed for ${scheduleKey}: ${error.message}. Player IDs will not resolve.`);
+		}
+
+		// 3. Team IDs so every event's `team_id` joins the box score tables.
+		const { homeTeamId, awayTeamId } = await this.fetchTeamIds(scheduleKey);
+
+		if (events.length === 0) {
+			console.warn(`⚠️ [CbaScraper] Play-by-play feed for ${gameId} returned 0 rows. Returning empty play-by-play.`);
+		}
+
+		return { scheduleId: scheduleKey, homeTeamId, awayTeamId, players, events };
+	}
+
+	/**
 	 * @description Returns a schema-compliant unplayed skeleton box score.
 	 * @param {string} gameId - Unified game identifier
 	 * @param {string} yearPrefix - Season start year
@@ -391,6 +496,155 @@ export class CbaScraper extends HTTPClient {
 						mockPlayer({ playerId: '90005', playerName: '张镇麟', min: '32:45', pts: 33, fgm: 12, fga: 20, fg3m: 5, fg3a: 10, ftm: 4, fta: 5, oreb: 2, dreb: 6, ast: 3, stl: 1, blk: 2, tov: 3, pf: 4, plusMinus: -9 })
 					]
 				}
+		};
+	}
+
+	/**
+	 * @description Generates mock play-by-play payloads used by the test suite. The mock
+	 * mirrors the official feed's semantics: `minutes`/`seconds` clocks, running scores that
+	 * can dip on a correction and restore on the next basket, `type` as the primary actor's
+	 * side, Chinese `textualFormat` rows without player IDs, and no starting-lineup
+	 * substitution rows (starters arrive through `gameStart`). The grammar exercised across
+	 * the 31 rows covers the opening tip, made shots with both assist forms, misses with
+	 * player/team/offensive rebounds, a blocked shot, turnover + steal, boundary and pass
+	 * turnovers, two-shot and single free throws, a technical-foul penalty shot, a
+	 * substitution run, a timeout, a period boundary and the score correction. The two mock
+	 * games reuse the schedule keys of the mock box scores (`20001`, `20002`) and their team
+	 * IDs match those box scores; segment points reconstruct the final feed scores exactly
+	 * (16-21 and 3-8).
+	 * @param {string} gameId - Unified game identifier
+	 * @returns {Object} Mock payload containing `events` and `players`
+	 */
+	getMockPbpPayload(gameId) {
+		const { scheduleKey } = this.parseGameId(gameId);
+		const secondGame = scheduleKey === '20002';
+
+		/**
+		 * @description Builds one official-style feed row with the feed's defaults applied.
+		 * @param {number} minutes - Whole minutes remaining in the period
+		 * @param {number} seconds - Remaining seconds in the period
+		 * @param {number} quarterNum - Period number
+		 * @param {number} homeScore - Post-action home score
+		 * @param {number} visitorScore - Post-action away score
+		 * @param {number} type - Side of `playerCNNames[0]` (1=home, 2=away)
+		 * @param {string[]} playerCNNames - Row's primary/secondary actor names
+		 * @param {string} textualFormat - Chinese play description
+		 * @returns {Record<string, any>} Raw feed row
+		 */
+		const mkRow = (minutes, seconds, quarterNum, homeScore, visitorScore, type, playerCNNames, textualFormat) => ({
+			minutes,
+			seconds,
+			homeColor: '#C8102E',
+			visitingColor: '#002F6C',
+			color: type === 1 ? '#C8102E' : '#002F6C',
+			visitorScore,
+			homeScore,
+			quarterNum,
+			textualFormat,
+			type,
+			btTextualFormat: textualFormat,
+			teamCNAlias1: null,
+			teamCNAlias2: null,
+			teamCNAlias3: null,
+			playerCNNames,
+			playerScore: null,
+			playerFouls: null,
+			distance: null
+		});
+
+		/**
+		 * @description Builds one roster entry as returned by `schedule-other-data`.
+		 * @param {string} playerId - Mock player ID
+		 * @param {string} cnAlias - Chinese player name
+		 * @param {number} gameStart - Starter flag (1=starters, 0=bench)
+		 * @param {'home'|'away'} side - Scoreboard side
+		 * @returns {Record<string, any>} Roster entry
+		 */
+		const mkPlayer = (playerId, cnAlias, gameStart, side) => ({ playerId, cnAlias, gameStart, side });
+
+		if (secondGame) {
+			return {
+				scheduleId: scheduleKey,
+				homeTeamId: '29140',
+				awayTeamId: '29117',
+				players: [
+					mkPlayer('90006', '吴前', 1, 'home'),
+					mkPlayer('90007', '程帅澎', 1, 'home'),
+					mkPlayer('90101', '余嘉豪', 1, 'home'),
+					mkPlayer('90102', '王奕博', 1, 'home'),
+					mkPlayer('90103', '陆文博', 1, 'home'),
+					mkPlayer('90107', '张大宇', 0, 'home'),
+					mkPlayer('90008', '阿不都沙拉木', 1, 'away'),
+					mkPlayer('90009', '齐麟', 1, 'away'),
+					mkPlayer('90104', '赵睿', 1, 'away'),
+					mkPlayer('90105', '伊力福拉提', 1, 'away'),
+					mkPlayer('90106', '西尔扎提', 1, 'away')
+				],
+				events: [
+					mkRow(10, 0, 1, 0, 0, 1, ['吴前', '西尔扎提'], '吴前和西尔扎提跳球，浙江稠州金租队得到球权'),
+					mkRow(9, 30, 1, 0, 3, 2, ['阿不都沙拉木', '赵睿'], '阿不都沙拉木接到赵睿的助攻，三分跳投得分'),
+					mkRow(9, 0, 1, 2, 3, 1, ['吴前'], '吴前跳投，命中得分'),
+					mkRow(8, 30, 1, 2, 3, 2, ['齐麟', '程帅澎'], '齐麟失误，被程帅澎断下'),
+					mkRow(8, 0, 1, 2, 5, 2, ['赵睿'], '赵睿带球上篮得分'),
+					mkRow(7, 0, 1, 3, 5, 1, ['程帅澎'], '程帅澎一罚命中'),
+					mkRow(6, 0, 1, 3, 5, 1, ['张大宇'], '浙江稠州金租队换人，张大宇换下了余嘉豪'),
+					mkRow(5, 0, 1, 3, 8, 2, ['齐麟'], '齐麟三分投篮得分')
+				]
+			};
+		}
+
+		return {
+			scheduleId: scheduleKey,
+			homeTeamId: '29124',
+			awayTeamId: '29129',
+			players: [
+				mkPlayer('90001', '胡明轩', 1, 'home'),
+				mkPlayer('90002', '马尚·布鲁克斯', 1, 'home'),
+				mkPlayer('90003', '徐杰', 1, 'home'),
+				mkPlayer('90010', '杜润旺', 1, 'home'),
+				mkPlayer('90011', '张昊', 1, 'home'),
+				mkPlayer('90015', '黄荣奇', 0, 'home'),
+				mkPlayer('90016', '徐昕', 0, 'home'),
+				mkPlayer('90004', '赵继伟', 1, 'away'),
+				mkPlayer('90005', '张镇麟', 1, 'away'),
+				mkPlayer('90012', '弗格', 1, 'away'),
+				mkPlayer('90013', '付豪', 1, 'away'),
+				mkPlayer('90014', '韩德君', 1, 'away'),
+				mkPlayer('90017', '赵率舟', 0, 'away')
+			],
+			events: [
+				mkRow(10, 0, 1, 0, 0, 1, ['胡明轩', '韩德君'], '胡明轩和韩德君跳球，广东东阳光队得到球权'),
+				mkRow(9, 52, 1, 2, 0, 1, ['胡明轩'], '胡明轩带球上篮得分'),
+				mkRow(9, 45, 1, 2, 3, 2, ['张镇麟', '赵继伟'], '张镇麟助攻赵继伟三分投篮得分'),
+				mkRow(9, 30, 1, 2, 3, 1, ['马尚·布鲁克斯', '付豪'], '马尚·布鲁克斯跳投不中，付豪获得防守篮板'),
+				mkRow(9, 12, 1, 4, 3, 1, ['徐杰', '胡明轩'], '徐杰接到胡明轩的助攻，带球上篮得分'),
+				mkRow(8, 55, 1, 4, 3, 2, ['赵继伟', '胡明轩'], '赵继伟失误，被胡明轩断下'),
+				mkRow(8, 40, 1, 4, 3, 1, ['马尚·布鲁克斯'], '马尚·布鲁克斯三分跳投不中，辽宁本钢队获得防守篮板'),
+				mkRow(8, 22, 1, 4, 5, 2, ['张镇麟'], '张镇麟灌篮得分'),
+				mkRow(8, 1, 1, 4, 5, 1, ['黄荣奇'], '广东东阳光队换人，黄荣奇换下了胡明轩'),
+				mkRow(7, 58, 1, 4, 5, 1, ['徐昕'], '广东东阳光队换人，徐昕换下了张昊'),
+				mkRow(7, 30, 1, 4, 7, 2, ['弗格'], '弗格带球上篮得分'),
+				mkRow(6, 45, 1, 4, 7, 2, [], '辽宁本钢队常规暂停'),
+				mkRow(5, 30, 1, 5, 7, 1, ['徐杰'], '徐杰两罚，第一罚命中'),
+				mkRow(5, 27, 1, 6, 7, 1, ['徐杰'], '徐杰两罚，第二罚命中'),
+				mkRow(4, 10, 1, 6, 9, 2, ['赵继伟'], '赵继伟跳投，命中得分'),
+				mkRow(3, 5, 1, 8, 9, 1, ['徐杰', '杜润旺'], '徐杰助攻杜润旺灌篮得分'),
+				mkRow(2, 12, 1, 8, 9, 2, ['付豪', '徐昕'], '付豪进攻犯规 (徐昕造成了犯规)'),
+				mkRow(1, 0, 1, 8, 9, 1, ['黄荣奇'], '黄荣奇传球失误'),
+				mkRow(0, 19, 1, 8, 11, 2, ['张镇麟'], '张镇麟跳投，命中得分'),
+				mkRow(10, 0, 2, 10, 11, 1, ['马尚·布鲁克斯'], '马尚·布鲁克斯跳投，命中得分'),
+				mkRow(9, 40, 2, 9, 11, 2, ['赵率舟'], '辽宁本钢队换人，赵率舟换下了弗格'),
+				mkRow(9, 15, 2, 9, 13, 2, ['赵率舟'], '赵率舟上篮得分'),
+				mkRow(8, 50, 2, 9, 13, 1, ['马尚·布鲁克斯', '杜润旺'], '马尚·布鲁克斯三分跳投不中，杜润旺抢到进攻篮板'),
+				mkRow(8, 30, 2, 12, 13, 1, ['杜润旺'], '杜润旺补篮得分'),
+				mkRow(7, 0, 2, 12, 13, 2, ['赵继伟'], '赵继伟失误，踩线'),
+				mkRow(6, 20, 2, 12, 16, 2, ['张镇麟'], '张镇麟三分投篮得分'),
+				mkRow(5, 0, 2, 12, 16, 1, ['胡明轩'], '广东东阳光队换人，胡明轩换下了黄荣奇'),
+				mkRow(4, 30, 2, 12, 18, 2, ['韩德君'], '韩德君灌篮得分'),
+				mkRow(3, 10, 2, 13, 18, 1, ['胡明轩'], '技术犯规罚球，胡明轩罚球命中'),
+				mkRow(2, 0, 2, 16, 18, 1, ['胡明轩'], '胡明轩三分跳投，命中得分'),
+				mkRow(0, 19, 2, 16, 21, 2, ['赵率舟'], '赵率舟三分投篮得分')
+			]
 		};
 	}
 }

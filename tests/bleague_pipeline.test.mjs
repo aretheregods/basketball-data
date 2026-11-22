@@ -563,7 +563,7 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 	test('transformBLeague should skip unplayed skeletons and surface unreadable directories', async () => {
 		// Missing directory: warn + empty result rather than crashing.
 		const missing = await transformBLeague(path.resolve('data/raw', league, 'does-not-exist'), year);
-		assert.deepEqual(missing, { players: [], teams: [] });
+		assert.deepEqual(missing, { players: [], teams: [], competitions: [], catalog_teams: [], team_aliases: [], catalog_players: [], games: [] });
 
 		// Unplayed skeleton files are dropped instead of transformed.
 		const unitDir = path.resolve('data/raw', league, 'unit_transform');
@@ -575,7 +575,8 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 				'utf8'
 			);
 			const skipped = await transformBLeague(unitDir, year);
-			assert.deepEqual(skipped, { players: [], teams: [] });
+			assert.equal(skipped.players.length, 0);
+			assert.equal(skipped.games.length, 0);
 
 			// Malformed JSON must reject instead of silently dropping data.
 			await fs.writeFile(path.join(unitDir, 'broken.json'), '{ not valid json', 'utf8');
@@ -608,6 +609,10 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 		const transformed = await transformStage(league, year);
 		assert.equal(transformed.players.length, 9, '5 players + 4 Team/Bench variance rows');
 		assert.equal(transformed.teams.length, 4, 'One team row per game side');
+		assert.equal(transformed.competitions[0].id, 'bleague');
+		assert.equal(transformed.catalog_teams.length, 4);
+		assert.equal(transformed.games.length, 2);
+		assert.equal(transformed.games[0].competition_id, 'bleague');
 
 		const okada = transformed.players.find(p => p.game_id === 'BLEAGUE2024_20001' && p.player_id === '50001');
 		assert.ok(okada);
@@ -687,6 +692,14 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 			assert.ok(teamStats.some(t => t.team_id === 'seahorses-mikawa' && t.pts === 69));
 			assert.ok(teamStats.some(t => t.team_id === 'sendai-89ers' && t.pts === 78));
 			assert.ok(teamStats.some(t => t.team_id === 'yokohama-b-corsairs' && t.pts === 85));
+			assert.equal(db.prepare('SELECT COUNT(*) AS n FROM competitions WHERE id = ?').get('bleague').n, 1);
+			assert.equal(db.prepare('SELECT COUNT(*) AS n FROM teams').get().n, 4);
+			assert.ok(db.prepare('SELECT COUNT(*) AS n FROM team_aliases').get().n >= 4);
+			assert.ok(db.prepare('SELECT COUNT(*) AS n FROM players').get().n >= 5);
+			assert.equal(db.prepare('SELECT COUNT(*) AS n FROM games').get().n, 2);
+			const catalogGame = db.prepare('SELECT * FROM games WHERE id = ?').get('BLEAGUE2024_20001');
+			assert.equal(catalogGame.game_date, '2024-12-01');
+			assert.equal(catalogGame.home_team_id, 'nagasaki-velca');
 
 			// B.League must never bleed back into the Asia rollup database.
 			const strayRows = db.prepare("SELECT COUNT(*) AS n FROM player_game_stats WHERE game_id LIKE 'BLEAGUE%' AND league != 'bleague'").get();

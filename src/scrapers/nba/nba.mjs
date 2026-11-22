@@ -194,6 +194,20 @@ export class NBAScraper extends HTTPClient {
 	}
 
 	/**
+	 * @description Loads and validates the cached season schedule for catalog transformation.
+	 * @param {string|number} year - NBA season year.
+	 * @returns {Promise<Object>} Parsed NBA schedule payload.
+	 * @throws {Error} If the schedule cache is missing or invalid.
+	 */
+	async getSeasonSchedule(year) {
+		const schedulePath = path.resolve('data/raw/nba', `schedule_${year}.json`);
+		const content = await fs.readFile(schedulePath, 'utf8');
+		const schedule = JSON.parse(content);
+		validateSchema('nba/leaguegamelog.json', schedule);
+		return schedule;
+	}
+
+	/**
 	 * @description Returns the API endpoint for fetching box score data.
 	 * @param {string} gameId - The ID of the game
 	 * @param {'traditional' | 'advanced'} [type] - The type of box score to fetch

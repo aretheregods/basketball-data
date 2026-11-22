@@ -1,6 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { HTTPClient } from '#utils';
+import { buildNblTeamIdSet, isInterleaguePreseasonMatch } from './nblScheduleUtils.mjs';
 
 /**
  * @description Returns a numeric Genius Sports media ID from a schedule match.
@@ -131,6 +132,30 @@ export class NblPbpHarvester extends HTTPClient {
 	}
 
 	/**
+	 * @description Determines whether a schedule game is a preseason interleague exhibition
+	 * (an NBL club vs a non-NBL opponent) using the cached season schedule index, which is
+	 * fetched on demand. Fails open (returns false) when schedule metadata is unavailable.
+	 * @param {string} gameId - NBL game ID or Rosetta match code.
+	 * @param {string|number} year - Season year.
+	 * @returns {Promise<boolean>} True when the game is an interleague preseason exhibition.
+	 */
+	async isInterleaguePreseasonGame(gameId, year) {
+		const code = this.parseFibaMatchId(gameId);
+		let matches = this.seasonMatchCache[String(year)];
+		if (!matches) {
+			// In bypass/test mode never hit the network; an absent index fails open (kept).
+			if (this.bypassNetwork) return false;
+			const index = await this.fetchWithRateLimitBackoff(`https://prod.rosetta.nbl.com.au/get/nbl/matches/in/season/${year}/all?limit=500`);
+			matches = Array.isArray(index?.data) ? index.data : [];
+			this.seasonMatchCache[String(year)] = matches;
+		}
+		if (!Array.isArray(matches) || matches.length === 0) return false;
+		const match = matches.find(item => String(item?.id) === code || String(item?.external_id) === code || String(item?.external_media_id) === code);
+		if (!match) return false;
+		return isInterleaguePreseasonMatch(match, buildNblTeamIdSet(matches));
+	}
+
+	/**
 	 * @description Fetches raw NBL Play-by-play payload using a multi-tier strategy.
 	 * @param {string} gameId - NBL game ID or FIBA match code
 	 * @param {string|number} year - Season year
@@ -174,6 +199,11 @@ export class NblPbpHarvester extends HTTPClient {
 		const matchedScheduleGame = indexedMatches.find(match => String(match?.id) === code || String(match?.external_id) === code || String(match?.external_media_id) === code);
 		if (matchedScheduleGame && isUnplayedScheduleMatch(matchedScheduleGame)) {
 			this.unplayedGameIds.add(code);
+			return { gameId, competitionId: `NBL${year}`, seasonYear: String(year), actions: [] };
+		}
+		// Interleague preseason exhibitions (NBL club vs non-NBL opponent) are irrelevant to
+		// NBL analysis: short-circuit before any Rosetta/FIBA feed requests are made.
+		if (matchedScheduleGame && isInterleaguePreseasonMatch(matchedScheduleGame, buildNblTeamIdSet(indexedMatches))) {
 			return { gameId, competitionId: `NBL${year}`, seasonYear: String(year), actions: [] };
 		}
 		const rosettaMatchId = matchedScheduleGame?.id || code;
@@ -267,7 +297,10 @@ export class NblPbpHarvester extends HTTPClient {
 		}
 
 		if (!payload) {
-			throw new Error(`No PBP feed available across Rosetta API or FIBA LiveStats for Game ID ${gameId} (code ${code})`);
+			// When no PBP feed is available across Rosetta or FIBA LiveStats (e.g. unplayed/exhibition/preseason fixtures),
+			// return an empty actions payload matching the NBL PBP schema rather than throwing an extraction-terminating error.
+			this.unplayedGameIds.add(code);
+			return { gameId, competitionId: `NBL${year}`, seasonYear: String(year), actions: [] };
 		}
 
 		try {

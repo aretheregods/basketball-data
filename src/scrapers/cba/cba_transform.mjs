@@ -14,6 +14,11 @@ import { BaseNormalizer } from '#utils';
  * @typedef {Object} CbaTransformResult
  * @property {Record<string, any>[]} players - Flat `player_game_stats` rows (incl. Team/Bench reconciliation rows)
  * @property {Record<string, any>[]} teams - Flat `team_game_stats` rows
+ * @property {Record<string, any>[]} competitions - Competition catalog rows
+ * @property {Record<string, any>[]} catalog_teams - Canonical team catalog rows
+ * @property {Record<string, any>[]} team_aliases - Team name aliases
+ * @property {Record<string, any>[]} catalog_players - Canonical player catalog rows
+ * @property {Record<string, any>[]} games - Game catalog rows
  */
 
 /**
@@ -73,7 +78,7 @@ export async function transformCBA(rawDir, year) {
 		files = await fs.readdir(rawDir);
 	} catch (error) {
 		console.warn(`⚠️ Raw CBA directory does not exist: ${rawDir}`);
-		return { players: [], teams: [] };
+		return { players: [], teams: [], competitions: [], catalog_teams: [], team_aliases: [], catalog_players: [], games: [] };
 	}
 
 	// Side-cache subdirectories (e.g. `payloads/`) never end in `.json`, so the flat
@@ -93,6 +98,38 @@ export async function transformCBA(rawDir, year) {
 	const allPlayers = [];
 	/** @type {Record<string, any>[]} */
 	const allTeams = [];
+	const competitions = [{ id: 'cba', name: 'Chinese Basketball Association', type: 'league' }];
+	const catalogTeams = new Map();
+	const teamAliases = new Map();
+	const catalogPlayers = new Map();
+	const games = [];
+	const teamNamesByRawId = new Map();
+	try {
+		const statsDbPath = path.resolve('data/SQL/CBA.sqlite');
+		const { DatabaseSync } = await import('node:sqlite');
+		const statsDb = new DatabaseSync(statsDbPath, { readOnly: true });
+		try {
+			const hasStatsTable = statsDb.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='team_game_stats'").get();
+			if (hasStatsTable) for (const row of statsDb.prepare("SELECT team_id, team_name, team_abbreviation FROM team_game_stats WHERE league = 'cba' AND team_id != '' GROUP BY team_id, team_name, team_abbreviation").all()) {
+				teamNamesByRawId.set(String(row.team_abbreviation), { id: String(row.team_id), name: String(row.team_name) });
+			}
+		} finally {
+			statsDb.close();
+		}
+	} catch (error) {
+		// Existing stats are an optional source for names missing from some archived CBA payloads.
+	}
+	const pbpDir = path.resolve(path.dirname(rawDir), 'pbp', String(year));
+	let pbpTeamIds = new Map();
+	try {
+		for (const pbpFile of await fs.readdir(pbpDir)) {
+			if (!pbpFile.endsWith('.json')) continue;
+			const pbp = JSON.parse(await fs.readFile(path.join(pbpDir, pbpFile), 'utf8'));
+			if (pbp?.scheduleId) pbpTeamIds.set(String(pbp.scheduleId), pbp);
+		}
+	} catch (error) {
+		// PBP is optional; box-score payload metadata remains the primary source.
+	}
 
 	for (const fileName of jsonFiles) {
 		const filePath = path.join(rawDir, fileName);
@@ -114,6 +151,34 @@ export async function transformCBA(rawDir, year) {
 
 			const homeScore = Number(rawData.homeTeam?.score ?? 0);
 			const awayScore = Number(rawData.awayTeam?.score ?? 0);
+			const pbpMetadata = pbpTeamIds.get(gameId.split('_').pop());
+			const homeRawId = String(rawData.homeTeam?.teamId || pbpMetadata?.homeTeamId || '');
+			const awayRawId = String(rawData.awayTeam?.teamId || pbpMetadata?.awayTeamId || '');
+			const homeTeamId = rawData.homeTeam?.teamName ? resolveCBATeam(rawData.homeTeam.teamName, mappings) : '';
+			const awayTeamId = rawData.awayTeam?.teamName ? resolveCBATeam(rawData.awayTeam.teamName, mappings) : '';
+			const mappedSlugByName = new Map(Object.entries(mappings).map(([name, id]) => [name, id]));
+			const cachedHome = teamNamesByRawId.get(homeRawId);
+			const cachedAway = teamNamesByRawId.get(awayRawId);
+			const mappedHomeId = homeTeamId || cachedHome?.id || mappedSlugByName.get(pbpMetadata?.homeTeamName || '') || '';
+			const mappedAwayId = awayTeamId || cachedAway?.id || mappedSlugByName.get(pbpMetadata?.awayTeamName || '') || '';
+			for (const [teamId, rawId, teamObj, cachedTeam] of [[mappedHomeId, homeRawId, rawData.homeTeam, cachedHome], [mappedAwayId, awayRawId, rawData.awayTeam, cachedAway]]) {
+				if (!teamId) continue;
+				const mappedName = teamObj?.teamName || cachedTeam?.name || teamId;
+				const canonicalName = BaseNormalizer.cleanString(mappedName);
+				catalogTeams.set(teamId, { id: teamId, canonical_name: canonicalName, country_code: 'CN', primary_domestic_league_id: 'cba' });
+				teamAliases.set(canonicalName.toUpperCase(), { alias: canonicalName, team_id: teamId });
+				if (teamObj?.teamName) teamAliases.set(String(teamObj.teamName).trim().toUpperCase(), { alias: String(teamObj.teamName).trim(), team_id: teamId });
+				if (rawId) teamAliases.set(rawId.toUpperCase(), { alias: rawId, team_id: teamId });
+				for (const player of teamObj?.players || []) {
+					if (!player.playerId || !player.playerName) continue;
+					catalogPlayers.set(String(player.playerId), { id: String(player.playerId), canonical_name: BaseNormalizer.cleanString(player.playerName), normalized_name: BaseNormalizer.normalizeName(player.playerName) });
+				}
+			}
+			if (mappedHomeId && mappedAwayId && rawData.gameDate) games.push({
+				id: gameId, competition_id: 'cba', season_id: String(rawData.season || year), game_date: String(rawData.gameDate).slice(0, 10),
+				home_team_id: mappedHomeId, away_team_id: mappedAwayId,
+				home_score: Number.isFinite(homeScore) ? homeScore : null, away_score: Number.isFinite(awayScore) ? awayScore : null
+			});
 
 			const processCbaTeam = (teamObj, otherScore) => {
 				if (!teamObj) return;
@@ -302,5 +367,5 @@ export async function transformCBA(rawDir, year) {
 		}
 	}
 
-	return { players: allPlayers, teams: allTeams };
+	return { players: allPlayers, teams: allTeams, competitions, catalog_teams: [...catalogTeams.values()], team_aliases: [...teamAliases.values()], catalog_players: [...catalogPlayers.values()], games };
 }

@@ -452,6 +452,16 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 		assert.equal(validateSchema('cba/boxscore.json', boxscore), true);
 	});
 
+	test('CbaParser.parseCbaGame should recover missing score metadata from player points', () => {
+		const meta = { ...buildCbaMeta(), awayTeamId: '', awayTeamName: '', awayScore: null };
+		const boxscore = parseCbaGame(buildCbaPayload(), 'CBA2024_100098190', '2024', meta);
+
+		assert.equal(boxscore.awayTeam.teamId, '');
+		assert.equal(boxscore.awayTeam.teamName, '');
+		assert.equal(boxscore.awayTeam.score, 100);
+		assert.equal(boxscore.homeTeam.score, 117, 'Known official scores remain authoritative');
+	});
+
 	test('CbaParser.parseCbaGame should return skeletons for non-final and summary-only games', () => {
 		const payload = buildCbaPayload();
 
@@ -536,7 +546,7 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 	test('transformCBA should skip unplayed skeletons, reconcile points variance, and surface unreadable directories', async () => {
 		// Missing directory: warn + empty result rather than crashing.
 		const missing = await transformCBA(path.resolve('data/raw', league, 'does-not-exist'), year);
-		assert.deepEqual(missing, { players: [], teams: [] });
+		assert.deepEqual(missing, { players: [], teams: [], competitions: [], catalog_teams: [], team_aliases: [], catalog_players: [], games: [] });
 
 		const unitDir = path.resolve('data/raw', league, 'unit_transform');
 		await fs.mkdir(unitDir, { recursive: true });
@@ -548,7 +558,8 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 				'utf8'
 			);
 			const skipped = await transformCBA(unitDir, year);
-			assert.deepEqual(skipped, { players: [], teams: [] });
+			assert.equal(skipped.players.length, 0);
+			assert.equal(skipped.games.length, 0);
 
 			// Official team score above the player point sum lands on a Team/Bench row.
 			await fs.writeFile(
@@ -633,6 +644,9 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 		const transformed = await transformStage(league, year);
 		assert.equal(transformed.players.length, 9, '3 + 2 + 2 + 2 mock players, no variance rows');
 		assert.equal(transformed.teams.length, 4, 'One team row per game side');
+		assert.equal(transformed.competitions[0].id, 'cba');
+		assert.equal(transformed.catalog_teams.length, 4);
+		assert.equal(transformed.games.length, 2);
 
 		const humingxuan = transformed.players.find(p => p.game_id === 'CBA2024_20001' && p.player_id === '90001');
 		assert.ok(humingxuan);
@@ -681,7 +695,7 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 		await loadStage(league, year, transformed);
 
 		// 4. Verify in the local staging database
-		const db = await initDatabase(league);
+		const db = await initDatabase(league, 'cba');
 		try {
 			const playerStats = db.prepare('SELECT * FROM player_game_stats WHERE league = ? AND season = ?').all('cba', year);
 			assert.equal(playerStats.length, 9, 'All mock players must land in the database');
@@ -702,6 +716,14 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 			assert.ok(teamStats.some(t => t.team_id === 'liaoning-leopards' && t.pts === 69));
 			assert.ok(teamStats.some(t => t.team_id === 'zhejiang-golden-bulls' && t.pts === 78));
 			assert.ok(teamStats.some(t => t.team_id === 'xinjiang-flying-tigers' && t.pts === 85));
+			assert.equal(db.prepare('SELECT COUNT(*) AS n FROM competitions WHERE id = ?').get('cba').n, 1);
+			assert.equal(db.prepare('SELECT COUNT(*) AS n FROM teams').get().n, 4);
+			assert.ok(db.prepare('SELECT COUNT(*) AS n FROM team_aliases').get().n >= 4);
+			assert.ok(db.prepare('SELECT COUNT(*) AS n FROM players').get().n >= 5);
+			assert.equal(db.prepare('SELECT COUNT(*) AS n FROM games').get().n, 2);
+			const catalogGame = db.prepare('SELECT * FROM games WHERE id = ?').get('CBA2024_20001');
+			assert.equal(catalogGame.game_date, '2024-12-01');
+			assert.equal(catalogGame.home_team_id, 'guangdong-tigers');
 
 			// CBA must stay in its own database: no rows may carry another league key.
 			const strayRows = db.prepare("SELECT COUNT(*) AS n FROM player_game_stats WHERE game_id LIKE 'CBA%' AND league != 'cba'").get();

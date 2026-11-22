@@ -48,8 +48,13 @@ export class NbaPbpHarvester extends HTTPClient {
 				const html = await response.text();
 				const match = html.match(/<script id="__NEXT_DATA__" type="application\/json">(.*?)<\/script>/s);
 				const nextData = match ? JSON.parse(match[1]) : null;
-				const plays = nextData?.props?.pageProps?.playByPlay || nextData?.props?.pageProps?.game?.actions;
+				const pageProps = nextData?.props?.pageProps;
+				const plays = pageProps?.playByPlay || pageProps?.game?.actions || pageProps?.game?.plays;
 				payload = Array.isArray(plays) ? { game: { actions: plays } } : plays;
+				if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+					const title = html.match(/<title[^>]*>(.*?)<\/title>/is)?.[1]?.replace(/\s+/g, ' ').trim();
+					throw new Error(`NBA game page did not contain embedded play-by-play data${title ? ` (page title: ${title})` : ''}`);
+				}
 			} else {
 				payload = await response.json();
 			}
@@ -85,7 +90,7 @@ export class NbaPbpHarvester extends HTTPClient {
 		}
 
 		const cdnUrl = `https://cdn.nba.com/static/json/liveData/playbyplay/playbyplay_${cleanGameId}.json`;
-		const statsUrl = `https://stats.nba.com/stats/playbyplayv2?GameID=${cleanGameId}&StartPeriod=0&EndPeriod=14`;
+		const statsUrl = `https://stats.nba.com/stats/playbyplayv3?GameID=${cleanGameId}&StartPeriod=0&EndPeriod=14`;
 
 		const gameUrl = `https://www.nba.com/game/${cleanGameId}/play-by-play`;
 		const sources = [gameUrl, cdnUrl, statsUrl];

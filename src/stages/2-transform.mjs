@@ -111,6 +111,9 @@ export async function transformStage(league, year, options = {}) {
 		} else if (league.toLowerCase().startsWith('bleague')) {
 			const { transformBLeaguePbp } = await import('../scrapers/bleague/pbp/BLeaguePbpTransformer.mjs');
 			transformFn = (gameId, rawData) => transformBLeaguePbp(gameId, rawData, `BLEAGUE${year}`);
+		} else if (league.toLowerCase().startsWith('cba')) {
+			const { transformCbaPbp } = await import('../scrapers/cba/pbp/CbaPbpTransformer.mjs');
+			transformFn = (gameId, rawData) => transformCbaPbp(gameId, rawData, `CBA${year}`);
 		} else if (league.toLowerCase().startsWith('europe')) {
 			const { transformEuroleaguePbp } = await import('../scrapers/europe/pbp/EuroleaguePbpTransformer.mjs');
 			const { transformAcbPbp } = await import('../scrapers/europe/pbp/AcbPbpTransformer.mjs');
@@ -261,6 +264,7 @@ export async function transformStage(league, year, options = {}) {
 
 	if (league.toLowerCase() === 'bleague' || league.toLowerCase().startsWith('bleague')) {
 		const result = await transformBLeague(rawDir, year);
+		result.games = result.games || [];
 
 		// Apply generic system game score overrides if present
 		try {
@@ -305,6 +309,12 @@ export async function transformStage(league, year, options = {}) {
 
 	const allPlayers = [];
 	const allTeams = [];
+	const allGames = [];
+	const catalogCompetitions = [];
+	const catalogTeams = new Map();
+	const catalogAliases = new Map();
+	const catalogPlayers = new Map();
+	const catalogGames = [];
 
 	// Load Mexico team mappings config once outside the loop
 	let mexicoMappings = {};
@@ -426,6 +436,28 @@ export async function transformStage(league, year, options = {}) {
 
 				const homeScore = Number(rawData.homeTeam?.score ?? 0);
 				const awayScore = Number(rawData.awayTeam?.score ?? 0);
+				if (!catalogCompetitions.length) catalogCompetitions.push({ id: 'nbl', name: 'National Basketball League', type: 'league' });
+				const addNblCatalogTeam = (teamObj) => {
+					const name = BaseNormalizer.cleanString(teamObj?.teamName || '');
+					const id = resolveNblTeam(name);
+					if (!name || !id) return '';
+					catalogTeams.set(id, { id, canonical_name: name, country_code: 'AU', primary_domestic_league_id: 'nbl' });
+					catalogAliases.set(name.toUpperCase(), { alias: name, team_id: id });
+					if (teamObj.teamId) catalogAliases.set(String(teamObj.teamId).toUpperCase(), { alias: String(teamObj.teamId), team_id: id });
+					for (const player of teamObj.players || []) {
+						if (!player.playerId || !player.playerName) continue;
+						const playerName = BaseNormalizer.cleanString(player.playerName);
+						catalogPlayers.set(String(player.playerId), { id: String(player.playerId), canonical_name: playerName, normalized_name: BaseNormalizer.normalizeName(playerName) });
+					}
+					return id;
+				};
+				const catalogHomeId = addNblCatalogTeam(rawData.homeTeam);
+				const catalogAwayId = addNblCatalogTeam(rawData.awayTeam);
+				if (catalogHomeId && catalogAwayId && rawData.gameDate) catalogGames.push({
+					id: gameId, competition_id: 'nbl', season_id: String(rawData.season || year), game_date: String(rawData.gameDate).slice(0, 10),
+					home_team_id: catalogHomeId, away_team_id: catalogAwayId,
+					home_score: Number.isFinite(homeScore) ? homeScore : null, away_score: Number.isFinite(awayScore) ? awayScore : null
+				});
 
 				const processMexicoTeam = (teamObj, isHome, otherScore) => {
 					if (!teamObj) return;
@@ -1311,6 +1343,8 @@ export async function transformStage(league, year, options = {}) {
 				// Direct flat Next.js structure parsing for NBA
 				const gameId = String(rawData.gameId || '').trim();
 				if (!gameId) continue;
+				const homeTeam = rawData.homeTeam;
+				const awayTeam = rawData.awayTeam;
 
 				const processNBATeam = (teamObj) => {
 					if (!teamObj) return;
@@ -1603,8 +1637,65 @@ export async function transformStage(league, year, options = {}) {
 			throw error;
 		}
 	}
+	if (league.toLowerCase() === 'nba') {
+		const scheduleGames = new Map();
+		let schedule;
+		try {
+			const { NBAScraper } = await import('../scrapers/nba/nba.mjs');
+			schedule = await new NBAScraper().getSeasonSchedule(year);
+		} catch (error) {
+			console.warn(`⚠️ NBA schedule cache unavailable for ${year}; games catalog will be empty until extraction downloads it.`);
+		}
+		const addGame = (game, id, date, home, away) => {
+			if (!id || !date || !home?.tid || !away?.tid) return;
+			scheduleGames.set(String(id), {
+				id: String(id), competition_id: 'nba', season_id: String(year), game_date: String(date).slice(0, 10),
+				home_team_id: String(home.tid), away_team_id: String(away.tid),
+				home_score: Number.isFinite(Number(home.s)) && home.s !== '' ? Number(home.s) : null,
+				away_score: Number.isFinite(Number(away.s)) && away.s !== '' ? Number(away.s) : null
+			});
+		};
+		if (Array.isArray(schedule?.lscd)) {
+			for (const month of schedule.lscd) for (const game of month?.mscd?.g || []) addGame(game, game.gid, game.gdte, game.h, game.v);
+		} else if (Array.isArray(schedule?.leagueSchedule?.gameDates)) {
+			for (const date of schedule.leagueSchedule.gameDates) for (const game of date?.games || []) {
+				const home = game.homeTeam || {};
+				const away = game.awayTeam || {};
+				addGame(game, game.gameId, game.gameDateUTC || game.gameDateTimeUTC || date.gameDate, { tid: home.teamId, s: home.score }, { tid: away.teamId, s: away.score });
+			}
+		}
+		for (const gameId of new Set(allTeams.map(team => String(team.game_id)))) {
+			const scheduleGame = scheduleGames.get(gameId);
+			if (scheduleGame) {
+				allGames.push(scheduleGame);
+				continue;
+			}
+			const gameTeams = allTeams.filter(team => String(team.game_id) === gameId);
+			if (gameTeams.length !== 2) continue;
+			const rawGame = JSON.parse(await fs.readFile(path.join(rawDir, `${gameId}.json`), 'utf8'));
+			const dateValue = rawGame.gameDateTimeUTC || rawGame.gameDate || rawGame.gameTimeUTC;
+			const dateMatch = String(rawGame.gameCode || '').match(/^(\d{4})(\d{2})(\d{2})\//);
+			const date = dateValue ? String(dateValue).slice(0, 10) : (dateMatch ? `${dateMatch[1]}-${dateMatch[2]}-${dateMatch[3]}` : '');
+			if (!date) continue;
+			const home = rawGame.homeTeam;
+			const away = rawGame.awayTeam;
+			if (!home?.teamId || !away?.teamId) continue;
+			allGames.push({
+				id: gameId, competition_id: 'nba', season_id: String(year), game_date: date,
+				home_team_id: String(home.teamId), away_team_id: String(away.teamId),
+				home_score: Number(home.statistics?.points ?? 0), away_score: Number(away.statistics?.points ?? 0)
+			});
+		}
+	}
 
-	const result = { players: allPlayers, teams: allTeams };
+	const result = { players: allPlayers, teams: allTeams, games: allGames };
+	if (league.toLowerCase() === 'nbl' || league.toLowerCase().startsWith('nbl')) {
+		result.competitions = catalogCompetitions;
+		result.catalog_teams = [...catalogTeams.values()];
+		result.team_aliases = [...catalogAliases.values()];
+		result.catalog_players = [...catalogPlayers.values()];
+		result.games = catalogGames;
+	}
 
 	// Apply generic system game score overrides if present
 	try {

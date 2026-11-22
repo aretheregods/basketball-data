@@ -74,6 +74,46 @@ test.describe('Oceania NBL Scraper & Pipeline Integration', () => {
 		}
 	});
 
+	test('NblHarvester should skip interleague preseason exhibitions but keep NBL-vs-NBL and in-season games', async () => {
+		const originalNodeEnv = process.env.NODE_ENV;
+		process.env.NODE_ENV = 'development';
+		const harvester = new NblHarvester();
+		harvester.scraper = { setGameUrl() {} };
+		const originalFetch = globalThis.fetch;
+		const nblTeam = (name) => ({ id: `nbl-${name}`, team_code: name.toUpperCase(), name });
+		const foreignTeam = (name) => ({ id: `intl-${name}`, team_code: name.toUpperCase().slice(0, 3), name });
+		globalThis.fetch = async () => ({
+			ok: true,
+			json: async () => ({ data: [
+				// Regular-season fixtures build the NBL team roster (fail-open foundation).
+				{ id: 31, match_type: 'regular', match_slug: 'regular-match', match_status: 'FINALIZED', home_team: nblTeam('Melbourne United'), away_team: nblTeam('Sydney Kings') },
+				{ id: 32, match_type: 'regular', match_slug: 'regular-match-2', match_status: 'FINALIZED', home_team: nblTeam('Perth Wildcats'), away_team: nblTeam('Adelaide 36ers') },
+				// Domestic preseason: kept.
+				{ id: 33, match_type: 'preseason', match_slug: 'domestic-preseason', match_status: 'FINALIZED', home_team: nblTeam('Melbourne United'), away_team: nblTeam('Perth Wildcats') },
+				// Interleague preseason: skipped.
+				{ id: 34, match_type: 'preseason', match_slug: 'interleague-exhibition', match_status: 'FINALIZED', home_team: nblTeam('Perth Wildcats'), away_team: foreignTeam('Chiba Jets') },
+				// In-Season Tournament: kept unconditionally.
+				{ id: 35, match_type: 'preseason', season: { season_type: 'in_season' }, match_slug: 'in-season-match', match_status: 'FINALIZED', home_team: nblTeam('Melbourne United'), away_team: foreignTeam('B League United') },
+				// Missing match_type/team metadata: fails open, kept.
+				{ id: 36, match_slug: 'metadata-less-match', match_status: 'FINALIZED' }
+			] })
+		});
+		try {
+			const slugs = await harvester.getSeasonGameSlugs('2026');
+			assert.deepEqual(slugs, [
+				'regular-match-O2026_31',
+				'regular-match-2-O2026_32',
+				'domestic-preseason-O2026_33',
+				'in-season-match-O2026_35',
+				'metadata-less-match-O2026_36'
+			]);
+			assert.ok(!slugs.some(slug => slug.includes('O2026_34')), 'interleague exhibition must not be discovered');
+		} finally {
+			globalThis.fetch = originalFetch;
+			process.env.NODE_ENV = originalNodeEnv;
+		}
+	});
+
 	test('extractStage should skip explicitly scheduled NBL games before scraper.request', async () => {
 		const scraper = {
 			gameSlugs: [],
@@ -127,6 +167,77 @@ test.describe('Oceania NBL Scraper & Pipeline Integration', () => {
 		assert.equal(result.homeTeam.players[0].statistics.pts, 12);
 		assert.equal(result.homeTeam.players[0].statistics.fg3m, 2);
 		assert.equal(result.awayTeam.players[0].playerName, 'Away Player');
+	});
+
+	test('NblScraper should backfill participants missing from player_match_statistics using calculated_player_statistics', () => {
+		const scraper = new NblScraper();
+		const match = {
+			start_time_datetime: '2026-11-15T04:00:00',
+			home_score: 20, away_score: 10,
+			home_team: { id: 'home-id', external_id: 'home-id', name: 'Sydney Kings' },
+			away_team: { id: 'away-id', external_id: 'away-id', name: 'NZ Breakers' },
+			player_match_statistics: [
+				{ period: '0', participated: true, player: { id: 'p1-internal', external_id: 'p1', full_name: 'Present Player' }, team: { id: 'home-id', external_id: 'home-id' }, minutes: '10:00', points: 12 },
+				{ period: '0', participated: true, player: { id: 'p2', external_id: 'p2', full_name: 'Away Player' }, team: { id: 'away-id', external_id: 'away-id' }, minutes: '10:00', points: 10 }
+			],
+			calculated_player_statistics: [
+				// Same participant as the primary list (matched via external_id, internal id differs): no duplicate.
+				{ period: '0', player: { id: 'p1-internal', external_id: 'p1', first_name: 'Present', last_name: 'Player' }, team: { id: 'home-internal', external_id: 'home-id' }, minutes: 10, points: 12, field_goals_made: 4, field_goals_attempted: 8 },
+				// Participant the primary list omits entirely: backfilled with a converted clock.
+				{ period: '0', player: { id: 'p3-internal', external_id: 'p3', first_name: 'Missing', last_name: 'Scorer' }, team: { id: 'home-internal', external_id: 'home-id' }, minutes: 15.5, points: 8, field_goals_made: 3, field_goals_attempted: 5, three_points_made: 2, three_points_attempted: 3, free_throws_made: 0, free_throws_attempted: 0, offensive_rebounds: 1, defensive_rebounds: 2, rebounds: 3, assists: 1, steals: 0, blocks: 0, turnovers: 1, personal_fouls: 2 },
+				// Zero participation evidence: DNP roster entry, must not become a phantom player.
+				{ period: '0', player: { id: 'p4', external_id: 'p4', first_name: 'Did', last_name: 'NotPlay' }, team: { id: 'home-internal', external_id: 'home-id' }, minutes: 0, points: 0, field_goals_attempted: 0 }
+			]
+		};
+		const result = scraper.normalizeRosettaBoxScore('O2026_match-uuid', '2026', match);
+
+		assert.equal(result.homeTeam.players.length, 2, 'present player plus backfilled scorer, DNP excluded');
+		const backfilled = result.homeTeam.players.find(p => p.playerId === 'p3');
+		assert.ok(backfilled, 'omitted participant must be backfilled');
+		assert.equal(backfilled.playerName, 'Missing Scorer');
+		assert.equal(backfilled.statistics.pts, 8);
+		assert.equal(backfilled.statistics.min, '15:30', 'decimal minutes must convert to MM:SS');
+		assert.equal(backfilled.statistics.fg3m, 2);
+		assert.equal(backfilled.statistics.reb, 3);
+		assert.ok(result.homeTeam.players.some(p => p.playerId === 'p1'), 'existing participant is not duplicated');
+		// Player sums now reconcile with the official team score.
+		const homeSum = result.homeTeam.players.reduce((total, p) => total + p.statistics.pts, 0);
+		assert.equal(homeSum, result.homeTeam.score);
+	});
+
+	test('NblScraper should credit unattributed and-one makes so player sums reconcile with the team score', () => {
+		const scraper = new NblScraper();
+		const buildMatch = (homeScore) => ({
+			start_time_datetime: '2026-09-05T08:00:00',
+			home_score: homeScore, away_score: 10,
+			home_team: { id: 'home-id', external_id: 'home-id', name: 'South East Melbourne Phoenix' },
+			away_team: { id: 'away-id', external_id: 'away-id', name: 'Brisbane Bullets' },
+			player_match_statistics: [
+				{ period: '0', participated: true, player: { id: 'sc', external_id: 'sc', full_name: 'Scorer Player' }, team: { id: 'home-id', external_id: 'home-id' }, minutes: '20:00', points: 10, field_goals_made: 4, field_goals_attempted: 8 },
+				{ period: '0', participated: true, player: { id: 'aw', external_id: 'aw', full_name: 'Away Player' }, team: { id: 'away-id', external_id: 'away-id' }, minutes: '20:00', points: 10, field_goals_made: 4, field_goals_attempted: 8 }
+			],
+			play_by_play: [
+				// The feed scores the basket but records no player on the make.
+				{ action_id: 5, period: 2, clock: '01:28', action_type: '2pt', sub_type: 'Layup', success: true, team: { id: 'home-id', external_id: 'home-id' }, player: null, score_1: 12, score_2: 10 },
+				// The and-one free throw taken by the fouled shooter identifies the scorer.
+				{ action_id: 6, period: 2, clock: '01:28', action_type: 'freeThrow', sub_type: '1Of1', success: true, team: { id: 'home-id', external_id: 'home-id' }, player: { id: 'sc', external_id: 'sc', full_name: 'Scorer Player' }, score_1: 12, score_2: 10 }
+			]
+		});
+
+		// Gap of 2: the unattributed make is credited to the and-one shooter.
+		const reconciled = scraper.normalizeRosettaBoxScore('O2026_reconcile', '2026', buildMatch(12));
+		const scorer = reconciled.homeTeam.players.find(p => p.playerId === 'sc');
+		assert.equal(scorer.statistics.pts, 12, 'unattributed make must be credited to the and-one shooter');
+		assert.equal(scorer.statistics.fgm, 5);
+		assert.equal(scorer.statistics.fga, 9);
+		const homeSum = reconciled.homeTeam.players.reduce((total, p) => total + p.statistics.pts, 0);
+		assert.equal(homeSum, reconciled.homeTeam.score);
+		assert.equal(reconciled.awayTeam.players[0].statistics.pts, 10, 'opposing team untouched');
+
+		// Already-reconciled games must never be modified, even when an unattributed make exists.
+		const untouched = scraper.normalizeRosettaBoxScore('O2026_reconcile', '2026', buildMatch(10));
+		assert.equal(untouched.homeTeam.players.find(p => p.playerId === 'sc').statistics.pts, 10);
+		assert.equal(untouched.homeTeam.players.find(p => p.playerId === 'sc').statistics.fgm, 4);
 	});
 
 	test('NblScraper HTML Parser should correctly parse NBL team names, scores, and player statistics from Proballers HTML', async () => {
@@ -256,6 +367,30 @@ test.describe('Oceania NBL Scraper & Pipeline Integration', () => {
 		assert.equal(adams.statistics.min, '32:10');
 	});
 
+	test('NblScraper HTML Parser should return unplayed skeleton when HTML has no stats tables and indicates unplayed/not found', async () => {
+		const unplayedHtml = `
+			<html>
+			<head><title>Chiba Jets v Perth Wildcats | NBL.com.au</title></head>
+			<body>
+				<script type="application/ld+json">
+				{
+					"@type": "SportsEvent",
+					"eventStatus": "https://schema.org/EventScheduled"
+				}
+				</script>
+				<div>Game not yet played</div>
+			</body>
+			</html>
+		`;
+
+		const boxscore = parseNblHtml(unplayedHtml, '', '', 'O2026_b21582c8-8950-11f1-8465-4b44b77db058', '2026');
+		assert.equal(boxscore.gameId, 'O2026_b21582c8-8950-11f1-8465-4b44b77db058');
+		assert.equal(boxscore.homeTeam.teamName, 'Unplayed');
+		assert.equal(boxscore.awayTeam.teamName, 'Unplayed');
+		assert.equal(boxscore.homeTeam.players.length, 0);
+		assert.equal(boxscore.awayTeam.players.length, 0);
+	});
+
 	test('Full Oceania Pipeline Integration: Extract -> Transform -> Load', async () => {
 		try {
 			const scraper = new NblScraper();
@@ -269,6 +404,11 @@ test.describe('Oceania NBL Scraper & Pipeline Integration', () => {
 			const transformed = await transformStage(league, year);
 			assert.ok(transformed.players.length > 0);
 			assert.ok(transformed.teams.length > 0);
+			assert.equal(transformed.competitions[0].id, 'nbl');
+			assert.ok(transformed.catalog_teams.length > 0);
+			assert.ok(transformed.team_aliases.length > 0);
+			assert.ok(transformed.catalog_players.length > 0);
+			assert.ok(transformed.games.some(game => game.id === 'O2024_10001'));
 
 			// Assert transformed records
 			const goulding = transformed.players.find(p => p.player_id === 'chris-goulding');
@@ -287,7 +427,7 @@ test.describe('Oceania NBL Scraper & Pipeline Integration', () => {
 			await loadStage(league, year, transformed);
 
 			// 4. Verify in Database
-			const db = await initDatabase(league);
+			const db = await initDatabase(league, 'nbl');
 			try {
 				const playerStats = db.prepare('SELECT * FROM player_game_stats WHERE league = ? AND season = ?').all('nbl', year);
 				assert.ok(playerStats.length > 0);
@@ -296,6 +436,11 @@ test.describe('Oceania NBL Scraper & Pipeline Integration', () => {
 				const teamStats = db.prepare('SELECT * FROM team_game_stats WHERE league = ? AND season = ?').all('nbl', year);
 				assert.ok(teamStats.length > 0);
 				assert.ok(teamStats.some(t => t.team_name === 'MELBOURNE UNITED'));
+				assert.equal(db.prepare("SELECT COUNT(*) AS n FROM competitions WHERE id = 'nbl'").get().n, 1);
+				assert.ok(db.prepare('SELECT COUNT(*) AS n FROM teams').get().n > 0);
+				assert.ok(db.prepare('SELECT COUNT(*) AS n FROM team_aliases').get().n > 0);
+				assert.ok(db.prepare('SELECT COUNT(*) AS n FROM players').get().n > 0);
+				assert.equal(db.prepare("SELECT COUNT(*) AS n FROM games WHERE id = 'O2024_10001'").get().n, 1);
 			} finally {
 				db.close();
 			}

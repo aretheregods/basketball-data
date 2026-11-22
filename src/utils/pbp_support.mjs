@@ -14,7 +14,7 @@
  * `europe*` prefix check in {@link isPbpSupported}.
  * @type {ReadonlySet<string>}
  */
-export const PBP_SUPPORTED_LEAGUES = Object.freeze(new Set(['nba', 'wnba', 'nbl', 'europe', 'bleague']));
+export const PBP_SUPPORTED_LEAGUES = Object.freeze(new Set(['nba', 'wnba', 'nbl', 'europe', 'bleague', 'cba']));
 
 /**
  * @description Normalizes a league CLI key down to its registry key. Strips the `_test` harness

@@ -89,12 +89,219 @@ export function normalizeNblAction(textRaw, actionType, success = false) {
 }
 
 /**
+ * @description Extracts a stable scalar identifier from a feed entity that may be either a
+ * plain ID string or an embedded object. Rosetta payloads attach full player/team objects to
+ * every action, so stringifying them directly yields "[object Object]". Prefers `external_id`
+ * so the result stays in the same ID space as the normalized boxscore (`external_id || id`).
+ * @param {any} entity - Feed entity: scalar ID, object with `external_id`/`id`, or nullish.
+ * @returns {string|null} Scalar identifier, or null when none is available.
+ */
+export function extractEntityId(entity) {
+	if (entity === null || entity === undefined || entity === '') return null;
+	if (typeof entity === 'object') {
+		const id = entity.external_id || entity.id || '';
+		return id ? String(id) : null;
+	}
+	const value = String(entity).trim();
+	// Guard against an already-stringified unidentified object leaking through.
+	return value && value !== '[object Object]' ? value : null;
+}
+
+/**
+ * @description Identifies a structural feed action that closes a period or the game. Such
+ * actions carry no clock in the Rosetta payload, so they must be anchored to the end of their
+ * period (00:00) rather than defaulting to the period start.
+ * @param {Object} action - Raw play-by-play action.
+ * @returns {boolean} True when the action marks a period/game completion.
+ */
+function isCompletionAction(action) {
+	const text = String(action?.readable_action_type || action?.text || action?.description || '').toLowerCase();
+	const subType = String(action?.sub_type || action?.subType || '').toLowerCase();
+	return text.includes('complete') || text.includes('confirmed') || subType === 'confirmed';
+}
+
+/**
+ * @description Resolves the period-start clock string for a period (10:00 for quarters, 05:00
+ * for overtime). Used as the fallback clock for structural period-start actions.
+ * @param {number} period
+ * @returns {string} Period-start clock.
+ */
+function periodStartClock(period) {
+	return Number(period) <= 4 ? '10:00' : '05:00';
+}
+
+/**
+ * @description Sorts raw play-by-play actions into chronological order. The Rosetta/NBL feed
+ * is not reliably ordered (some games arrive newest-first, others carry late-logged actions
+ * out of sequence), so stint construction and running-score accumulation require an explicit
+ * sort. The game clock counts down within a period, so chronological order is descending clock
+ * with `action_id` breaking ties. Clock-less structural markers are anchored to the period
+ * start (pending/start) or period end (completion).
+ * @param {Object[]} actions - Raw play-by-play actions.
+ * @returns {Object[]} New array in chronological order.
+ */
+export function sortActionsChronologically(actions) {
+	if (!Array.isArray(actions)) return [];
+	const periodOf = action => {
+		const value = parseInt(action?.period ?? action?.quarter ?? 1, 10);
+		return Number.isFinite(value) ? value : 1;
+	};
+	const clockOf = action => {
+		const raw = action?.gt ?? action?.clock ?? action?.time;
+		if (raw === null || raw === undefined || raw === '') {
+			return isCompletionAction(action) ? 0 : parseFibaClockToSeconds(periodStartClock(periodOf(action)), periodOf(action));
+		}
+		return parseFibaClockToSeconds(raw, periodOf(action));
+	};
+	const idOf = action => {
+		const value = Number(action?.action_id ?? action?.actionNumber ?? action?.actionId ?? action?.eventNum);
+		return Number.isFinite(value) ? value : Number.MAX_SAFE_INTEGER;
+	};
+
+	return actions
+		.map((action, index) => ({ action, index }))
+		.sort((left, right) => {
+			const periodDelta = periodOf(left.action) - periodOf(right.action);
+			if (periodDelta !== 0) return periodDelta;
+
+			const leftClock = clockOf(left.action);
+			const rightClock = clockOf(right.action);
+			if (leftClock !== rightClock) return rightClock - leftClock;
+
+			const idDelta = idOf(left.action) - idOf(right.action);
+			if (idDelta !== 0) return idDelta;
+
+			return left.index - right.index;
+		})
+		.map(entry => entry.action);
+}
+
+/**
+ * @description Resolves successful scoring actions that the feed recorded without a player
+ * attribution. Uses the and-one signature: a made field goal immediately followed by an
+ * attributed free throw at the same period/clock from the same team was scored by the
+ * free-throw shooter (the player fouled in the act of shooting). Makes that cannot be
+ * resolved under those constraints are omitted so callers never guess. Actions are sorted
+ * chronologically first, so the and-one free throw is always scanned after its make
+ * regardless of the feed's own ordering.
+ * @param {Object[]} actions - Play-by-play action list (Rosetta `play_by_play` entries).
+ * @returns {Map<string, Object>} Map of stringified `action_id` to the attributed player object.
+ */
+export function resolveUnattributedMakes(actions) {
+	const resolved = new Map();
+	if (!Array.isArray(actions)) return resolved;
+	const ordered = sortActionsChronologically(actions);
+
+	const isUnattributedMake = action =>
+		action &&
+		action.success === true &&
+		!action.player &&
+		action.action_id !== undefined &&
+		action.action_id !== null &&
+		['2pt', '3pt', 'freeThrow'].includes(action.action_type);
+
+	for (let i = 0; i < ordered.length; i++) {
+		const make = ordered[i];
+		if (!isUnattributedMake(make)) continue;
+		const period = String(make.period ?? '');
+		const clock = make.clock !== undefined && make.clock !== null ? String(make.clock) : null;
+		const teamId = extractEntityId(make.team);
+
+		// Scan forward within the same period for the and-one free throw (bounded window).
+		for (let j = i + 1; j < ordered.length && j <= i + 15; j++) {
+			const next = ordered[j];
+			if (String(next.period ?? '') !== period) break;
+			if (next.action_type !== 'freeThrow' || !next.player) continue;
+			const nextClock = next.clock !== undefined && next.clock !== null ? String(next.clock) : null;
+			if (clock !== null && nextClock !== null && clock !== nextClock) continue;
+			const nextTeamId = extractEntityId(next.team);
+			if (teamId && nextTeamId && teamId !== nextTeamId) continue;
+			resolved.set(String(make.action_id), next.player);
+			break;
+		}
+	}
+	return resolved;
+}
+
+/**
+ * @description Parses a Rosetta duration string ("MM:SS" or decimal minutes) into seconds.
+ * @param {any} value - Duration value from the feed.
+ * @returns {number} Duration in seconds (0 when unparseable).
+ */
+function parseDurationSeconds(value) {
+	if (typeof value === 'string' && value.includes(':')) {
+		const [minutes, seconds] = value.split(':').map(Number);
+		return (Number.isFinite(minutes) ? minutes : 0) * 60 + (Number.isFinite(seconds) ? seconds : 0);
+	}
+	const numeric = Number(value);
+	return Number.isFinite(numeric) ? numeric * 60 : 0;
+}
+
+/**
+ * @description Extracts the starting five from a Rosetta payload's `player_match_statistics`
+ * (period 0 rows flagged `starter`). Some seasons omit the starter flag entirely; in that case
+ * the five players with the most minutes are used as the starting five, since starters almost
+ * always lead their team in minutes. Seeding lineups with the real starters avoids the drift
+ * caused by inferring the on-court five from whichever players happen to appear first in
+ * play-by-play events — a bench player who scores early otherwise displaces a starter, and the
+ * starter's later "out" substitution becomes a no-op that inflates the lineup past five.
+ * @param {any} rawJson - Raw Rosetta payload (wrapper object with `data` is supported).
+ * @param {string|null} homeTeamId - Resolved home team ID.
+ * @param {string|null} awayTeamId - Resolved away team ID.
+ * @returns {{ home: string[], away: string[] }} Starter IDs for each side (may be empty).
+ */
+function extractStartingLineups(rawJson, homeTeamId, awayTeamId) {
+	const result = { home: [], away: [] };
+	const data = rawJson?.data ? rawJson.data : rawJson;
+	const rows = data && !Array.isArray(data) ? data.player_match_statistics : null;
+	if (!Array.isArray(rows)) return result;
+
+	const teamKeyOf = row => extractEntityId(row?.team) || extractEntityId(row?.match?.team) || '';
+	const playerIdOf = row => extractEntityId(row?.player);
+	const periodRows = rows.filter(row => String(row?.period ?? '0') === '0');
+
+	// Group candidate starters by team (only teams we can resolve from the payload).
+	const byTeam = new Map();
+	for (const row of periodRows) {
+		const playerId = playerIdOf(row);
+		if (!playerId) continue;
+		const teamKey = teamKeyOf(row);
+		if (teamKey !== homeTeamId && teamKey !== awayTeamId) continue;
+		if (!byTeam.has(teamKey)) byTeam.set(teamKey, []);
+		byTeam.get(teamKey).push({ playerId, starter: row.starter === true, minutes: parseDurationSeconds(row.minutes) });
+	}
+
+	const byMinutes = new Map();
+	for (const [teamKey, entries] of byTeam.entries()) {
+		byMinutes.set(teamKey, [...entries].sort((a, b) => b.minutes - a.minutes).map(entry => entry.playerId));
+	}
+
+	for (const [teamKey, entries] of byTeam.entries()) {
+		let chosen;
+		if (entries.some(entry => entry.starter)) {
+			chosen = entries.filter(entry => entry.starter).map(entry => entry.playerId);
+		} else {
+			chosen = (byMinutes.get(teamKey) || []).slice(0, 5);
+		}
+		const target = teamKey === homeTeamId ? result.home : result.away;
+		for (const id of chosen) {
+			if (!target.includes(id)) target.push(id);
+		}
+	}
+	return result;
+}
+
+/**
  * @description State Machine to group events by period and track substitutions into 5-on-5 stint intervals.
  * @param {string} gameId
  * @param {Object[]} events
+ * @param {string|null} [competitionId=null]
+ * @param {string|null} [payloadHomeTeamId=null] - Home team ID from the feed payload, when available.
+ * @param {string|null} [payloadAwayTeamId=null] - Away team ID from the feed payload, when available.
+ * @param {{home: string[], away: string[]}} [startingLineups] - Optional starting five per side.
  * @returns {Object[]}
  */
-function buildStintsFromEvents(gameId, events, competitionId = null) {
+function buildStintsFromEvents(gameId, events, competitionId = null, payloadHomeTeamId = null, payloadAwayTeamId = null, startingLineups = null) {
 	const stints = [];
 	const periodMap = new Map();
 
@@ -105,8 +312,10 @@ function buildStintsFromEvents(gameId, events, competitionId = null) {
 			teamIds.push(evt.team_id);
 		}
 	}
-	const homeTeamId = teamIds[0] || null;
-	const awayTeamId = teamIds[1] || null;
+	// Prefer the payload's home/away identities (Rosetta supplies them); fall back to the
+	// historical first-seen convention for feeds without team metadata.
+	const homeTeamId = payloadHomeTeamId || teamIds[0] || null;
+	const awayTeamId = payloadAwayTeamId || teamIds.find(id => id !== homeTeamId) || null;
 
 	for (const evt of events) {
 		if (!periodMap.has(evt.period)) {
@@ -115,10 +324,18 @@ function buildStintsFromEvents(gameId, events, competitionId = null) {
 		periodMap.get(evt.period).push(evt);
 	}
 
+	// Lineups persist across period breaks: the five players on court at the end of a period
+	// start the next one unless the feed records a between-period substitution. Carrying the
+	// sets across periods keeps period-start stints populated and lets period-start "Out"
+	// events remove the correct player instead of no-op'ing against an empty lineup.
+	// Seed with the feed's declared starting five when available. Without this, the first
+	// five players seen in play-by-play become the de-facto starters and any later "out" for
+	// a real starter is a no-op, growing lineups past five players.
+	const homeLineup = new Set(startingLineups?.home || []);
+	const awayLineup = new Set(startingLineups?.away || []);
+
 	for (const [period, pEvents] of periodMap.entries()) {
 		let stintIndex = 1;
-		const homeLineup = new Set();
-		const awayLineup = new Set();
 
 		const defaultStartSecs = period <= 4 ? 600 : 300;
 		const defaultStartClock = period <= 4 ? "10:00" : "05:00";
@@ -153,7 +370,21 @@ function buildStintsFromEvents(gameId, events, competitionId = null) {
 			else if (isRebound && String(evt.sub_type || '').toLowerCase().includes('off')) stintOreb++;
 			else if (isTurnover) stintTov++;
 
-			if (isSub || i === pEvents.length - 1) {
+			// Substitutions recorded at the same clock happen together during a dead ball, so
+			// they must be applied as one batch: emit the stint boundary before the first sub of
+			// the batch, then apply every In/Out before the next stint begins. Emitting per sub
+			// would produce transient 6+ player lineups between an early "In" and its paired "Out".
+			const isSubEvent = event => {
+				const type = String(event?.event_type || '').toLowerCase();
+				return type.includes('sub') || type === '8';
+			};
+			const previousEvent = pEvents[i - 1];
+			const startsSubBatch = isSub && (!previousEvent
+				|| !isSubEvent(previousEvent)
+				|| String(previousEvent.clock) !== String(evt.clock));
+			const isFinalEvent = i === pEvents.length - 1;
+
+			if (startsSubBatch || (isFinalEvent && !isSub)) {
 				const durationSecs = Math.max(0, Number((stintStartSecs - evt.seconds_remaining).toFixed(2)));
 				const possEst = Math.max(0, Number((stintFga + (0.44 * stintFta) - stintOreb + stintTov).toFixed(1)));
 
@@ -187,15 +418,25 @@ function buildStintsFromEvents(gameId, events, competitionId = null) {
 			}
 
 			if (evt.player_id) {
-				const isHomePlayer = (homeTeamId && evt.team_id === homeTeamId) || homeLineup.has(evt.player_id) || (!awayLineup.has(evt.player_id) && homeLineup.size < 5);
+				// When both the event and the game carry team identities, the team match is
+				// authoritative; otherwise fall back to lineup membership / first-seen routing.
+				const isHomePlayer = (homeTeamId && evt.team_id)
+					? evt.team_id === homeTeamId
+					: (homeLineup.has(evt.player_id) || (!awayLineup.has(evt.player_id) && homeLineup.size < 5));
+				const activeLineup = isHomePlayer ? homeLineup : awayLineup;
 
 				if (isSub) {
-					if (isHomePlayer || homeLineup.has(evt.player_id)) {
-						homeLineup.delete(evt.player_id);
-						if (evt.secondary_player_id) homeLineup.add(evt.secondary_player_id);
+					const subType = String(evt.sub_type || '').toLowerCase();
+					if (subType === 'in') {
+						// Rosetta-style substitution records carry only the entering player.
+						activeLineup.add(evt.player_id);
+					} else if (subType === 'out') {
+						activeLineup.delete(evt.player_id);
 					} else {
-						awayLineup.delete(evt.player_id);
-						if (evt.secondary_player_id) awayLineup.add(evt.secondary_player_id);
+						// FIBA-style substitution records: `player_id` is the player leaving and
+						// `secondary_player_id` the player entering.
+						activeLineup.delete(evt.player_id);
+						if (evt.secondary_player_id) activeLineup.add(evt.secondary_player_id);
 					}
 				} else {
 					if (isHomePlayer) {
@@ -226,6 +467,14 @@ export function transformNblPbp(gameId, rawJson, competitionId = null) {
 
 	// Unwrap wrapper objects if nested in { source, data }
 	let dataPayload = rawJson.data ? rawJson.data : rawJson;
+	// Capture the payload's home/away team identities before unwrapping to the bare actions
+	// array so stints route lineups against the true home side instead of first-seen order.
+	let payloadHomeTeamId = null;
+	let payloadAwayTeamId = null;
+	if (dataPayload && typeof dataPayload === 'object' && !Array.isArray(dataPayload)) {
+		payloadHomeTeamId = extractEntityId(dataPayload.home_team);
+		payloadAwayTeamId = extractEntityId(dataPayload.away_team);
+	}
 	if (dataPayload.play_by_play && Array.isArray(dataPayload.play_by_play)) {
 		dataPayload = dataPayload.play_by_play;
 	}
@@ -245,16 +494,28 @@ export function transformNblPbp(gameId, rawJson, competitionId = null) {
 		rawEvents = dataPayload.game.actions || dataPayload.game.plays || dataPayload.game.pbp;
 	}
 
+	// Sort chronologically before transforming. Rosetta payloads arrive in inconsistent order
+	// (frequently newest-first), which otherwise produces inverted/zero-length stints and
+	// makes and-one resolution scan backwards.
+	const orderedActions = sortActionsChronologically(rawEvents);
 	const compId = competitionId || (rawJson && (rawJson.competitionId || rawJson.competition_id)) || null;
+	// Rosetta occasionally records a made basket without a player; recover those scorers via
+	// the and-one free throw that follows so event-level player attribution stays complete.
+	const unattributedMakes = resolveUnattributedMakes(orderedActions);
 	const events = [];
 	let runningHomeScore = 0;
 	let runningAwayScore = 0;
 
-	for (let i = 0; i < rawEvents.length; i++) {
-		const action = rawEvents[i];
+	for (let i = 0; i < orderedActions.length; i++) {
+		const action = orderedActions[i];
 
 		const period = parseInt(action.period || action.quarter || 1, 10);
-		const clockRaw = action.gt ?? action.clock ?? action.time ?? "10:00";
+		// Clock-less structural actions (period pending/complete, fixture markers) are anchored
+		// to the correct end of their period so stint boundaries stay clock-monotonic.
+		const rawClock = action.gt ?? action.clock ?? action.time;
+		const clockRaw = (rawClock === null || rawClock === undefined || rawClock === '')
+			? (isCompletionAction(action) ? '00:00' : periodStartClock(period))
+			: rawClock;
 		const secondsRemaining = parseFibaClockToSeconds(clockRaw, period);
 		const gameSecondsRemaining = calculateGameSecondsRemaining(period, secondsRemaining);
 
@@ -282,8 +543,16 @@ export function transformNblPbp(gameId, rawJson, competitionId = null) {
 		const normalizedType = normalizeNblAction(textDesc, eventTypeRaw, isSuccess);
 		const isScoring = isSuccess || action.isFieldGoal === 1 || action.isScoringPlay === 1 || ['2FGM', '3FGM', 'FTM'].includes(normalizedType);
 
-		const teamId = action.team ? String(action.team) : (action.tno ? String(action.tno) : (action.teamId ? String(action.teamId) : null));
-		const playerId = action.player ? String(action.player) : (action.personId ? String(action.personId) : (action.playerId ? String(action.playerId) : null));
+		// Rosetta embeds full objects on `team`/`player`; extract their scalar IDs so events
+		// never store "[object Object]". Unattributed makes recover the scorer via and-one.
+		const teamId = extractEntityId(action.team)
+			|| (action.tno ? String(action.tno) : null)
+			|| (action.teamId ? String(action.teamId) : null);
+		const andOnePlayer = unattributedMakes.get(String(action.action_id));
+		const playerId = extractEntityId(action.player)
+			|| (action.personId ? String(action.personId) : null)
+			|| (action.playerId ? String(action.playerId) : null)
+			|| (andOnePlayer ? extractEntityId(andOnePlayer) : null);
 		const secondaryPlayerId = action.subPersonId || action.secondaryPlayerId || action.assistPersonId || null;
 
 		const actionNum = action.action_id ?? action.actionNumber ?? action.actionId ?? action.eventNum ?? (i + 1);
@@ -314,7 +583,10 @@ export function transformNblPbp(gameId, rawJson, competitionId = null) {
 		});
 	}
 
-	const stints = buildStintsFromEvents(gameId, events, compId);
+	// Rosetta boxscores identify the true starting five; seeding lineups with them prevents
+	// early bench scorers from displacing starters and inflating lineups past five players.
+	const startingLineups = extractStartingLineups(rawJson, payloadHomeTeamId, payloadAwayTeamId);
+	const stints = buildStintsFromEvents(gameId, events, compId, payloadHomeTeamId, payloadAwayTeamId, startingLineups);
 
 	return { events, stints };
 }

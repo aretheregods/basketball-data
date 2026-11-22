@@ -1,4 +1,5 @@
 import { HTTPClient } from '#utils';
+import { buildNblTeamIdSet, isInterleaguePreseasonMatch } from './nblScheduleUtils.mjs';
 
 /**
  * @description Harvester for Oceania NBL schedules from official Rosetta API, NBL Schedule page navigation, & Proballers.
@@ -30,12 +31,62 @@ export class NblHarvester extends HTTPClient {
 
 		const allSlugs = [];
 		const unplayedGameIds = new Set();
+		// Raw schedule records are collected first so the interleague/preseason filter can
+		// see the full regular-season roster before any preseason slug is emitted.
+		const collectedMatches = [];
 		const isExplicitlyUnplayed = (match) => {
 			const status = String(match?.match_status ?? match?.matchStatus ?? match?.status ?? match?.match_status_string ?? '').trim().toLowerCase();
 			if (/^(postponed|cancelled|canceled)$/.test(status)) return true;
 			if (!/^(scheduled|upcoming|pending|not.?started|confirmed)$/.test(status)) return false;
 			const start = Date.parse(match?.start_time_datetime ?? match?.start_time ?? match?.startTime ?? match?.scheduled_at ?? '');
 			return Number.isFinite(start) && start > Date.now();
+		};
+
+		/**
+		 * @description Emits discovery slugs, unplayed markers, and game-URL mappings for a
+		 * batch of collected Rosetta schedule matches, skipping preseason interleague
+		 * exhibitions (an NBL club vs a non-NBL opponent) that are irrelevant to NBL analysis.
+		 * Fails open: matches without `match_type`/team metadata are always emitted so
+		 * partial schedule payloads can never drop a legitimate NBL fixture.
+		 * @param {Object[]} matches - Collected Rosetta schedule match objects.
+		 * @returns {number} Count of interleague preseason matches skipped.
+		 */
+		const emitMatchSlugs = (matches) => {
+			const nblTeamIds = buildNblTeamIdSet(matches);
+			const seenIds = new Set();
+			let skippedInterleague = 0;
+
+			for (const m of matches) {
+				if (!m || !m.id) continue;
+				const matchId = String(m.id);
+				if (seenIds.has(matchId)) continue;
+				seenIds.add(matchId);
+
+				if (isInterleaguePreseasonMatch(m, nblTeamIds)) {
+					skippedInterleague += 1;
+					continue;
+				}
+
+				const slugBase = m.match_slug || m.slug || `${m.home_team?.team_code || 'HOME'}-vs-${m.away_team?.team_code || 'AWAY'}`;
+				const cleanSlug = slugBase.toLowerCase().replace(/[^a-z0-9\s-]/g, '').trim().replace(/[\s-]+/g, '-');
+				const gameKey = `${cleanSlug}-O${year}_${m.id}`;
+				allSlugs.push(gameKey);
+				if (isExplicitlyUnplayed(m)) {
+					unplayedGameIds.add(matchId);
+				}
+
+				if (this.scraper && typeof this.scraper.setGameUrl === 'function') {
+					this.scraper.setGameUrl(`O${year}_${m.id}`, `https://www.nbl.com.au/matches/${cleanSlug}`);
+					this.scraper.setGameUrl(m.id, `https://www.nbl.com.au/matches/${cleanSlug}`);
+					this.scraper.setGameUrl(gameKey, `https://www.nbl.com.au/matches/${cleanSlug}`);
+					if (m.external_media_id) {
+						this.scraper.setGameUrl(`O${year}_${m.external_media_id}`, `https://www.nbl.com.au/matches/${cleanSlug}`);
+						this.scraper.setGameUrl(m.external_media_id, `https://www.nbl.com.au/matches/${cleanSlug}`);
+					}
+				}
+			}
+
+			return skippedInterleague;
 		};
 
 		// Primary Source 1: Direct Rosetta API Schedule Endpoints
@@ -61,26 +112,7 @@ export class NblHarvester extends HTTPClient {
 					const json = await res.json();
 					const matches = Array.isArray(json?.data) ? json.data : [];
 					if (matches.length > 0) {
-						for (const m of matches) {
-							if (!m || !m.id) continue;
-							const slugBase = m.match_slug || `${m.home_team?.team_code || 'HOME'}-vs-${m.away_team?.team_code || 'AWAY'}`;
-							const cleanSlug = slugBase.toLowerCase().replace(/[^a-z0-9\s-]/g, '').trim().replace(/[\s-]+/g, '-');
-							const gameKey = `${cleanSlug}-O${year}_${m.id}`;
-							allSlugs.push(gameKey);
-							if (isExplicitlyUnplayed(m)) {
-								unplayedGameIds.add(String(m.id));
-							}
-
-							if (this.scraper && typeof this.scraper.setGameUrl === 'function') {
-								this.scraper.setGameUrl(`O${year}_${m.id}`, `https://www.nbl.com.au/matches/${cleanSlug}`);
-								this.scraper.setGameUrl(m.id, `https://www.nbl.com.au/matches/${cleanSlug}`);
-								this.scraper.setGameUrl(gameKey, `https://www.nbl.com.au/matches/${cleanSlug}`);
-								if (m.external_media_id) {
-									this.scraper.setGameUrl(`O${year}_${m.external_media_id}`, `https://www.nbl.com.au/matches/${cleanSlug}`);
-									this.scraper.setGameUrl(m.external_media_id, `https://www.nbl.com.au/matches/${cleanSlug}`);
-								}
-							}
-						}
+						collectedMatches.push(...matches);
 					}
 				}
 			}
@@ -88,8 +120,18 @@ export class NblHarvester extends HTTPClient {
 			console.warn(`⚠️ [NblHarvester] Rosetta API schedule fetch failed for ${year}: ${err.message}`);
 		}
 
+		// Emit only after both schedule endpoints are collected so the interleague filter
+		// can see the full regular-season roster before judging any preseason fixture.
+		if (collectedMatches.length > 0) {
+			const skippedInterleague = emitMatchSlugs(collectedMatches);
+			if (skippedInterleague > 0) {
+				console.log(`⏭️ [NblHarvester] Skipped ${skippedInterleague} interleague preseason exhibition game(s) for season ${year}.`);
+			}
+		}
+
 		// Primary Source 2: Playwright NBL Schedule Navigation (https://www.nbl.com.au/schedule) & Response Interception
 		if (allSlugs.length === 0) {
+			const interceptedMatches = [];
 			try {
 				const { chromium } = await import('playwright');
 				const browser = await chromium.launch({
@@ -113,11 +155,7 @@ export class NblHarvester extends HTTPClient {
 								const id = item.id || item.external_id || item.external_media_id;
 								const slug = item.match_slug || item.slug || `${item.home_team?.team_code || 'home'}-v-${item.away_team?.team_code || 'away'}`;
 								if (id && slug) {
-									const cleanSlug = slug.toLowerCase().replace(/[^a-z0-9\s-]/g, '').trim().replace(/[\s-]+/g, '-');
-									allSlugs.push(`${cleanSlug}-O${year}_${id}`);
-									if (isExplicitlyUnplayed(item)) {
-										unplayedGameIds.add(String(id));
-									}
+									interceptedMatches.push(item.id ? item : { ...item, id });
 								}
 							}
 						} catch (e) {}
@@ -144,6 +182,14 @@ export class NblHarvester extends HTTPClient {
 				}
 
 				await browser.close().catch(() => {});
+
+				// Emit intercepted schedule JSON through the same interleague filter as the
+				// Rosetta path (after close so async response handlers have settled).
+				// DOM link slugs above carry no team metadata and pass through.
+				const skippedInterleague = emitMatchSlugs(interceptedMatches);
+				if (skippedInterleague > 0) {
+					console.log(`⏭️ [NblHarvester] Skipped ${skippedInterleague} interleague preseason exhibition game(s) for season ${year}.`);
+				}
 			} catch (err) {
 				console.warn(`⚠️ [NblHarvester] Playwright NBL schedule navigation failed: ${err.message}`);
 			}

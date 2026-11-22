@@ -148,7 +148,8 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 	if (data && (Array.isArray(data.players) || Array.isArray(data.teams))) {
 		const playersCount = Array.isArray(data.players) ? data.players.length : 0;
 		const teamsCount = Array.isArray(data.teams) ? data.teams.length : 0;
-		if (playersCount > 0 || teamsCount > 0) {
+		const gamesCount = Array.isArray(data.games) ? data.games.length : 0;
+		if (playersCount > 0 || teamsCount > 0 || gamesCount > 0) {
 			hasDirectData = true;
 		}
 	}
@@ -479,7 +480,8 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 	// ORIGINAL NON-EUROPE LEAGUE LOAD LOGIC (NBA, WNBA, etc.)
 	// ------------------------------------------------------------
 	console.log(`💾 Connecting to SQLite local staging database [data/SQL/${league.toUpperCase()}.sqlite]...`);
-	const db = await initDatabase(league);
+	const standaloneCatalogLeague = ['bleague', 'cba', 'nbl'].includes(league.toLowerCase()) ? league.toLowerCase() : '';
+	const db = await initDatabase(league, standaloneCatalogLeague);
 
 	try {
 		db.exec('BEGIN TRANSACTION');
@@ -512,6 +514,35 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 			for (const team of teams) {
 				const values = keys.map(k => team[k]);
 				insertStmt.run(...values);
+			}
+		}
+		if ((league.toLowerCase() === 'nba' || ['bleague', 'cba', 'nbl'].includes(league.toLowerCase())) && (Array.isArray(data.games) || ['bleague', 'cba', 'nbl'].includes(league.toLowerCase()))) {
+			const games = data.games;
+			if (['bleague', 'cba', 'nbl'].includes(league.toLowerCase()) || games.length > 0) {
+				console.log(`📥 Inserting ${games.length} rows into 'games'...`);
+				const competitionStmt = db.prepare(`INSERT OR REPLACE INTO competitions (id, name, type) VALUES (?, ?, ?)`);
+				const competitionId = league.toLowerCase();
+				const competitionName = { nba: 'National Basketball Association', bleague: 'B.LEAGUE', cba: 'Chinese Basketball Association', nbl: 'National Basketball League' }[competitionId];
+				competitionStmt.run(competitionId, competitionName, 'league');
+				const teamStmt = db.prepare(`INSERT OR REPLACE INTO teams (id, canonical_name, country_code, primary_domestic_league_id) VALUES (?, ?, ?, ?)`);
+				if (['bleague', 'cba', 'nbl'].includes(league.toLowerCase())) {
+					for (const team of data.catalog_teams || []) teamStmt.run(team.id, team.canonical_name, team.country_code, team.primary_domestic_league_id);
+					const aliasStmt = db.prepare(`INSERT OR REPLACE INTO team_aliases (alias, team_id) VALUES (?, ?)`);
+					for (const alias of data.team_aliases || []) aliasStmt.run(alias.alias, alias.team_id);
+					const playerStmt = db.prepare(`INSERT OR REPLACE INTO players (id, canonical_name, normalized_name) VALUES (?, ?, ?)`);
+					for (const player of data.catalog_players || []) playerStmt.run(player.id, player.canonical_name, player.normalized_name);
+				}
+				const seenTeams = new Set();
+				for (const team of (['bleague', 'cba', 'nbl'].includes(league.toLowerCase()) ? [] : teams)) {
+					const id = String(team.team_id);
+					if (seenTeams.has(id)) continue;
+					seenTeams.add(id);
+					teamStmt.run(id, team.team_name, 'US', 'nba');
+				}
+				if (Array.isArray(games)) {
+					const gameStmt = db.prepare(`INSERT OR REPLACE INTO games (id, competition_id, season_id, game_date, home_team_id, away_team_id, home_score, away_score) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+					for (const game of games) gameStmt.run(game.id, game.competition_id, game.season_id, game.game_date, game.home_team_id, game.away_team_id, game.home_score, game.away_score);
+				}
 			}
 		}
 

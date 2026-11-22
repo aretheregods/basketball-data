@@ -443,15 +443,19 @@ test.describe('NBAScraper & Pipeline Integration', () => {
 		const testYear = '1985'; // Custom year to keep SQL staging isolated
 		const rawDir = path.resolve('data/raw/nba', testYear);
 		const transformedDir = path.resolve('data/transformed/nba', testYear);
+		const schedulePath = path.resolve('data/raw/nba', `schedule_${testYear}.json`);
 
 		try {
 			await fs.mkdir(rawDir, { recursive: true });
 			await fs.writeFile(path.join(rawDir, '0022300001.json'), JSON.stringify(mockNBANextData.props.pageProps.game), 'utf8');
+			await fs.writeFile(schedulePath, JSON.stringify({ lscd: [{ mscd: { g: [{ gid: '0022300001', gcode: '20231024/LALBOS', v: { ta: 'LAL' }, h: { ta: 'BOS' }, gdte: '2023-10-24', h: { tid: 1610612738, ta: 'BOS', s: '108' }, v: { tid: 1610612747, ta: 'LAL', s: '103' } }] } }] }), 'utf8');
 
 			// 1. Run Transform Stage
 			const transformed = await transformStage('nba', testYear);
 			assert.equal(transformed.players.length, 2);
 			assert.equal(transformed.teams.length, 2);
+			assert.equal(transformed.games.length, 1);
+			assert.equal(transformed.games[0].game_date, '2023-10-24');
 
 			// Check ISO-8601 minutes conversion inside Transform
 			const kdPlayer = transformed.players.find(p => p.player_id === 201142);
@@ -482,6 +486,15 @@ test.describe('NBAScraper & Pipeline Integration', () => {
 					.all('nba', testYear);
 				assert.equal(teamRows.length, 2);
 				assert.equal(teamRows[0].team_name, "Boston Celtics");
+				const games = db.prepare(`SELECT * FROM games WHERE season_id = ?`).all(testYear);
+				assert.equal(games.length, 1);
+				assert.equal(games[0].competition_id, 'nba');
+				assert.equal(games[0].home_team_id, '1610612738');
+				assert.equal(games[0].away_team_id, '1610612747');
+				assert.equal(games[0].home_score, 108);
+				assert.equal(games[0].away_score, 103);
+				assert.equal(db.prepare('SELECT COUNT(*) AS count FROM competitions WHERE id = ?').get('nba').count, 1);
+				assert.equal(db.prepare('SELECT COUNT(*) AS count FROM teams WHERE id IN (?, ?)').get('1610612738', '1610612747').count, 2);
 			} finally {
 				db.close();
 			}
@@ -490,6 +503,7 @@ test.describe('NBAScraper & Pipeline Integration', () => {
 			// Cleanup generated raw and transformed paths
 			await fs.rm(rawDir, { recursive: true, force: true });
 			await fs.rm(transformedDir, { recursive: true, force: true });
+			await fs.rm(schedulePath, { force: true });
 			await fs.rm(path.resolve('data/SQL/NBA.sqlite'), { force: true });
 		}
 	});

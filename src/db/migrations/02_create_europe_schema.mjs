@@ -5,9 +5,9 @@
  * @param {string} [leagueId=''] - The league identifier (e.g. 'euroleague', 'acb')
  */
 export function up(db, leagueId = '') {
-	// Only create European schema tables for European leagues
-	// Non-European leagues (NBA, WNBA, etc.) don't need these tables
-	if (!leagueId) {
+	// This catalog is needed by Europe and NBA. Other standalone leagues continue
+	// to use their existing box score tables only.
+	if (!leagueId || (!String(leagueId).toLowerCase().startsWith('europe') && !['nba', 'bleague', 'cba', 'nbl'].includes(String(leagueId).toLowerCase()))) {
 		return;
 	}
 

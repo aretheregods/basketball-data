@@ -319,3 +319,16 @@ test('NBA PBP uses the play-by-play page first without waiting for blocked API s
 	assert.deepEqual(await new NbaPbpHarvester().fetchNbaPbp('0022600168', 'page_source_test'), playByPlay);
 	assert.equal(urls.length, 1);
 });
+
+test('NBA PBP reports a page shell without embedded data and uses the V3 Stats fallback', async () => {
+	const { NbaPbpHarvester } = await import('../src/scrapers/nba/harvesters/NbaPbpHarvester.mjs');
+	const urls = [];
+	fetchMock = async url => {
+		urls.push(url);
+		if (urls.length === 1) return { ok: true, text: async () => '<html><head><title>NBA Game Center</title></head><body>Loading…</body></html>' };
+		if (urls.length === 2) return { ok: false, status: 403 };
+		return { ok: true, json: async () => mockStatsApiPbpResponse };
+	};
+	assert.deepEqual(await new NbaPbpHarvester().fetchNbaPbp('0022300999', 'page_shell_test'), mockStatsApiPbpResponse);
+	assert.match(urls[2], /playbyplayv3\\?GameID=0022300999/);
+});

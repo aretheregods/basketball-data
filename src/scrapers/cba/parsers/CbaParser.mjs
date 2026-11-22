@@ -163,6 +163,16 @@ export function parseCbaGame(payload, gameId, season, meta = null) {
 
 	const homePlayers = parsePlayerRows(payload.homeCounts);
 	const awayPlayers = parsePlayerRows(payload.visitingCounts);
+	const metadataHasHome = Boolean(known && (known.homeTeamId || known.homeTeamName));
+	const metadataHasAway = Boolean(known && (known.awayTeamId || known.awayTeamName));
+	const metadataHasScores = Boolean(known && known.homeScore !== null && known.homeScore !== undefined &&
+		known.awayScore !== null && known.awayScore !== undefined);
+	const homePlayerScore = homePlayers.reduce((total, player) => total + player.statistics.pts, 0);
+	const awayPlayerScore = awayPlayers.reduce((total, player) => total + player.statistics.pts, 0);
+	const homeTeamName = known?.homeTeamName || '';
+	const awayTeamName = known?.awayTeamName || '';
+	const homeScore = metadataHasScores ? toNumber(known.homeScore) : homePlayerScore;
+	const awayScore = metadataHasScores ? toNumber(known.awayScore) : awayPlayerScore;
 
 	// Future/forfeit fixtures only contain the filtered summary row: keep known team
 	// identity but expose empty rosters so downstream stages treat it as unplayed.
@@ -175,15 +185,15 @@ export function parseCbaGame(payload, gameId, season, meta = null) {
 		season,
 		gameDate: (known && known.gameDate) || '',
 		homeTeam: {
-			teamId: (known && String(known.homeTeamId ?? '')) || '',
-			teamName: (known && known.homeTeamName) || '',
-			score: known ? toNumber(known.homeScore) : 0,
+			teamId: metadataHasHome ? String(known.homeTeamId ?? '') : '',
+			teamName: homeTeamName,
+			score: homeScore,
 			players: homePlayers
 		},
 		awayTeam: {
-			teamId: (known && String(known.awayTeamId ?? '')) || '',
-			teamName: (known && known.awayTeamName) || '',
-			score: known ? toNumber(known.awayScore) : 0,
+			teamId: metadataHasAway ? String(known.awayTeamId ?? '') : '',
+			teamName: awayTeamName,
+			score: awayScore,
 			players: awayPlayers
 		}
 	};

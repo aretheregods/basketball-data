@@ -1,0 +1,562 @@
+/**
+ * @file CbaPbpTransformer.mjs
+ * @description League-owned transformer that turns official CBA data-server
+ * `schedule-eventses/filterPage` rows into `game_play_by_play` and `game_stints` records.
+ *
+ * Feed semantics (decoded from the official payloads):
+ * - Rows carry a Chinese textual play (`textualFormat`), a period clock split across
+ *   `minutes`/`seconds` (FIBA 10-minute quarters, 5-minute overtimes), a running
+ *   `homeScore`/`visitorScore` and `quarterNum` (1-4 regulation, 5+ overtime).
+ * - The running scores are occasionally corrected (they dip and are restored later), so the
+ *   transformer carries them forward per row instead of deriving them from segment points.
+ * - `type` (1=home, 2=away) is the side of `playerCNNames[0]`, the row's primary actor.
+ *   Secondary actors (rebounder, assister, steal victim) may be on either side, so every
+ *   player is resolved through the roster map built from the payload's `players` array.
+ * - Rows carry no player IDs and never record starting-lineup entry substitutions; the
+ *   `players` array (from `schedule-other-data`) supplies `cnAlias` -> `playerId` plus the
+ *   `gameStart` starter flags used to seed the live lineups.
+ * - One row can describe several atomic actions (`X跳投，被Y盖掉，Z获得防守篮板`), so each row
+ *   splits into ordered segments and `event_id` is `<gameId>_<rowIndex>_<segmentIndex>`.
+ * - `playerScore`/`playerFouls`/`distance` are always null: shot coordinates and distance
+ *   are never available, so `loc_x`/`loc_y`/`shot_distance` stay null.
+ * - Team rebounds credit a team name (`辽宁本钢队获得防守篮板`) that is absent from the roster;
+ *   the shooter's side comes from `type`, an offensive team rebound stays with that side and
+ *   a defensive one belongs to the other.
+ *
+ * Stints follow the B.League single-pass machine: lineups are seeded from the starters, a
+ * stint closes on a period boundary (anchored on the old period's final row), on the first
+ * row of a substitution run (so lineups snapshot *before* the change applies) and at EOF,
+ * and a stint is only emitted when it held a play or a non-empty lineup.
+ */
+
+/**
+ * @description One atomic action parsed out of a CBA PBP text row.
+ * @typedef {Object} CbaPbpSegment
+ * @property {string} action - Event action key (e.g. `2FGM`, `STL`)
+ * @property {string|null} player - Chinese player name of the primary actor
+ * @property {string|null} secondary - Secondary player (assister/blocker/victim)
+ */
+
+/**
+ * @description Administrative event types (substitutions, timeouts and the opening tip).
+ * They may open or extend a stint but never count toward its possession estimate.
+ * @type {ReadonlySet<string>}
+ */
+export const CBA_ADMIN_EVENT_TYPES = Object.freeze(new Set(['SUB', 'TIMEOUT', 'JUMP_BALL']));
+
+/** @type {ReadonlySet<string>} Event types whose segments move the scoreboard */
+const MADE_SHOT_TYPES = Object.freeze(new Set(['2FGM', '3FGM', 'FTM']));
+
+/** @type {ReadonlySet<string>} Event types counted as a field goal attempt in the possession estimate */
+const POSSESSION_FGA_TYPES = Object.freeze(new Set(['2FGA', '3FGA', '2FGM', '3FGM']));
+
+/** @type {ReadonlySet<string>} Event types counted as a free throw attempt in the possession estimate */
+const POSSESSION_FTA_TYPES = Object.freeze(new Set(['FTA', 'FTM']));
+
+/**
+ * @description Classifies a shot clause into a made/miss attempt segment.
+ * @param {string} shooter - Chinese shooter name
+ * @param {string} rest - Shot clause text following the shooter name
+ * @returns {CbaPbpSegment[]} Single-element array holding the shot segment
+ */
+function shot(shooter, rest) {
+	// Lazy name capture can absorb a leading `三分` (e.g. `武子涵三分` + `跳投`) when
+	// the verb alternation doesn't anchor it; strip it so the name stays clean.
+	const name = shooter.endsWith('三分') ? shooter.slice(0, -2) : shooter;
+	const three = rest.includes('三分') || shooter.endsWith('三分');
+	// `盖掉` (blocked), `扣飞` (dunked over the rim) and `不中`/`未中`/`偏出` are misses
+	// even when the row never spells out a miss verb.
+	const miss = rest.includes('不中') || rest.includes('未中') || rest.includes('偏出')
+		|| rest.includes('盖掉') || rest.includes('扣飞');
+	const made = !miss;
+	return [{ action: `${three ? 3 : 2}FG${made ? 'M' : 'A'}`, player: name, secondary: null }];
+}
+
+/**
+ * @description Resolves an extracted name candidate against the row's known player names.
+ * Shot/foul modifiers can be absorbed into the candidate by lazy regex matching, either
+ * before the name (`后撤步约翰逊`) or after it (`约翰逊后撤步`). The row's `playerCNNames`
+ * lets us recover the true name by prefix or suffix match, preferring the longest match.
+ * @param {string} candidate - Name extracted from the text
+ * @param {string[]} knownNames - `playerCNNames` for the row (may be empty)
+ * @returns {string} Resolved name (candidate when no better match exists)
+ */
+function resolveName(candidate, knownNames) {
+	if (!candidate || !knownNames || knownNames.length === 0) return candidate;
+	if (knownNames.includes(candidate)) return candidate;
+	let best = '';
+	for (const n of knownNames) {
+		if (n.length <= best.length) continue;
+		if (candidate.startsWith(n) || candidate.endsWith(n)) best = n;
+	}
+	return best || candidate;
+}
+
+/**
+ * @description Classifies one CBA PBP textual description into ordered atomic segments.
+ * @param {string} text - `textualFormat` value from the events feed
+ * @param {string[]} [knownNames] - Row's `playerCNNames` used to resolve name candidates
+ * @returns {CbaPbpSegment[]} Ordered action segments (may be empty when unmatched)
+ */
+export function classifyCbaText(text, knownNames = []) {
+	const segs = classifyCbaTextRaw(text);
+	for (const s of segs) {
+		s.player = resolveName(s.player, knownNames);
+		s.secondary = resolveName(s.secondary, knownNames);
+	}
+	return segs;
+}
+
+/**
+ * @description Raw classifier: matches the textual description against the known CBA
+ * play-by-play grammar without name resolution. Grammar order matters — free throws anchor
+ * their name on the comma after `两罚`/`三罚`, fouls are checked before standalone shots
+ * because foul text can contain `投篮`, and compound shot/rebound rows are split here.
+ * @param {string} text - `textualFormat` value from the events feed
+ * @returns {CbaPbpSegment[]} Ordered action segments (empty when unmatched)
+ */
+function classifyCbaTextRaw(text) {
+	const t = String(text || '').trim();
+	if (!t) return [];
+
+	// Substitution: `TEAM队换人，X换下了Y`
+	let m = t.match(/^(.+?)队换人，(.+?)换下了(.+)$/);
+	if (m) return [{ action: 'SUB', player: m[2], secondary: m[3] }];
+
+	// Timeout: `TEAM常规暂停` / `TEAM暂停`
+	if (t.includes('暂停')) return [{ action: 'TIMEOUT', player: null, secondary: null }];
+
+	// Jump ball: `X和Y跳球，TEAM得到球权`
+	if (t.includes('跳球')) return [{ action: 'JUMP_BALL', player: null, secondary: null }];
+
+	// Free throw: `X两罚，第一罚命中` / `X三罚，第三罚不中，Y获得防守篮板`
+	// The comma after 两罚/三罚 anchors the name so it can't swallow the ordinal.
+	m = t.match(/^(.+?)(两罚|三罚)，(第一罚|第二罚|第三罚)(命中|不中)(.*)$/);
+	if (m) {
+		const [, shooter, , , result, tail] = m;
+		const segs = [{ action: result === '命中' ? 'FTM' : 'FTA', player: shooter, secondary: null }];
+		const ast = tail.match(/，(.+?)的助攻$/);
+		const reb = tail.match(/，(.+?)(?:获得|抢到)(防守|进攻)篮板$/);
+		if (ast) segs.push({ action: 'AST', player: ast[1], secondary: shooter });
+		if (reb) segs.push({ action: reb[2] === '进攻' ? 'ORB' : 'DRB', player: reb[1], secondary: null });
+		return segs;
+	}
+
+	// Single free throw: `X一罚命中`
+	m = t.match(/^(.+?)一罚(命中|不中)(.*)$/);
+	if (m) {
+		const [, shooter, result, tail] = m;
+		const segs = [{ action: result === '命中' ? 'FTM' : 'FTA', player: shooter, secondary: null }];
+		const reb = tail.match(/，(.+?)(?:获得|抢到)(防守|进攻)篮板$/);
+		if (reb) segs.push({ action: reb[2] === '进攻' ? 'ORB' : 'DRB', player: reb[1], secondary: null });
+		return segs;
+	}
+
+	// Penalty free throw: `技术犯规罚球，X罚球命中` / `恶意犯规罚球，X罚球不中`
+	m = t.match(/^.+?罚球，(.+?)罚球(命中|不中)$/);
+	if (m) return [{ action: m[2] === '命中' ? 'FTM' : 'FTA', player: m[1], secondary: null }];
+
+	// Turnover + steal: `X失误，被Y断下`
+	m = t.match(/^(.+?)失误，被(.+?)断下$/);
+	if (m) return [
+		{ action: 'TOV', player: m[1], secondary: null },
+		{ action: 'STL', player: m[2], secondary: m[1] },
+	];
+
+	// Turnover followed by a violation suffix: `X失误，3秒违例` / `TEAM队失误，5秒违例`
+	m = t.match(/^(.+?)失误，(?:3|5|8|24)秒违例$/);
+	if (m) return [{ action: 'TOV', player: m[1], secondary: null }];
+
+	// Turnover on boundary violation: `X失误，踩线`
+	m = t.match(/^(.+?)失误，踩线$/);
+	if (m) return [{ action: 'TOV', player: m[1], secondary: null }];
+
+	// Team violation without a player: `TEAM队24秒违例`
+	m = t.match(/^(.+?队)(?:3|5|8|24)秒违例$/);
+	if (m) return [{ action: 'TOV', player: m[1], secondary: null }];
+
+	// Player violation: `X24秒违例` / `X3秒违例` / `X过半场违例` / `X违例`.
+	// The specific suffixes must precede the bare `违例` so the lazy name stops before
+	// the clock (`黄荣奇24秒违例` -> `黄荣奇`, never `黄`).
+	m = t.match(/^(.+?)(?:3秒违例|5秒违例|8秒违例|24秒违例|三秒违例|五秒违例|八秒违例|过半场违例|脚踢球违例|干扰球违例|违例)$/);
+	if (m) return [{ action: 'TOV', player: m[1], secondary: null }];
+
+	// Turnover variants: `X传球失误` / `X回场失误` / `X走步` / `X二次运球` / `X失误`
+	m = t.match(/^(.+?)(?:传球失误|回场失误|走步|二次运球|失误)$/);
+	if (m) return [{ action: 'TOV', player: m[1], secondary: null }];
+
+	// Made shot with assist: `X接到Y的助攻，...得分` / `Y助攻X灌篮得分`
+	m = t.match(/^(.+?)接到(.+?)的助攻，(.+)$/);
+	if (m) return [...shot(m[1], m[3]), { action: 'AST', player: m[2], secondary: m[1] }];
+	m = t.match(/^(.+?)助攻(.+)$/);
+	if (m) {
+		const assister = m[1];
+		const rest = m[2];
+		const sm = rest.match(/^(.+?)(灌篮|带球上篮|跳投|补篮|扣篮|抛投|上篮|勾手|三分.*)/);
+		if (sm) return [...shot(sm[1], rest), { action: 'AST', player: assister, secondary: sm[1] }];
+	}
+
+	// Compound: shot (+block) + rebound — `X跳投，被Y盖掉，Z获得防守篮板`
+	m = t.match(/^(.+?)(三分跳投|三分投篮|带球上篮|突破上篮|跳投|上篮|投篮|灌篮|扣篮|补篮|抛投|勾手)([^，]*)(?:，被(.+?)盖掉)?，(.+?)(?:获得|抢到)(防守|进攻)篮板$/);
+	if (m) {
+		const [, shooter, verb, rest, blocker, rebby, side] = m;
+		const segs = shot(shooter, verb + rest + '不中');
+		if (blocker) segs.push({ action: 'BLK', player: blocker, secondary: shooter });
+		segs.push({ action: side === '进攻' ? 'ORB' : 'DRB', player: rebby, secondary: null });
+		return segs;
+	}
+
+	// Compound: shot + rebound (no block) — `X带球上篮不中，Y获得防守篮板`
+	m = t.match(/^(.+?)(三分跳投|三分投篮|带球上篮|突破上篮|跳投|上篮|投篮|灌篮|扣篮|补篮|抛投|勾手)([^，]*不中|[^，]*未中)，(.+?)(?:获得|抢到)(防守|进攻)篮板$/);
+	if (m) {
+		const [, shooter, verb, rest, rebby, side] = m;
+		return [
+			...shot(shooter, verb + rest),
+			{ action: side === '进攻' ? 'ORB' : 'DRB', player: rebby, secondary: null },
+		];
+	}
+
+	// Team rebound only: `TEAM获得防守篮板`
+	m = t.match(/^(.+?队)(?:获得|抢到)(防守|进攻)篮板$/);
+	if (m) return [{ action: 'TEAM_REB', player: null, secondary: null }];
+
+	// Lone player rebound
+	m = t.match(/^(.+?)(?:获得|抢到)(防守|进攻)篮板$/);
+	if (m) return [{ action: m[2] === '进攻' ? 'ORB' : 'DRB', player: m[1], secondary: null }];
+
+	// Foul forms — checked before standalone shot because foul text can contain `投篮`
+	m = t.match(/^(.+?)(个人犯规|在对方投篮时犯规|进攻犯规|技术犯规|违体犯规|违反体育道德犯规|破坏性犯规|掷球入界犯规|假摔|恶意犯规|两次犯规|犯满离场|取消比赛资格)(?:\s*\((.+?)造成了犯规\))?$/);
+	if (m) return [{ action: 'FOUL', player: m[1], secondary: m[3] || null }];
+
+	// Fallback: a truncated/malformed parenthetical must still classify as a foul. Without
+	// this, the standalone shot regex would read `在对方投篮时犯规` as a made shot.
+	if (t.includes('犯规')) {
+		const fm = t.match(/^(.+?)(?:个人犯规|在对方投篮时犯规|进攻犯规|技术犯规|违体犯规|违反体育道德犯规|破坏性犯规|掷球入界犯规|假摔|恶意犯规|两次犯规|犯满离场|取消比赛资格)/);
+		return [{ action: 'FOUL', player: fm ? fm[1] : null, secondary: null }];
+	}
+
+	// Standalone shot (made or missed) — `X带球上篮得分` / `X跳投，命中得分` / `X三分跳投不中` /
+	// `X扣飞` (a missed dunk that never touches the rim)
+	m = t.match(/^(.+?)(带球上篮|突破上篮|补篮|灌篮|扣篮|扣飞|抛投|勾手|跳投|上篮|投篮|三分跳投|三分投篮)(.*)$/);
+	if (m) return shot(m[1], m[2] + m[3]);
+
+	return [];
+}
+
+/**
+ * @description Converts the feed's split period clock (`minutes`/`seconds`) into seconds
+ * remaining in the period. Non-numeric input resolves to 0 so a malformed clock can never
+ * crash a transformation run.
+ * @param {number|string|null|undefined} minutes - Whole minutes remaining (e.g. 9)
+ * @param {number|string|null|undefined} seconds - Remaining seconds (e.g. 45)
+ * @returns {number} Seconds remaining in the current period (e.g. 9:45 -> 585)
+ */
+export function parseCbaClockToSeconds(minutes, seconds) {
+	const mins = Number(minutes);
+	const secs = Number(seconds);
+	const safeMins = Number.isFinite(mins) ? mins : 0;
+	const safeSecs = Number.isFinite(secs) ? secs : 0;
+	return Number((safeMins * 60 + safeSecs).toFixed(2));
+}
+
+/**
+ * @description Formats the feed's split period clock as a `M:SS` / `MM:SS` string that mirrors
+ * the other FIBA leagues' `clock` column (e.g. 9 -> '9:45', 0 -> '0:19').
+ * @param {number|string|null|undefined} minutes - Whole minutes remaining
+ * @param {number|string|null|undefined} seconds - Remaining seconds
+ * @returns {string} Clock string (e.g. '10:00', '0:19')
+ */
+export function formatCbaClock(minutes, seconds) {
+	const mins = Number(minutes);
+	const secs = Number(seconds);
+	const safeMins = Number.isFinite(mins) ? Math.max(0, Math.floor(mins)) : 0;
+	const safeSecs = Number.isFinite(secs) ? Math.max(0, Math.min(59, Math.floor(secs))) : 0;
+	return `${safeMins}:${String(safeSecs).padStart(2, '0')}`;
+}
+
+/**
+ * @description Converts period-local seconds remaining into game seconds remaining using the
+ * NBL/FIBA convention: regulation periods (1-4) count down from 2400s, overtimes report
+ * their own period clock (an OT starting 5:00 remaining reports 300).
+ * @param {number} period - Period number (1-4 regulation, 5+ overtime)
+ * @param {number} secondsInPeriod - Seconds remaining inside the period
+ * @returns {number} Game seconds remaining
+ */
+export function calculateGameSecondsRemaining(period, secondsInPeriod) {
+	const safePeriod = Number(period) || 1;
+	const safeSecs = Number(secondsInPeriod) || 0;
+
+	if (safePeriod <= 4) {
+		return Number((((4 - safePeriod) * 600) + safeSecs).toFixed(2));
+	}
+	return Number(safeSecs.toFixed(2));
+}
+
+/**
+ * @description Open stint accumulator tracked during the single transformation pass.
+ * @typedef {Object} CbaOpenStint
+ * @property {number} period - Period the stint belongs to
+ * @property {string} startClock - Clock string when the stint opened
+ * @property {number} startSecs - Seconds remaining in period when the stint opened
+ * @property {number} startHome - Home score before the stint's first row applied
+ * @property {number} startAway - Away score before the stint's first row applied
+ * @property {number} fga - Field goal attempts (makes included) inside the stint
+ * @property {number} fta - Free throw attempts (makes included) inside the stint
+ * @property {number} oreb - Offensive rebounds inside the stint
+ * @property {number} tov - Turnovers inside the stint
+ * @property {boolean} hasPlay - True once a non-administrative segment was seen in the stint
+ */
+
+/**
+ * @description Resolves which scoreboard side acted on a segment. Roster lookup is
+ * authoritative; team-name rebounds fall back to the shooter's side (`type`) with offensive
+ * rebounds staying put and defensive rebounds flipping; unknown players only resolve when
+ * they are the row's primary actor.
+ * @param {CbaPbpSegment} seg - Classified segment
+ * @param {Record<string, any>} row - Raw feed row
+ * @param {'home'|'away'} rowTypeSide - Side of `playerCNNames[0]` (row `type` 1/2)
+ * @param {Map<string, {side: 'home'|'away', playerId: string|null}>} playerInfo - Roster map
+ * @returns {'home'|'away'|null} Scoreboard side, or null when it cannot be resolved
+ */
+function resolveSegmentSide(seg, row, rowTypeSide, playerInfo) {
+	if (!seg.player) return rowTypeSide;
+
+	const info = playerInfo.get(seg.player);
+	if (info) return info.side;
+
+	// Team rebound rows credit a team name (`辽宁本钢队获得防守篮板`) that never appears in the
+	// roster. The row's `type` side is the shooter's side: an offensive team rebound stays
+	// with that side, a defensive one belongs to the other.
+	if (seg.player.endsWith('队')) {
+		if (seg.action === 'ORB') return rowTypeSide;
+		if (seg.action === 'DRB') return rowTypeSide === 'home' ? 'away' : 'home';
+		return null;
+	}
+
+	// Unknown player: only the row's primary actor may fall back to `type`.
+	const primary = Array.isArray(row.playerCNNames) && row.playerCNNames.length > 0
+		? String(row.playerCNNames[0]) : null;
+	return primary === seg.player ? rowTypeSide : null;
+}
+
+/**
+ * @description Transforms the normalized CBA play-by-play payload into database-ready event
+ * and stint rows using a single chronological pass.
+ * @param {string} gameId - Unified game identifier (e.g. `CBA2024_100110655`)
+ * @param {Object} rawJson - Normalized payload containing `events` and `players`
+ * @param {string|null} [competitionId=null] - Competition identifier stamped onto every row
+ * @returns {{events: Record<string, any>[], stints: Record<string, any>[]}} Event and stint rows
+ */
+export function transformCbaPbp(gameId, rawJson, competitionId = null) {
+	if (!rawJson || typeof rawJson !== 'object') {
+		return { events: [], stints: [] };
+	}
+	const rows = Array.isArray(rawJson.events) ? rawJson.events : null;
+	if (!rows || rows.length === 0) {
+		return { events: [], stints: [] };
+	}
+
+	const compId = competitionId
+		? String(competitionId)
+		: (rawJson.competitionId ?? rawJson.competition_id ?? null);
+	const homeTeamId = rawJson.homeTeamId !== undefined && rawJson.homeTeamId !== null && rawJson.homeTeamId !== ''
+		? String(rawJson.homeTeamId) : null;
+	const awayTeamId = rawJson.awayTeamId !== undefined && rawJson.awayTeamId !== null && rawJson.awayTeamId !== ''
+		? String(rawJson.awayTeamId) : null;
+
+	// Roster map: name -> side/id, with the live lineups seeded from the `gameStart` starters
+	// because the feed never records starting-lineup entry substitutions.
+	/** @type {Map<string, {side: 'home'|'away', playerId: string|null}>} */
+	const playerInfo = new Map();
+	const lineups = { home: new Set(), away: new Set() };
+	for (const entry of Array.isArray(rawJson.players) ? rawJson.players : []) {
+		if (!entry || typeof entry !== 'object') continue;
+		const alias = entry.cnAlias !== undefined && entry.cnAlias !== null ? String(entry.cnAlias) : '';
+		if (!alias) continue;
+		const side = entry.side === 'away' ? 'away' : 'home';
+		const playerId = entry.playerId !== undefined && entry.playerId !== null && entry.playerId !== ''
+			? String(entry.playerId) : null;
+		playerInfo.set(alias, { side, playerId });
+		if (playerId && (entry.gameStart === 1 || entry.gameStart === true)) {
+			lineups[side].add(playerId);
+		}
+	}
+
+	/** @type {Record<string, any>[]} */
+	const events = [];
+	/** @type {Record<string, any>[]} */
+	const stints = [];
+
+	/** @type {CbaOpenStint|null} */
+	let openStint = null;
+	let stintIndex = 1;
+	/** @type {number|null} Period of the row currently being processed */
+	let curPeriod = null;
+	let prevWasSub = false;
+	/** @type {{clock: string, secs: number}|null} Previous row, used as the period-boundary anchor */
+	let lastRow = null;
+	let runningHome = 0;
+	let runningAway = 0;
+
+	/**
+	 * @description Closes the open stint at `anchorRow`, emits it when it satisfies the guard,
+	 * and resets the accumulator. Lineups are snapshotted here, before any substitution applies.
+	 * @param {{clock: string, secs: number}|null} anchorRow - Row whose clock ends the stint
+	 * @returns {void}
+	 */
+	const closeStint = (anchorRow) => {
+		if (!openStint || !anchorRow) return;
+
+		const homePlayers = Array.from(lineups.home).sort();
+		const awayPlayers = Array.from(lineups.away).sort();
+		const emitted = openStint.hasPlay || homePlayers.length > 0 || awayPlayers.length > 0;
+		if (emitted) {
+			const duration = Math.max(0, Number((openStint.startSecs - anchorRow.secs).toFixed(2)));
+			const possessions = Math.max(
+				0,
+				Number((openStint.fga + (0.44 * openStint.fta) - openStint.oreb + openStint.tov).toFixed(1))
+			);
+			stints.push({
+				stint_id: `${gameId}_stint_${openStint.period}_${stintIndex}`,
+				game_id: String(gameId),
+				competition_id: compId,
+				period: Number(openStint.period),
+				start_clock: openStint.startClock,
+				end_clock: anchorRow.clock,
+				duration_seconds: duration,
+				home_lineup_hash: JSON.stringify(homePlayers),
+				away_lineup_hash: JSON.stringify(awayPlayers),
+				home_pts: runningHome - openStint.startHome,
+				away_pts: runningAway - openStint.startAway,
+				possessions
+			});
+			stintIndex++;
+		}
+		openStint = null;
+	};
+
+	for (let i = 0; i < rows.length; i++) {
+		const raw = rows[i];
+		if (!raw || typeof raw !== 'object') continue;
+		const row = raw;
+
+		const period = Number.parseInt(row.quarterNum, 10) || 1;
+		const secs = parseCbaClockToSeconds(row.minutes, row.seconds);
+		const clock = formatCbaClock(row.minutes, row.seconds);
+		const gameSecs = calculateGameSecondsRemaining(period, secs);
+		const rowTypeSide = Number(row.type) === 2 ? 'away' : 'home';
+		const knownNames = Array.isArray(row.playerCNNames)
+			? row.playerCNNames.filter(n => n !== null && n !== undefined).map(String)
+			: [];
+		const segments = classifyCbaText(row.textualFormat, knownNames);
+		const isSub = segments.some(seg => seg.action === 'SUB');
+
+		// Score before this row applies. A stint opened by a scoring row (a period's first
+		// basket, or the row following a substitution run) must start from this value so the
+		// row's points land inside the new stint instead of falling between two stints.
+		const preRowHome = runningHome;
+		const preRowAway = runningAway;
+
+		// 1. Period boundary: close the previous period's final stint on its last row, before
+		//    the current (new period) row mutates the running score.
+		if (curPeriod === null) {
+			curPeriod = period;
+		} else if (period !== curPeriod) {
+			closeStint(lastRow);
+			curPeriod = period;
+			stintIndex = 1;
+			prevWasSub = false;
+		}
+
+		// 2. Substitution runs (consecutive SUB rows) close the stint before any lineup change
+		//    or score delta applies, so the emitted lineups are the pre-substitution units and
+		//    the next stint owns the row's score change.
+		if (isSub && !prevWasSub) {
+			closeStint({ clock, secs });
+		}
+
+		// 3. Apply this row's post-action score. Corrections can dip the totals; carrying the
+		//    feed value forward keeps every event aligned with the official scoreboard.
+		const homeScore = Number(row.homeScore);
+		const awayScore = Number(row.visitorScore);
+		if (Number.isFinite(homeScore)) runningHome = homeScore;
+		if (Number.isFinite(awayScore)) runningAway = awayScore;
+
+		// 4. Any row opens a fresh stint when none is open (administrative rows included).
+		if (!openStint) {
+			openStint = {
+				period: curPeriod,
+				startClock: clock,
+				startSecs: secs,
+				startHome: preRowHome,
+				startAway: preRowAway,
+				fga: 0,
+				fta: 0,
+				oreb: 0,
+				tov: 0,
+				hasPlay: false
+			};
+		}
+
+		// 5. Lineup changes apply only after the potential close above; every other segment
+		//    counts toward the open stint's possession estimate.
+		for (const seg of segments) {
+			if (seg.action === 'SUB') {
+				const side = (seg.player && playerInfo.get(seg.player)?.side)
+					|| (seg.secondary && playerInfo.get(seg.secondary)?.side)
+					|| rowTypeSide;
+				const lineup = side === 'home' ? lineups.home : lineups.away;
+				const inId = seg.player ? (playerInfo.get(seg.player)?.playerId ?? null) : null;
+				const outId = seg.secondary ? (playerInfo.get(seg.secondary)?.playerId ?? null) : null;
+				if (inId) lineup.add(inId);
+				if (outId) lineup.delete(outId);
+				continue;
+			}
+			if (CBA_ADMIN_EVENT_TYPES.has(seg.action)) continue;
+			openStint.hasPlay = true;
+			if (POSSESSION_FGA_TYPES.has(seg.action)) openStint.fga++;
+			else if (POSSESSION_FTA_TYPES.has(seg.action)) openStint.fta++;
+			else if (seg.action === 'ORB') openStint.oreb++;
+			else if (seg.action === 'TOV') openStint.tov++;
+		}
+
+		// 6. Emit one event per atomic segment, resolving ids through the roster map.
+		for (let segIdx = 0; segIdx < segments.length; segIdx++) {
+			const seg = segments[segIdx];
+			const side = resolveSegmentSide(seg, row, rowTypeSide, playerInfo);
+			const teamId = side === 'home' ? homeTeamId : side === 'away' ? awayTeamId : null;
+			const playerId = seg.player ? (playerInfo.get(seg.player)?.playerId ?? null) : null;
+			const secondaryPlayerId = seg.secondary ? (playerInfo.get(seg.secondary)?.playerId ?? null) : null;
+
+			events.push({
+				event_id: `${gameId}_${i}_${segIdx}`,
+				game_id: String(gameId),
+				competition_id: compId,
+				period: Number(period),
+				clock,
+				seconds_remaining: secs,
+				game_seconds_remaining: gameSecs,
+				event_type: seg.action,
+				sub_type: null,
+				team_id: teamId,
+				player_id: playerId,
+				secondary_player_id: secondaryPlayerId,
+				description: String(row.textualFormat ?? '').trim(),
+				home_score: runningHome,
+				away_score: runningAway,
+				loc_x: null,
+				loc_y: null,
+				shot_distance: null,
+				is_scoring_play: MADE_SHOT_TYPES.has(seg.action) ? 1 : 0
+			});
+		}
+
+		lastRow = { clock, secs };
+		prevWasSub = isSub;
+	}
+
+	// 7. EOF: close any stint still open, anchored on the final row.
+	closeStint(lastRow);
+
+	return { events, stints };
+}

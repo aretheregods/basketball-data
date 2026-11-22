@@ -223,6 +223,27 @@ export function parseNblHtml(htmlContent, homeSlugExpected, awaySlugExpected, ga
 	}
 
 	if (statsTables.length < 2) {
+		// If page is unplayed or has no box score tables, return an unplayed skeleton instead of throwing
+		const isUnplayedOrNotFound = /EventScheduled|schema\.org\/EventScheduled|404|not found/i.test(htmlContent) || statsTables.length === 0;
+		if (isUnplayedOrNotFound) {
+			return {
+				gameId,
+				season: String(season),
+				gameDate: '',
+				homeTeam: {
+					teamId: '',
+					teamName: 'Unplayed',
+					score: 0,
+					players: []
+				},
+				awayTeam: {
+					teamId: '',
+					teamName: 'Unplayed',
+					score: 0,
+					players: []
+				}
+			};
+		}
 		throw new Error(`[DOM Error] Found fewer than 2 statistics tables for NBL game ${gameId}.`);
 	}
 

@@ -8,7 +8,7 @@ import { NblPbpHarvester } from '../src/scrapers/nbl/harvesters/NblPbpHarvester.
 import { extractStage } from '../src/stages/1-extract.mjs';
 import { transformStage } from '../src/stages/2-transform.mjs';
 import { loadStage, initDatabase } from '../src/stages/3-load.mjs';
-import { transformNblPbp, parseFibaClockToSeconds, calculateGameSecondsRemaining, normalizeNblAction } from '../src/scrapers/nbl/pbp/NblPbpTransformer.mjs';
+import { transformNblPbp, parseFibaClockToSeconds, calculateGameSecondsRemaining, normalizeNblAction, sortActionsChronologically } from '../src/scrapers/nbl/pbp/NblPbpTransformer.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -199,6 +199,124 @@ test.describe('NBL Play-by-Play Unit Tests', () => {
 		assert.equal(result.stints[0].game_id, 'melbourne-united-vs-sydney-kings-O2024_10001');
 		assert.equal(result.stints[0].period, 1);
 		assert.equal(result.stints[0].duration_seconds, 75);
+		// FIBA substitution semantics: `personId` leaves and `subPersonId` enters.
+		assert.deepEqual(JSON.parse(result.stints[0].home_lineup_hash), ['chris-goulding']);
+		assert.deepEqual(JSON.parse(result.stints[1].home_lineup_hash), ['shea-ili']);
+	});
+
+	test('transformNblPbp should extract Rosetta object IDs, resolve and-one scorers, and build lineups from payload teams', () => {
+		const rosettaPayload = {
+			source: 'rosetta_live',
+			data: {
+				home_team: { id: 'team-home', external_id: 'team-home', name: 'Home Team' },
+				away_team: { id: 'team-away', external_id: 'team-away', name: 'Away Team' },
+				play_by_play: [
+					{ action_id: 1, period: 1, clock: '10:00', action_type: 'period', sub_type: 'Start', score_1: 0, score_2: 0 },
+					{ action_id: 2, period: 1, clock: '09:30', action_type: '2pt', sub_type: 'Layup', success: true, team: { id: 'team-home', external_id: 'team-home' }, player: { id: 'pl-home', external_id: 'pl-home', full_name: 'Home Star' }, score_1: 2, score_2: 0 },
+					{ action_id: 3, period: 1, clock: '09:30', action_type: 'substitution', sub_type: 'In', team: { id: 'team-home', external_id: 'team-home' }, player: { id: 'pl-bench', external_id: 'pl-bench', full_name: 'Bench Man' }, score_1: 2, score_2: 0 },
+					{ action_id: 4, period: 1, clock: '09:30', action_type: 'substitution', sub_type: 'Out', team: { id: 'team-home', external_id: 'team-home' }, player: { id: 'pl-home', external_id: 'pl-home', full_name: 'Home Star' }, score_1: 2, score_2: 0 },
+					// Feed scores the basket but records no player on the make...
+					{ action_id: 5, period: 1, clock: '05:00', action_type: '2pt', sub_type: 'Layup', success: true, team: { id: 'team-away', external_id: 'team-away' }, player: null, score_1: 2, score_2: 2 },
+					// ...the and-one free throw identifies the scorer.
+					{ action_id: 6, period: 1, clock: '05:00', action_type: 'freeThrow', sub_type: '1Of1', success: true, team: { id: 'team-away', external_id: 'team-away' }, player: { id: 'pl-aw', external_id: 'pl-aw', full_name: 'Away Star' }, score_1: 2, score_2: 3 },
+					{ action_id: 7, period: 1, clock: '00:00', action_type: 'period', sub_type: 'End', score_1: 2, score_2: 3 }
+				]
+			}
+		};
+		const result = transformNblPbp('O2026_rosetta-game', rosettaPayload, 'NBL2026');
+
+		assert.equal(result.events.length, 7);
+		// Object-valued team/player entities must resolve to scalar IDs, never "[object Object]".
+		for (const event of result.events) {
+			assert.notEqual(event.player_id, '[object Object]');
+			assert.notEqual(event.team_id, '[object Object]');
+		}
+		const scoringMake = result.events.find(event => event.event_id === 'O2026_rosetta-game_pbp_5_4');
+		assert.equal(scoringMake.player_id, 'pl-aw', 'unattributed make recovers the and-one shooter');
+		assert.equal(scoringMake.team_id, 'team-away');
+		const attributedMake = result.events.find(event => event.event_id === 'O2026_rosetta-game_pbp_2_1');
+		assert.equal(attributedMake.player_id, 'pl-home');
+		assert.equal(attributedMake.team_id, 'team-home');
+
+		// Same-clock substitutions are applied as one batch, so there is no transient
+		// 6-player lineup between the "In" and its paired "Out".
+		assert.equal(result.stints.length, 2);
+		assert.deepEqual(JSON.parse(result.stints[0].home_lineup_hash), ['pl-home'], 'first stint holds the initial lineup');
+		assert.deepEqual(JSON.parse(result.stints[1].home_lineup_hash), ['pl-bench'], 'batched In/Out leaves only the entering player');
+		assert.deepEqual(JSON.parse(result.stints[1].away_lineup_hash), ['pl-aw'], 'away lineup routed from the payload away team');
+	});
+
+	test('transformNblPbp should seed lineups from the declared starting five', () => {
+		const payload = {
+			source: 'rosetta_live',
+			data: {
+				home_team: { id: 'home', external_id: 'home' },
+				away_team: { id: 'away', external_id: 'away' },
+				player_match_statistics: [
+					{ period: '0', starter: true, player: { external_id: 'h1' }, team: { external_id: 'home' } },
+					{ period: '0', starter: true, player: { external_id: 'h2' }, team: { external_id: 'home' } },
+					{ period: '0', starter: true, player: { external_id: 'h3' }, team: { external_id: 'home' } },
+					{ period: '0', starter: true, player: { external_id: 'h4' }, team: { external_id: 'home' } },
+					{ period: '0', starter: true, player: { external_id: 'h5' }, team: { external_id: 'home' } },
+					{ period: '0', starter: false, player: { external_id: 'hbench' }, team: { external_id: 'home' } },
+					{ period: '0', starter: true, player: { external_id: 'a1' }, team: { external_id: 'away' } },
+					{ period: '0', starter: true, player: { external_id: 'a2' }, team: { external_id: 'away' } },
+					{ period: '0', starter: true, player: { external_id: 'a3' }, team: { external_id: 'away' } },
+					{ period: '0', starter: true, player: { external_id: 'a4' }, team: { external_id: 'away' } },
+					{ period: '0', starter: true, player: { external_id: 'a5' }, team: { external_id: 'away' } }
+				],
+				play_by_play: [
+					{ action_id: 1, period: 1, clock: '10:00', action_type: 'period', sub_type: 'Start' },
+					// A bench player scores first and would otherwise be inferred as a starter.
+					{ action_id: 2, period: 1, clock: '09:50', action_type: '2pt', success: true, team: 'home', player: 'hbench' },
+					// The real starter h1 is subbed out; with starter seeding this is a real swap.
+					{ action_id: 3, period: 1, clock: '09:30', action_type: 'substitution', sub_type: 'Out', team: 'home', player: 'h1' },
+					{ action_id: 4, period: 1, clock: '09:30', action_type: 'substitution', sub_type: 'In', team: 'home', player: 'h6' },
+					{ action_id: 5, period: 1, clock: '00:00', action_type: 'period', sub_type: 'End' }
+				]
+			}
+		};
+		const result = transformNblPbp('O2026_starters', payload, 'NBL2026');
+		const first = JSON.parse(result.stints[0].home_lineup_hash);
+		assert.deepEqual(first, ['h1', 'h2', 'h3', 'h4', 'h5'], 'first stint uses the declared starters, not early scorers');
+		for (const stint of result.stints) {
+			assert.ok(JSON.parse(stint.home_lineup_hash).length <= 5, 'home lineup never exceeds five');
+			assert.ok(JSON.parse(stint.away_lineup_hash).length <= 5, 'away lineup never exceeds five');
+		}
+	});
+
+	test('sortActionsChronologically should restore newest-first feeds and anchor clock-less markers', () => {
+		const reversed = [
+			{ action_id: 9, period: 2, clock: '09:50', action_type: 'main' },
+			{ action_id: 8, period: 2, clock: null, sub_type: 'Confirmed', readable_action_type: 'Period - Period complete' },
+			{ action_id: 7, period: 2, clock: null, sub_type: 'Pending', readable_action_type: 'Period - Period pending' },
+			{ action_id: 6, period: 1, clock: '00:00', action_type: '2pt' },
+			{ action_id: 5, period: 1, clock: '02:00', action_type: 'substitution', sub_type: 'In' }
+		];
+		const sorted = sortActionsChronologically(reversed);
+		assert.deepEqual(sorted.map(a => a.action_id), [5, 6, 7, 9, 8], 'period-start markers sort before play, completion after');
+
+		const result = transformNblPbp('O2026_reversed-game', { play_by_play: reversed }, 'NBL2026');
+		const clocks = result.events.map(e => `${e.period}|${e.clock}`);
+		assert.deepEqual(clocks, [
+			'1|02:00', '1|00:00',
+			'2|10:00', '2|09:50', '2|00:00'
+		], 'clock-less markers resolve to period start/end and events are chronological');
+		for (const stint of result.stints) {
+			assert.ok(stint.start_clock >= stint.end_clock, `stint clocks are monotonic (${stint.start_clock} -> ${stint.end_clock})`);
+		}
+	});
+
+	test('transformNblPbp should resolve and-one scorers when the feed records actions newest-first', () => {
+		// Raw array is newest-first; action_id remains chronological (make 1, and-one 2).
+		const payload = { play_by_play: [
+			{ action_id: 4, period: 1, clock: '00:00', action_type: 'period', sub_type: 'End' },
+			{ action_id: 2, period: 1, clock: '01:28', action_type: 'freeThrow', sub_type: '1Of1', success: true, team: 'home', player: 'scorer' },
+			{ action_id: 1, period: 1, clock: '01:28', action_type: '2pt', sub_type: 'Layup', success: true, team: 'home', player: null },
+			{ action_id: 3, period: 1, clock: '10:00', action_type: 'period', sub_type: 'Start' }
+		] };
+		const result = transformNblPbp('O2026_reversed-andone', payload, 'NBL2026');
+		assert.equal(result.events.find(e => e.event_id === 'O2026_reversed-andone_pbp_1_1').player_id, 'scorer');
 	});
 
 	test('transformNblPbp should handle Tier 1 API payload and Tier 2 Webflow payload formats', () => {
@@ -213,6 +331,97 @@ test.describe('NBL Play-by-Play Unit Tests', () => {
 		assert.equal(t2Result.events[0].event_type, '2FGM');
 		assert.equal(t2Result.events[0].home_score, 3);
 		assert.equal(t2Result.events[0].away_score, 2);
+	});
+
+	test('NblPbpHarvester should return empty actions payload without throwing when no PBP feed is available', async () => {
+		const harvester = new NblPbpHarvester({ bypassNetwork: false });
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = async () => ({
+			ok: false,
+			status: 404,
+			json: async () => ({})
+		});
+		try {
+			// Use a game ID that matches the real NBL format (O{year}_{uuid}) so parseFibaMatchId
+			// extracts the full UUID code used for schedule matching and unplayedGameIds tracking.
+			const res = await harvester.fetchNblPbp('O2026_unplayed-uuid', '2026');
+			assert.deepEqual(res, {
+				gameId: 'O2026_unplayed-uuid',
+				competitionId: 'NBL2026',
+				seasonYear: '2026',
+				actions: []
+			});
+			assert.ok(harvester.unplayedGameIds.has('unplayed-uuid'));
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	test('NblPbpHarvester should short-circuit interleague preseason games to an empty payload without feed requests', async () => {
+		const harvester = new NblPbpHarvester({ bypassNetwork: false });
+		const interleagueUuid = '00000000-0000-4000-8000-000000002100';
+		const domesticUuid = '00000000-0000-4000-8000-000000002101';
+		harvester.seasonMatchCache['2099'] = [
+			{ id: 'reg-1', match_type: 'regular', home_team: { id: 'nbl-mel', name: 'Melbourne United' }, away_team: { id: 'nbl-syd', name: 'Sydney Kings' } },
+			{ id: 'reg-2', match_type: 'regular', home_team: { id: 'nbl-per', name: 'Perth Wildcats' }, away_team: { id: 'nbl-adl', name: 'Adelaide 36ers' } },
+			{ id: interleagueUuid, match_type: 'preseason', match_status: 'complete', external_media_id: '72016892', home_team: { id: 'nbl-per', name: 'Perth Wildcats' }, away_team: { id: 'intl-chiba', name: 'Chiba Jets' } },
+			{ id: domesticUuid, match_type: 'preseason', match_status: 'complete', external_media_id: '72016893', home_team: { id: 'nbl-mel', name: 'Melbourne United' }, away_team: { id: 'nbl-per', name: 'Perth Wildcats' } }
+		];
+		const originalFetch = globalThis.fetch;
+		const requestedUrls = [];
+		const domesticCachePath = path.resolve(`data/raw/nbl/pbp/2099/O2099_${domesticUuid}.json`);
+		const interleagueCachePath = path.resolve(`data/raw/nbl/pbp/2099/O2099_${interleagueUuid}.json`);
+		await fs.rm(domesticCachePath, { force: true });
+		await fs.rm(interleagueCachePath, { force: true });
+		globalThis.fetch = async url => {
+			requestedUrls.push(String(url));
+			return { ok: true, status: 200, json: async () => ({ pbp: [{ actionNumber: 1 }] }) };
+		};
+		try {
+			// Interleague exhibition: empty payload, zero feed requests, no cache file written.
+			const res = await harvester.fetchNblPbp(`O2099_${interleagueUuid}`, '2099');
+			assert.deepEqual(res, {
+				gameId: `O2099_${interleagueUuid}`,
+				competitionId: 'NBL2099',
+				seasonYear: '2099',
+				actions: []
+			});
+			assert.deepEqual(requestedUrls, [], 'interleague games must not touch Rosetta/FIBA feeds');
+
+			// Domestic preseason remains eligible: the feed IS requested.
+			const domesticPayload = await harvester.fetchNblPbp(`O2099_${domesticUuid}`, '2099');
+			assert.equal(domesticPayload.source, 'fiba_livestats');
+			assert.ok(requestedUrls.length > 0, 'domestic preseason games must still fetch PBP');
+		} finally {
+			globalThis.fetch = originalFetch;
+			await fs.rm(domesticCachePath, { force: true });
+		}
+	});
+
+	test('NblPbpHarvester.isInterleaguePreseasonGame should detect exhibitions and fail open on missing data', async () => {
+		const harvester = new NblPbpHarvester({ bypassNetwork: false });
+		const interleagueUuid = '00000000-0000-4000-8000-000000002100';
+		harvester.seasonMatchCache['2099'] = [
+			{ id: 'reg-1', match_type: 'regular', home_team: { id: 'nbl-mel', name: 'Melbourne United' }, away_team: { id: 'nbl-syd', name: 'Sydney Kings' } },
+			{ id: interleagueUuid, match_type: 'preseason', home_team: { id: 'nbl-per', name: 'Perth Wildcats' }, away_team: { id: 'intl-chiba', name: 'Chiba Jets' } },
+			{ id: '00000000-0000-4000-8000-000000002101', match_type: 'preseason', home_team: { id: 'nbl-mel', name: 'Melbourne United' }, away_team: { id: 'nbl-syd', name: 'Sydney Kings' } },
+			{ id: '00000000-0000-4000-8000-000000002102', match_type: 'preseason', season: { season_type: 'in_season' }, home_team: { id: 'nbl-mel', name: 'Melbourne United' }, away_team: { id: 'intl-blu', name: 'B League United' } }
+		];
+		try {
+			assert.equal(await harvester.isInterleaguePreseasonGame(`O2099_${interleagueUuid}`, '2099'), true);
+			assert.equal(await harvester.isInterleaguePreseasonGame('O2099_00000000-0000-4000-8000-000000002101', '2099'), false, 'domestic preseason is not interleague');
+			assert.equal(await harvester.isInterleaguePreseasonGame('O2099_00000000-0000-4000-8000-000000002102', '2099'), false, 'in-season tournament is not interleague');
+			assert.equal(await harvester.isInterleaguePreseasonGame('O2099_unknown-id', '2099'), false, 'unknown games fail open');
+			// Empty season index (e.g. schedule fetch returned nothing) fails open.
+			harvester.seasonMatchCache['2098'] = [];
+			assert.equal(await harvester.isInterleaguePreseasonGame(`O2099_${interleagueUuid}`, '2098'), false, 'empty season index fails open');
+			// Missing index in bypass mode must fail open without any network call.
+			harvester.bypassNetwork = true;
+			delete harvester.seasonMatchCache['2098'];
+			assert.equal(await harvester.isInterleaguePreseasonGame(`O2099_${interleagueUuid}`, '2098'), false, 'missing season index fails open without network');
+		} finally {
+			delete harvester.seasonMatchCache['2098'];
+		}
 	});
 });
 

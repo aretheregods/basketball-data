@@ -13,6 +13,11 @@ import { BaseNormalizer } from '#utils';
  * @typedef {Object} BLeagueTransformResult
  * @property {Record<string, any>[]} players - Flat `player_game_stats` rows (incl. Team/Bench reconciliation rows)
  * @property {Record<string, any>[]} teams - Flat `team_game_stats` rows
+ * @property {Record<string, any>[]} competitions - Competition catalog rows
+ * @property {Record<string, any>[]} catalog_teams - Canonical team catalog rows
+ * @property {Record<string, any>[]} team_aliases - Team name aliases
+ * @property {Record<string, any>[]} catalog_players - Canonical player catalog rows
+ * @property {Record<string, any>[]} games - Game catalog rows
  */
 
 /**
@@ -68,7 +73,7 @@ export async function transformBLeague(rawDir, year) {
 		files = await fs.readdir(rawDir);
 	} catch (error) {
 		console.warn(`⚠️ Raw B.League directory does not exist: ${rawDir}`);
-		return { players: [], teams: [] };
+		return { players: [], teams: [], competitions: [], catalog_teams: [], team_aliases: [], catalog_players: [], games: [] };
 	}
 
 	// Side-cache subdirectories (e.g. `payloads/`) never end in `.json`, so the flat
@@ -88,6 +93,11 @@ export async function transformBLeague(rawDir, year) {
 	const allPlayers = [];
 	/** @type {Record<string, any>[]} */
 	const allTeams = [];
+	const competitions = [{ id: 'bleague', name: 'B.LEAGUE', type: 'league' }];
+	const catalogTeams = new Map();
+	const teamAliases = new Map();
+	const catalogPlayers = new Map();
+	const games = [];
 
 	for (const fileName of jsonFiles) {
 		const filePath = path.join(rawDir, fileName);
@@ -109,6 +119,23 @@ export async function transformBLeague(rawDir, year) {
 
 			const homeScore = Number(rawData.homeTeam?.score ?? 0);
 			const awayScore = Number(rawData.awayTeam?.score ?? 0);
+			const homeTeamId = resolveBLeagueTeam(rawData.homeTeam?.teamName || '', mappings);
+			const awayTeamId = resolveBLeagueTeam(rawData.awayTeam?.teamName || '', mappings);
+			for (const [teamId, teamObj] of [[homeTeamId, rawData.homeTeam], [awayTeamId, rawData.awayTeam]]) {
+				if (!teamObj?.teamName || !teamId) continue;
+				catalogTeams.set(teamId, { id: teamId, canonical_name: BaseNormalizer.cleanString(teamObj.teamName), country_code: 'JP', primary_domestic_league_id: 'bleague' });
+				teamAliases.set(String(teamObj.teamName).trim().toUpperCase(), { alias: String(teamObj.teamName).trim(), team_id: teamId });
+				if (teamObj.teamId) teamAliases.set(String(teamObj.teamId).trim().toUpperCase(), { alias: String(teamObj.teamId).trim(), team_id: teamId });
+				for (const player of teamObj.players || []) {
+					if (!player.playerId || !player.playerName) continue;
+					catalogPlayers.set(String(player.playerId), { id: String(player.playerId), canonical_name: BaseNormalizer.cleanString(player.playerName), normalized_name: BaseNormalizer.normalizeName(player.playerName) });
+				}
+			}
+			if (homeTeamId && awayTeamId && rawData.gameDate) games.push({
+				id: gameId, competition_id: 'bleague', season_id: String(rawData.season || year), game_date: String(rawData.gameDate).slice(0, 10),
+				home_team_id: homeTeamId, away_team_id: awayTeamId,
+				home_score: Number.isFinite(homeScore) ? homeScore : null, away_score: Number.isFinite(awayScore) ? awayScore : null
+			});
 
 			const processBLeagueTeam = (teamObj, otherScore) => {
 				if (!teamObj) return;
@@ -298,5 +325,5 @@ export async function transformBLeague(rawDir, year) {
 		}
 	}
 
-	return { players: allPlayers, teams: allTeams };
+	return { players: allPlayers, teams: allTeams, competitions, catalog_teams: [...catalogTeams.values()], team_aliases: [...teamAliases.values()], catalog_players: [...catalogPlayers.values()], games };
 }

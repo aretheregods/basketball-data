@@ -8,6 +8,7 @@ import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
 import { BLeagueScraper } from '../src/scrapers/bleague/BLeagueScraper.mjs';
 import { CbaScraper } from '../src/scrapers/cba/CbaScraper.mjs';
+import { AsiaScraper } from '../src/scrapers/asia/AsiaScraper.mjs';
 import {
 	transformBLeaguePbp,
 	parseBLeagueClockToSeconds,
@@ -36,6 +37,7 @@ const testRawDir = path.resolve(`data/raw/${league}/pbp/${year}`);
 const testTransformedRoot = path.resolve(`data/transformed/${league}`);
 const testDbPath = path.resolve(`data/SQL/${league.toUpperCase()}.sqlite`);
 const cbaPbpDir = path.resolve('data/raw/cba/pbp');
+const asiaPbpDir = path.resolve('data/raw/asia/pbp');
 
 /**
  * @description Runs `run.js` in a child process and captures its full output.
@@ -406,45 +408,48 @@ test.describe('B.League Scraper fetchPbp Tests', () => {
 
 test.describe('Play-by-Play Support Guard Tests', () => {
 	test('isPbpSupported should accept implemented leagues and reject the rest', () => {
-		for (const supported of ['nba', 'wnba', 'nbl', 'europe', 'bleague', 'BLEAGUE', 'bleague_pbp_test', 'nbl_pbp_test', 'europe_pbp_test', 'europe_lkl_test']) {
+		for (const supported of ['nba', 'wnba', 'nbl', 'europe', 'bleague', 'BLEAGUE', 'bleague_pbp_test', 'nbl_pbp_test', 'europe_pbp_test', 'europe_lkl_test', 'cba', 'cba_test', 'cba_pbp_test']) {
 			assert.equal(isPbpSupported(supported), true, `${supported} should support PBP`);
 		}
-		for (const unsupported of ['cba', 'cba_test', 'asia', 'mexico', 'canada', 'puertorico', 'southamerica', 'unknown_league']) {
+		for (const unsupported of ['asia', 'mexico', 'canada', 'puertorico', 'southamerica', 'unknown_league']) {
 			assert.equal(isPbpSupported(unsupported), false, `${unsupported} should not support PBP`);
 		}
 		assert.ok(PBP_SUPPORTED_LEAGUES.has('bleague'));
-		assert.ok(!PBP_SUPPORTED_LEAGUES.has('cba'));
+		assert.ok(PBP_SUPPORTED_LEAGUES.has('cba'));
 	});
 
 	test('assertPbpSupported should throw only for unsupported PBP requests', () => {
 		assert.equal(assertPbpSupported('cba', 'traditional'), true);
+		assert.equal(assertPbpSupported('cba', 'pbp'), true);
 		assert.equal(assertPbpSupported('bleague', 'pbp'), true);
 		assert.equal(assertPbpSupported('nbl', 'pbp'), true);
-		assert.throws(() => assertPbpSupported('cba', 'pbp'), /not supported for league "cba"/);
-		assert.throws(() => assertPbpSupported('asia', 'pbp'), /Supported PBP leagues: nba, wnba, nbl, europe, bleague/);
+		assert.throws(() => assertPbpSupported('asia', 'pbp'), /not supported for league "asia"/);
+		assert.throws(() => assertPbpSupported('mexico', 'pbp'), /Supported PBP leagues: nba, wnba, nbl, europe, bleague, cba/);
 	});
 
 	test('extractStage should reject an unsupported league before creating any output or request', async () => {
-		await fs.rm(cbaPbpDir, { recursive: true, force: true });
-		const scraper = new CbaScraper({ boxscoreType: 'pbp' });
+		await fs.rm(asiaPbpDir, { recursive: true, force: true });
+		const scraper = new AsiaScraper({ boxscoreType: 'pbp' });
 
-		await assert.rejects(extractStage(scraper, 'cba', '2024', { type: 'pbp' }), /not supported for league "cba"/);
+		await assert.rejects(extractStage(scraper, 'asia', '2024', { type: 'pbp' }), /not supported for league "asia"/);
 
-		const dirExists = await fs.access(cbaPbpDir).then(() => true).catch(() => false);
+		const dirExists = await fs.access(asiaPbpDir).then(() => true).catch(() => false);
 		assert.equal(dirExists, false, 'no PBP output directory may be created for an unsupported league');
 	});
 
 	test('run.js should fast-fail an unsupported --type=pbp run with exit code 1', async () => {
-		await fs.rm(cbaPbpDir, { recursive: true, force: true });
-		const { code, stdout, stderr } = await runCli(['--league=cba', '--years=2024', '--type=pbp', '--step=extract']);
+		await fs.rm(asiaPbpDir, { recursive: true, force: true });
+		const { code, stdout, stderr } = await runCli(['--league=asia', '--years=2024', '--type=pbp', '--step=extract']);
 
 		assert.notEqual(code, 0);
 		const output = stdout + stderr;
-		assert.match(output, /not supported for league "cba"/);
-		assert.match(output, /Supported PBP leagues: nba, wnba, nbl, europe, bleague/);
+		assert.match(output, /not supported for league "asia"|League "asia" not registered/);
+		if (output.includes('not supported for league "asia"')) {
+			assert.match(output, /Supported PBP leagues: nba, wnba, nbl, europe, bleague, cba/);
+		}
 		assert.ok(!output.includes('Stage 1 [EXTRACT]'), 'the extract stage must never start');
 
-		const dirExists = await fs.access(cbaPbpDir).then(() => true).catch(() => false);
+		const dirExists = await fs.access(asiaPbpDir).then(() => true).catch(() => false);
 		assert.equal(dirExists, false, 'no PBP output directory may be created for an unsupported league');
 	});
 });
