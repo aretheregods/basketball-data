@@ -63,13 +63,14 @@ function formatSecondsToClock(totalSeconds) {
  * @param {Record<string, number>} [headerMap] - Optional map if action is Stats API array row
  * @returns {Object}
  */
-function parseRawAction(gameId, action, index, headerMap = null, competitionId = null) {
-	let actionNumber, period, clock, eventType, subType, teamId, playerId, secondaryPlayerId;
-	let description, homeScore, awayScore, locX, locY, shotDistance, isScoringPlay;
+function parseRawAction(gameId, action, index, headerMap = null, competitionId = null, sourceProvider = 'unknown') {
+	let actionNumber, sourceActionId, period, clock, eventType, subType, teamId, playerId, secondaryPlayerId;
+	let description, homeScore, awayScore, locX, locY, shotDistance, shotValue, shotResult, assistPlayerId, isScoringPlay;
 
 	if (Array.isArray(action) && headerMap) {
 		// Stats API rowSet array with case-insensitive header lookup
 		actionNumber = action[headerMap['EVENTNUM']] ?? action[headerMap['ACTIONID']] ?? action[headerMap['EVENT_NUM']];
+		sourceActionId = action[headerMap['ACTIONID']] ?? action[headerMap['EVENTNUM']] ?? action[headerMap['EVENT_NUM']] ?? null;
 		period = action[headerMap['PERIOD']] ?? action[headerMap['PERIODNUM']];
 		clock = action[headerMap['PCTIMESTRING']] ?? action[headerMap['CLOCK']] ?? action[headerMap['TIME_REMAINING']];
 		eventType = action[headerMap['EVENTMSGTYPE']] ?? action[headerMap['EVENTTYPE']] ?? action[headerMap['ACTIONTYPE']];
@@ -102,10 +103,14 @@ function parseRawAction(gameId, action, index, headerMap = null, competitionId =
 		locX = action[headerMap['LOCX']] ?? action[headerMap['LOC_X']] ?? action[headerMap['XLEGACY']] ?? null;
 		locY = action[headerMap['LOCY']] ?? action[headerMap['LOC_Y']] ?? action[headerMap['YLEGACY']] ?? null;
 		shotDistance = action[headerMap['SHOT_DISTANCE']] ?? action[headerMap['SHOTDISTANCE']] ?? null;
+		shotValue = action[headerMap['SHOT_VALUE']] ?? action[headerMap['SHOTVALUE']] ?? null;
+		shotResult = action[headerMap['SHOT_RESULT']] ?? action[headerMap['SHOTRESULT']] ?? null;
+		assistPlayerId = action[headerMap['ASSIST_PLAYER_ID']] ?? action[headerMap['ASSISTPERSONID']] ?? null;
 		isScoringPlay = (eventType === 1 || (eventType === 3 && scoreStr)) ? 1 : 0;
 	} else if (action && typeof action === 'object') {
 		// CDN Live / Stats API JSON object
 		actionNumber = action.actionNumber ?? action.actionId ?? action.eventNum ?? action.eventId ?? action.event_num ?? (index + 1);
+		sourceActionId = action.actionId ?? action.eventId ?? action.eventNum ?? action.event_num ?? action.actionNumber ?? null;
 		period = action.period ?? action.periodNumber ?? action.quarter ?? 1;
 
 		const rawClock = action.clock ?? action.pcTimeString ?? action.timeRemaining ?? action.time_remaining ?? "12:00";
@@ -178,10 +183,14 @@ function parseRawAction(gameId, action, index, headerMap = null, competitionId =
 		locX = action.xLegacy ?? action.x ?? action.locX ?? action.loc_x ?? null;
 		locY = action.yLegacy ?? action.y ?? action.locY ?? action.loc_y ?? null;
 		shotDistance = action.shotDistance ?? action.shot_distance ?? null;
+		shotValue = action.shotValue ?? action.shot_value ?? null;
+		shotResult = action.shotResult ?? action.shot_result ?? null;
+		assistPlayerId = action.assistPersonId ?? action.assistPlayerId ?? action.assist_player_id ?? null;
 
 		isScoringPlay = (action.isFieldGoal === 1 || action.shotResult === 'made' || eventType === 1 || (eventType === 3 && action.shotResult === 'made')) ? 1 : 0;
 	} else {
 		actionNumber = index + 1;
+		sourceActionId = null;
 		period = 1;
 		clock = "12:00";
 		eventType = 0;
@@ -195,23 +204,44 @@ function parseRawAction(gameId, action, index, headerMap = null, competitionId =
 		locX = null;
 		locY = null;
 		shotDistance = null;
+		shotValue = null;
+		shotResult = null;
+		assistPlayerId = null;
 		isScoringPlay = 0;
 	}
 
 	const parsedEventType = Number(eventType);
-	const safeEventType = (!isNaN(parsedEventType) && eventType !== null && eventType !== undefined) ? parsedEventType : 0;
+	let safeEventType = (!isNaN(parsedEventType) && eventType !== null && eventType !== undefined) ? parsedEventType : 0;
+	// NBA feeds can label both made and missed field-goal actions as type 1.
+	// The description is the result signal for those rows; normalize misses to
+	// the schema's canonical event type 2 before stint or feature processing.
+	if (safeEventType === 1 && /^\s*MISS\b/i.test(String(description || ''))) {
+		safeEventType = 2;
+	}
 
 	const parsedPeriod = Number(period);
 	const safePeriod = (!isNaN(parsedPeriod) && period !== null && period !== undefined) ? parsedPeriod : 1;
 
 	const parsedSubType = Number(subType);
 	const safeSubType = (!isNaN(parsedSubType) && subType !== null && subType !== undefined) ? parsedSubType : null;
+	const parsedShotValue = Number(shotValue);
+	const safeShotValue = shotValue !== null && shotValue !== undefined && shotValue !== '' && Number.isFinite(parsedShotValue)
+		? parsedShotValue
+		: null;
+	const assistNameMatch = String(description || '').match(/\(([^()]*)\s+\d+\s+AST\)/i);
+	const explicitAssistId = assistPlayerId !== null && assistPlayerId !== undefined && assistPlayerId !== ''
+		? String(assistPlayerId)
+		: (assistNameMatch && secondaryPlayerId !== null ? String(secondaryPlayerId) : null);
+	const assistPlayerName = assistNameMatch ? assistNameMatch[1].trim() : null;
 
 	const secsRemaining = parseClockToSeconds(clock, safePeriod);
 	const gameSecsRemaining = calculateGameSecondsRemaining(safePeriod, secsRemaining);
 
 	return {
 		event_id: `${gameId}_${actionNumber ?? (index + 1)}_${index}`,
+		source_action_id: sourceActionId === null || sourceActionId === undefined ? null : String(sourceActionId),
+		source_provider: String(sourceProvider || 'unknown'),
+		transform_version: 'nba-pbp-v2',
 		game_id: String(gameId),
 		competition_id: competitionId ? String(competitionId) : null,
 		period: safePeriod,
@@ -229,7 +259,11 @@ function parseRawAction(gameId, action, index, headerMap = null, competitionId =
 		loc_x: (locX !== null && locX !== undefined && !isNaN(Number(locX))) ? Number(locX) : null,
 		loc_y: (locY !== null && locY !== undefined && !isNaN(Number(locY))) ? Number(locY) : null,
 		shot_distance: (shotDistance !== null && shotDistance !== undefined && !isNaN(Number(shotDistance))) ? Number(shotDistance) : null,
-		is_scoring_play: isScoringPlay ? 1 : 0
+		shot_value: safeShotValue,
+		shot_result: shotResult === null || shotResult === undefined || shotResult === '' ? null : String(shotResult),
+		assist_player_id: explicitAssistId,
+		assist_player_name: assistPlayerName,
+		is_scoring_play: safeEventType === 2 ? 0 : (isScoringPlay ? 1 : 0)
 	};
 }
 
@@ -287,8 +321,10 @@ function buildStintsFromEvents(gameId, events, competitionId = null) {
 
 			// Track substitutions (Event type 8)
 			const isSub = (evt.event_type === 8);
+			const isPeriodEnd = (evt.event_type === 13);
+			const isGameEnd = (evt.event_type === 0 && /^game end$/i.test(String(evt.description || '').trim()));
 
-			if (isSub || i === pEvents.length - 1) {
+			if (isSub || isPeriodEnd || (i === pEvents.length - 1 && !isGameEnd)) {
 				const durationSecs = Math.max(0, stintStartSecs - evt.seconds_remaining);
 
 				// Calculate estimated stint possessions: FGA + 0.44 * FTA - OREB + TOV
@@ -358,6 +394,7 @@ function buildStintsFromEvents(gameId, events, competitionId = null) {
 export function transformNbaPbp(gameId, rawJson, competitionId = null) {
 	let rawActions = [];
 	let headerMap = null;
+	const sourceProvider = String(rawJson?.source || (rawJson?.resultSets ? 'nba_stats_api' : 'nba_cdn'));
 
 	if (!rawJson) {
 		return { events: [], stints: [] };
@@ -411,7 +448,7 @@ export function transformNbaPbp(gameId, rawJson, competitionId = null) {
 	}
 
 	const compId = competitionId || (rawJson && (rawJson.competitionId || rawJson.competition_id)) || null;
-	const events = rawActions.map((action, index) => parseRawAction(gameId, action, index, headerMap, compId));
+	const events = rawActions.map((action, index) => parseRawAction(gameId, action, index, headerMap, compId, sourceProvider));
 
 	// Carry over cumulative score if raw payload actions omit score on non-scoring plays
 	let currentHomeScore = 0;

@@ -3,6 +3,7 @@ process.env.NODE_ENV = 'test';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs/promises';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { BLeagueScraper } from '../src/scrapers/bleague/BLeagueScraper.mjs';
@@ -216,7 +217,7 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 		assert.equal(scraper.unplayedGameIds.size, 0, 'Mock games are final, so none are unplayed');
 	});
 
-	test('BLeagueHarvester.buildScheduleUrl should build the B1-only day-scoped schedule feed URL', () => {
+	test('BLeagueHarvester.buildScheduleUrl should build the top-division day-scoped schedule feed URL', () => {
 		const harvester = new BLeagueHarvester();
 		assert.equal(
 			harvester.buildScheduleUrl(2024, 10, 1),
@@ -268,12 +269,33 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 		assert.equal(harvester.parseFragment(null, '2024-12-01', '2024'), null);
 	});
 
+	test('BLeagueHarvester.parseFragment extracts official scores and converts JST tip time to UTC', () => {
+		const harvester = new BLeagueHarvester();
+		const fragment = `<li class="list-item" id="506602"><a href="/game_detail/?ScheduleKey=506602&tab=2"><span class="team-name">仙台</span><span class="team-name">三遠</span><span class="number home-score "><span>91</span></span><span class="number away-score gr"><span>84</span></span><div class="info-arena"><span>宮城県 | ゼビオ</span><span>19:05</span></div><div class="info-scorestate"><span>FINAL</span></div></a></li>`;
+		const game = harvester.parseFragment(fragment, '2026-11-25', '2026');
+		assert.ok(game);
+		assert.equal(game.homeTeamName, '仙台');
+		assert.equal(game.awayTeamName, '三遠');
+		assert.equal(game.homeScore, 91);
+		assert.equal(game.awayScore, 84);
+		assert.equal(game.scheduledStart, '2026-11-25T10:05:00.000Z');
+		assert.equal(game.sourceStatus, 'FINAL');
+		assert.equal(game.gameState, 'final');
+
+		const forfeit = harvester.parseFragment(fragment.replace('FINAL', '不戦勝／不戦敗'), '2026-11-25', '2026');
+		assert.ok(forfeit);
+		assert.equal(forfeit.isFinal, true, 'An officially adjudicated forfeit score is final even without a FINAL label');
+		assert.equal(forfeit.sourceStatus, '不戦勝／不戦敗');
+	});
+
 	test('BLeagueHarvester should walk the season window and mark future non-FINAL fixtures as unplayed', async () => {
 		const originalNodeEnv = process.env.NODE_ENV;
 		process.env.NODE_ENV = 'development';
 		const scraper = { unplayedGameIds: null };
 		const harvester = new BLeagueHarvester(scraper);
 		harvester.requestDelayMs = 0; // Keep the ~366-day walk fast in tests
+		const scheduleDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bleague-schedule-test-'));
+		harvester.schedulePath = path.join(scheduleDir, 'schedule.json');
 
 		const finalFragment = `
 			<li class="list-item" id="900001">
@@ -312,8 +334,38 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 
 			// One request per calendar day across the Oct -> Sep season window.
 			assert.ok(requestedUrls.length >= 365, `Expected a full season walk, got ${requestedUrls.length} requests`);
-			assert.ok(requestedUrls.every(url => url.includes('tab=1')), 'Every schedule request must be B1-only');
+			assert.ok(requestedUrls.every(url => url.includes('tab=1')), 'Every schedule request must target the top division');
+			assert.equal(scraper.schedule.complete, true);
+			assert.equal(scraper.schedule.data.length, 2);
+			assert.equal(JSON.parse(await fs.readFile(harvester.schedulePath, 'utf8')).data.length, 2);
 		} finally {
+			await fs.rm(scheduleDir, { recursive: true, force: true });
+			process.env.NODE_ENV = originalNodeEnv;
+		}
+	});
+
+	test('BLeagueHarvester falls back to the persisted complete schedule during provider failure', async () => {
+		const originalNodeEnv = process.env.NODE_ENV;
+		process.env.NODE_ENV = 'development';
+		const scheduleDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bleague-schedule-fallback-'));
+		const schedulePath = path.join(scheduleDir, 'schedule.json');
+		const cached = {
+			source: 'bleague_schedule_json', season: '2026', retrieved_at: '2026-11-01T00:00:00Z', complete: true,
+			data: [{ scheduleKey: '900003', homeTeamName: 'CHIBA JETS', awayTeamName: 'RYUKYU GOLDEN KINGS', gameDate: '2026-12-10', isFinal: false, slug: 'CHIBA-JETS-vs-RYUKYU-BLEAGUE2026_900003' }]
+		};
+		await fs.writeFile(schedulePath, JSON.stringify(cached));
+		const scraper = {};
+		const harvester = new BLeagueHarvester(scraper);
+		harvester.schedulePath = schedulePath;
+		harvester.requestDelayMs = 0;
+		harvester.request = async () => { throw new Error('provider unavailable'); };
+		try {
+			const slugs = await harvester.getSeasonGameSlugs('2026');
+			assert.deepEqual(slugs, [cached.data[0].slug]);
+			assert.equal(scraper.schedule.retrieved_at, cached.retrieved_at);
+			assert.deepEqual([...harvester.unplayedGameIds], ['900003']);
+		} finally {
+			await fs.rm(scheduleDir, { recursive: true, force: true });
 			process.env.NODE_ENV = originalNodeEnv;
 		}
 	});
@@ -562,8 +614,17 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 
 	test('transformBLeague should skip unplayed skeletons and surface unreadable directories', async () => {
 		// Missing directory: warn + empty result rather than crashing.
-		const missing = await transformBLeague(path.resolve('data/raw', league, 'does-not-exist'), year);
+		const absentDir = path.resolve('data/raw', league, 'does-not-exist');
+		const missing = await transformBLeague(absentDir, year);
 		assert.deepEqual(missing, { players: [], teams: [], competitions: [], catalog_teams: [], team_aliases: [], catalog_players: [], games: [] });
+		const scheduleOnly = await transformBLeague(absentDir, year, { schedule: [{
+			scheduleKey: '900010', gameDate: '2026-12-12', homeTeamName: '仙台', awayTeamName: '三遠',
+			gameState: 'scheduled', scheduledStart: '2026-12-12T10:05:00.000Z'
+		}] });
+		assert.equal(scheduleOnly.players.length, 0);
+		assert.equal(scheduleOnly.games.length, 1, 'Catalog schedules must transform even before raw boxscore directories exist');
+		assert.equal(scheduleOnly.games[0].home_team_id, 'sendai-89ers');
+		assert.equal(scheduleOnly.catalog_teams.length, 2);
 
 		// Unplayed skeleton files are dropped instead of transformed.
 		const unitDir = path.resolve('data/raw', league, 'unit_transform');
@@ -589,12 +650,39 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 	test('2-transform should only dispatch B.League to its league-owned transform file', async () => {
 		const stageSource = await fs.readFile(path.resolve('src/stages/2-transform.mjs'), 'utf8');
 		assert.ok(stageSource.includes('../scrapers/bleague/bleague_transform.mjs'), 'Stage must import the league-owned transform');
-		assert.ok(stageSource.includes('transformBLeague(rawDir, year)'), 'Stage must dispatch to transformBLeague');
+		assert.ok(stageSource.includes('transformBLeague(rawDir, year, { schedule: options.schedule })'), 'Stage must pass the shared schedule snapshot to the league transform');
 		assert.ok(!stageSource.includes('bleagueMappings'), 'No league-specific mapping loader may live in the general stage');
 		assert.ok(!stageSource.includes('config/bleague_team_mappings.json'), 'League config must be owned by the league transform');
 	});
 
+	test('B.League transform merges schedule-only fixtures and keeps JST dates without inventing tip-off times', async () => {
+		const rawDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bleague-transform-schedule-'));
+		try {
+			const finalGame = await new BLeagueScraper().request('BLEAGUE2024_20001');
+			await fs.writeFile(path.join(rawDir, `${finalGame.gameId}.json`), JSON.stringify(finalGame));
+			const transformed = await transformBLeague(rawDir, '2024', { schedule: { data: [
+				{ scheduleKey: '20001', gameDate: finalGame.gameDate, homeTeamName: '長崎', awayTeamName: '三河', isFinal: true },
+				{ scheduleKey: '900099', gameDate: '2026-12-08', homeTeamName: 'IBARAKI ROBOTS', awayTeamName: 'SAN-EN NEOPHOENIX', isFinal: false }
+			] } });
+			assert.equal(transformed.games.length, 2);
+			const completed = transformed.games.find(game => game.id === 'BLEAGUE2024_20001');
+			assert.equal(completed.game_state, 'final');
+			assert.equal(completed.home_score, 86);
+			assert.equal(transformed.catalog_teams.find(team => team.id === 'nagasaki-velca').canonical_name, 'NAGASAKI VELCA');
+			assert.ok(transformed.team_aliases.some(alias => alias.alias === '長崎' && alias.team_id === 'nagasaki-velca'));
+			const scheduled = transformed.games.find(game => game.id === 'BLEAGUE2024_900099');
+			assert.equal(scheduled.game_date, '2026-12-08');
+			assert.equal(scheduled.game_state, 'scheduled');
+			assert.equal(scheduled.scheduled_start, null);
+			assert.equal(scheduled.home_score, null);
+			assert.equal(transformed.catalog_teams.find(team => team.id === 'ibaraki-robots').abbreviation, null);
+		} finally {
+			await fs.rm(rawDir, { recursive: true, force: true });
+		}
+	});
+
 	test('Full Japan B.League Pipeline Integration: Extract -> Transform -> Load', async () => {
+		const databaseDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'bleague-pipeline-test-db-'));
 		// 1. STAGE 1: Extract (test mode serves mock official payloads)
 		const scraper = new BLeagueScraper();
 		const gameIds = await extractStage(scraper, league, year);
@@ -667,10 +755,10 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 		assert.ok(transformed.teams.every(t => t.league === 'bleague'));
 
 		// 3. STAGE 3: Load
-		await loadStage(league, year, transformed);
+		await loadStage(league, year, transformed, { databaseDirectory });
 
 		// 4. Verify in the local staging database
-		const db = await initDatabase(league);
+		const db = await initDatabase(league, '', databaseDirectory);
 		try {
 			const playerStats = db.prepare('SELECT * FROM player_game_stats WHERE league = ? AND season = ?').all('bleague', year);
 			assert.equal(playerStats.length, 9, 'All player + reconciliation rows must land in the database');
@@ -706,6 +794,7 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 			assert.equal(strayRows.n, 0);
 		} finally {
 			db.close();
+			await fs.rm(databaseDirectory, { recursive: true, force: true });
 		}
 	});
 });

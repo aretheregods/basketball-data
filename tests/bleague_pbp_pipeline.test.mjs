@@ -234,6 +234,26 @@ test.describe('B.League PBP Unit Tests', () => {
 		}
 	});
 
+	test('transformBLeaguePbp sorts source correction rows by period and official sequence number', () => {
+		const payload = {
+			Game: { HomeTeamID: '9001', AwayTeamID: '9002', HomeTeamScore: 5, AwayTeamScore: 2 },
+			PlayByPlays: [
+				makeRow({ Period: 2, No: 6000, RestTime: '1:00', Score: '5-2', ActionCD1: 4, TeamID: '9002' }),
+				makeRow({ Period: 1, No: 3000, RestTime: '0:00', Score: '2-0', ActionCD1: 83, PeriodEndRowFlg: true }),
+				makeRow({ Period: 2, No: 7000, RestTime: '0:00', Score: '5-2', ActionCD1: 81, GameEndRowFlg: true }),
+				makeRow({ Period: 1, No: 1000, RestTime: '10:00', Score: '0-0', ActionCD1: 80 }),
+				makeRow({ Period: 2, No: 4000, RestTime: '10:00', Score: '2-0', ActionCD1: 82 }),
+				makeRow({ Period: 1, No: 2000, RestTime: '5:00', Score: '2-0', ActionCD1: 3, TeamID: '9001' }),
+				makeRow({ Period: 2, No: 5000, RestTime: '3:00', Score: '5-0', ActionCD1: 1, TeamID: '9001' }),
+			]
+		};
+		const { events } = transformBLeaguePbp('BLEAGUE2024_29995', payload, 'BLEAGUE2024');
+		assert.equal(events[0].event_type, 'GAME_START');
+		assert.equal(events.at(-1).event_type, 'GAME_END');
+		assert.deepEqual([events.at(-1).home_score, events.at(-1).away_score], [5, 2]);
+		assert.deepEqual(events.map(event => event.period), [1, 1, 1, 2, 2, 2, 2]);
+	});
+
 	test('transformBLeaguePbp should split stints on substitution runs and period boundaries with pre-sub lineups', () => {
 		const payload = new BLeagueScraper().getMockPbpPayload(game1);
 		const { stints } = transformBLeaguePbp(game1, payload, 'BLEAGUE2024');

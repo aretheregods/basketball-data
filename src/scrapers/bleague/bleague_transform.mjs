@@ -67,13 +67,14 @@ function resolveBLeagueTeam(rawName, mappings) {
  * @returns {Promise<BLeagueTransformResult>} Mapped collection containing player and team rows
  * @throws {Error} If reading or transforming a raw file fails
  */
-export async function transformBLeague(rawDir, year) {
+export async function transformBLeague(rawDir, year, options = {}) {
 	let files = [];
+	let rawDirMissing = false;
 	try {
 		files = await fs.readdir(rawDir);
 	} catch (error) {
-		console.warn(`⚠️ Raw B.League directory does not exist: ${rawDir}`);
-		return { players: [], teams: [], competitions: [], catalog_teams: [], team_aliases: [], catalog_players: [], games: [] };
+		rawDirMissing = true;
+		console.warn(`⚠️ Raw B.League directory does not exist: ${rawDir}; continuing with schedule-only catalog data when available.`);
 	}
 
 	// Side-cache subdirectories (e.g. `payloads/`) never end in `.json`, so the flat
@@ -97,7 +98,7 @@ export async function transformBLeague(rawDir, year) {
 	const catalogTeams = new Map();
 	const teamAliases = new Map();
 	const catalogPlayers = new Map();
-	const games = [];
+	const gamesById = new Map();
 
 	for (const fileName of jsonFiles) {
 		const filePath = path.join(rawDir, fileName);
@@ -123,7 +124,7 @@ export async function transformBLeague(rawDir, year) {
 			const awayTeamId = resolveBLeagueTeam(rawData.awayTeam?.teamName || '', mappings);
 			for (const [teamId, teamObj] of [[homeTeamId, rawData.homeTeam], [awayTeamId, rawData.awayTeam]]) {
 				if (!teamObj?.teamName || !teamId) continue;
-				catalogTeams.set(teamId, { id: teamId, canonical_name: BaseNormalizer.cleanString(teamObj.teamName), country_code: 'JP', primary_domestic_league_id: 'bleague' });
+				catalogTeams.set(teamId, { id: teamId, canonical_name: BaseNormalizer.cleanString(teamObj.teamName), abbreviation: teamObj.teamId ? String(teamObj.teamId).trim() : null, country_code: 'JP', primary_domestic_league_id: 'bleague' });
 				teamAliases.set(String(teamObj.teamName).trim().toUpperCase(), { alias: String(teamObj.teamName).trim(), team_id: teamId });
 				if (teamObj.teamId) teamAliases.set(String(teamObj.teamId).trim().toUpperCase(), { alias: String(teamObj.teamId).trim(), team_id: teamId });
 				for (const player of teamObj.players || []) {
@@ -131,10 +132,11 @@ export async function transformBLeague(rawDir, year) {
 					catalogPlayers.set(String(player.playerId), { id: String(player.playerId), canonical_name: BaseNormalizer.cleanString(player.playerName), normalized_name: BaseNormalizer.normalizeName(player.playerName) });
 				}
 			}
-			if (homeTeamId && awayTeamId && rawData.gameDate) games.push({
+			if (homeTeamId && awayTeamId && rawData.gameDate) gamesById.set(gameId, {
 				id: gameId, competition_id: 'bleague', season_id: String(rawData.season || year), game_date: String(rawData.gameDate).slice(0, 10),
 				home_team_id: homeTeamId, away_team_id: awayTeamId,
-				home_score: Number.isFinite(homeScore) ? homeScore : null, away_score: Number.isFinite(awayScore) ? awayScore : null
+				home_score: Number.isFinite(homeScore) ? homeScore : null, away_score: Number.isFinite(awayScore) ? awayScore : null,
+				game_state: 'final', scheduled_start: null
 			});
 
 			const processBLeagueTeam = (teamObj, otherScore) => {
@@ -325,5 +327,55 @@ export async function transformBLeague(rawDir, year) {
 		}
 	}
 
+	// Schedule feeds provide a local JST calendar date but no trustworthy start instant.
+	// Keep that date as-is and leave scheduled_start null instead of inventing a UTC time.
+	let schedule = options.schedule;
+	if (!schedule) {
+		try {
+			schedule = JSON.parse(await fs.readFile(path.resolve('data/raw/bleague', `schedule_${year}.json`), 'utf8'));
+		} catch {
+			// Schedule data is optional for historical box-score transforms.
+		}
+	}
+	const scheduleGames = Array.isArray(schedule) ? schedule : (Array.isArray(schedule?.data) ? schedule.data : []);
+	if (rawDirMissing && scheduleGames.length === 0) {
+		return { players: [], teams: [], competitions: [], catalog_teams: [], team_aliases: [], catalog_players: [], games: [] };
+	}
+	for (const fixture of scheduleGames) {
+		const scheduleKey = String(fixture.scheduleKey || fixture.schedule_key || '').trim();
+		const gameId = String(fixture.gameId || (scheduleKey ? `BLEAGUE${year}_${scheduleKey}` : '')).trim();
+		const gameDate = String(fixture.gameDate || fixture.game_date || '').slice(0, 10);
+		const homeName = String(fixture.homeTeamName || fixture.home_team_name || fixture.homeTeam?.teamName || '').trim();
+		const awayName = String(fixture.awayTeamName || fixture.away_team_name || fixture.awayTeam?.teamName || '').trim();
+		if (!gameId || !gameDate || !homeName || !awayName) continue;
+		const homeTeamId = resolveBLeagueTeam(homeName, mappings);
+		const awayTeamId = resolveBLeagueTeam(awayName, mappings);
+		for (const [teamId, name, abbreviation] of [
+			[homeTeamId, homeName, fixture.homeTeam?.teamId || fixture.homeTeamAbbreviation || null],
+			[awayTeamId, awayName, fixture.awayTeam?.teamId || fixture.awayTeamAbbreviation || null],
+		]) {
+			const prior = catalogTeams.get(teamId) || {};
+			catalogTeams.set(teamId, {
+				...prior, id: teamId, canonical_name: prior.canonical_name || BaseNormalizer.cleanString(name),
+				abbreviation: abbreviation ? String(abbreviation).trim() : (prior.abbreviation || null),
+				country_code: 'JP', primary_domestic_league_id: 'bleague'
+			});
+			teamAliases.set(name.toUpperCase(), { alias: name, team_id: teamId });
+		}
+		const priorGame = gamesById.get(gameId);
+		const isFinal = Boolean(fixture.isFinal || fixture.gameState === 'final' || fixture.game_state === 'final' || priorGame);
+		const homeScore = Number(fixture.homeScore ?? fixture.home_score);
+		const awayScore = Number(fixture.awayScore ?? fixture.away_score);
+		gamesById.set(gameId, {
+			...(priorGame || {}), id: gameId, competition_id: 'bleague', season_id: String(fixture.season || year),
+			game_date: gameDate, home_team_id: homeTeamId, away_team_id: awayTeamId,
+			home_score: priorGame?.home_score ?? (Number.isFinite(homeScore) ? homeScore : null),
+			away_score: priorGame?.away_score ?? (Number.isFinite(awayScore) ? awayScore : null),
+			game_state: isFinal ? 'final' : (['live', 'postponed', 'cancelled'].includes(fixture.gameState) ? fixture.gameState : 'scheduled'),
+			scheduled_start: fixture.scheduled_start || fixture.scheduledStart || null
+		});
+	}
+
+	const games = [...gamesById.values()].sort((a, b) => a.game_date.localeCompare(b.game_date) || a.id.localeCompare(b.id));
 	return { players: allPlayers, teams: allTeams, competitions, catalog_teams: [...catalogTeams.values()], team_aliases: [...teamAliases.values()], catalog_players: [...catalogPlayers.values()], games };
 }

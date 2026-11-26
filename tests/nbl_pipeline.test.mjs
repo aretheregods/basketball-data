@@ -45,6 +45,8 @@ test.describe('Oceania NBL Scraper & Pipeline Integration', () => {
 		process.env.NODE_ENV = 'development';
 		const harvester = new NblHarvester();
 		harvester.scraper = { setGameUrl() {} };
+		harvester.schedulePath = path.resolve('/tmp/nbl-harvester-schedule-test.json');
+		await fs.rm(harvester.schedulePath, { force: true });
 		const originalFetch = globalThis.fetch;
 		let calls = 0;
 		const requestedUrls = [];
@@ -66,11 +68,38 @@ test.describe('Oceania NBL Scraper & Pipeline Integration', () => {
 			const slugs = await harvester.getSeasonGameSlugs('2026');
 			assert.deepEqual(slugs, ['played-match-O2026_21', 'scheduled-match-O2026_22', 'stale-scheduled-match-O2026_25', 'scored-match-O2026_23', 'zero-score-match-O2026_24']);
 			assert.deepEqual([...harvester.scraper.unplayedGameIds], ['22']);
+			assert.equal(harvester.scraper.schedule.data.length, 5);
+			assert.ok(JSON.parse(await fs.readFile(harvester.schedulePath, 'utf8')).data.length === 5);
 			assert.equal(calls, 2, 'should merge the all-games and regular-season schedules');
 			assert.ok(requestedUrls.every(url => url.endsWith('?limit=500')), 'schedule requests should ask for a full season page');
 		} finally {
 			globalThis.fetch = originalFetch;
 			process.env.NODE_ENV = originalNodeEnv;
+			await fs.rm(harvester.schedulePath, { force: true });
+		}
+	});
+
+	test('NblHarvester reuses the cached official schedule when Rosetta refresh fails', async () => {
+		const originalNodeEnv = process.env.NODE_ENV;
+		process.env.NODE_ENV = 'development';
+		const harvester = new NblHarvester();
+		harvester.scraper = { setGameUrl() {} };
+		harvester.schedulePath = path.resolve('/tmp/nbl-harvester-schedule-fallback-test.json');
+		const cached = { source: 'nbl_rosetta', season: '2026', retrieved_at: '2026-11-20T00:00:00.000Z', data: [
+			{ id: 'cached-1', match_slug: 'melbourne-vs-sydney', match_status: 'FINALIZED', home_team: { team_code: 'MEL' }, away_team: { team_code: 'SYD' } },
+		] };
+		await fs.writeFile(harvester.schedulePath, JSON.stringify(cached), 'utf8');
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = async () => { throw new Error('fixture provider outage'); };
+		try {
+			const slugs = await harvester.getSeasonGameSlugs('2026');
+			assert.deepEqual(slugs, ['melbourne-vs-sydney-O2026_cached-1']);
+			assert.deepEqual(harvester.scraper.schedule, cached);
+			assert.equal(JSON.parse(await fs.readFile(harvester.schedulePath, 'utf8')).retrieved_at, cached.retrieved_at);
+		} finally {
+			globalThis.fetch = originalFetch;
+			process.env.NODE_ENV = originalNodeEnv;
+			await fs.rm(harvester.schedulePath, { force: true });
 		}
 	});
 
@@ -79,6 +108,8 @@ test.describe('Oceania NBL Scraper & Pipeline Integration', () => {
 		process.env.NODE_ENV = 'development';
 		const harvester = new NblHarvester();
 		harvester.scraper = { setGameUrl() {} };
+		harvester.schedulePath = path.resolve('/tmp/nbl-harvester-filter-test.json');
+		await fs.rm(harvester.schedulePath, { force: true });
 		const originalFetch = globalThis.fetch;
 		const nblTeam = (name) => ({ id: `nbl-${name}`, team_code: name.toUpperCase(), name });
 		const foreignTeam = (name) => ({ id: `intl-${name}`, team_code: name.toUpperCase().slice(0, 3), name });
@@ -111,6 +142,49 @@ test.describe('Oceania NBL Scraper & Pipeline Integration', () => {
 		} finally {
 			globalThis.fetch = originalFetch;
 			process.env.NODE_ENV = originalNodeEnv;
+			await fs.rm(harvester.schedulePath, { force: true });
+		}
+	});
+
+	test('NBL transform maps Rosetta schedule identity and excludes club preseason from the catalog', async () => {
+		const fixtureLeague = 'nbl_test_catalog';
+		const fixtureYear = '2026';
+		const rawDir = path.resolve('data/raw', fixtureLeague, fixtureYear);
+		const outputDirectory = path.resolve('data/transformed_test_nbl_catalog');
+		await fs.rm(rawDir, { recursive: true, force: true });
+		await fs.rm(path.join(outputDirectory, fixtureLeague), { recursive: true, force: true });
+		await fs.mkdir(rawDir, { recursive: true });
+		const rawGameId = 'O2026_fixture-regular';
+		const player = (id, name, pts) => ({ playerId: id, playerName: name, statistics: { min: '10:00', pts, fgm: pts / 2, fga: pts, fg3m: 0, fg3a: 0, ftm: 0, fta: 0, oreb: 1, dreb: 1, reb: 2, ast: 1, stl: 0, blk: 0, tov: 0, pf: 0 } });
+		const boxscore = {
+			gameId: rawGameId,
+			gameDate: '2026-10-01',
+			homeTeam: { teamId: 'legacy-mel-id', teamName: 'Melbourne United', score: 80, players: [player('p-mel', 'Fixture Melbourne Player', 20)] },
+			awayTeam: { teamId: 'legacy-syd-id', teamName: 'Sydney Kings', score: 75, players: [player('p-syd', 'Fixture Sydney Player', 18)] },
+		};
+		await fs.writeFile(path.join(rawDir, `${rawGameId}.json`), JSON.stringify(boxscore));
+		const team = (name, code, externalId) => ({ id: `current-${code}`, external_id: externalId, name, team_code: code });
+		const schedule = { data: [
+			{ id: 'fixture-regular', match_type: 'regular', match_status: 'complete', start_time_datetime: '2026-10-01T09:00:00', venue: { timezone: 'Australia/Melbourne' }, home_score: '80', away_score: '75', home_team: team('Melbourne United', 'MEL', 'legacy-mel-id'), away_team: team('Sydney Kings', 'SYD', 'legacy-syd-id'), season: { name: 'NBL27', season_type: 'regular' } },
+			{ id: 'fixture-blitz', match_type: 'preseason', match_status: 'scheduled', start_time_datetime: '2026-08-01T09:00:00', home_team: team('Melbourne United', 'MEL', 'legacy-mel-id'), away_team: team('Sydney Kings', 'SYD', 'legacy-syd-id'), season: { name: 'NBL Blitz', season_type: 'in_season' } },
+			{ id: 'fixture-club-preseason', match_type: 'preseason', match_status: 'complete', start_time_datetime: '2026-08-02T09:00:00', home_team: team('Melbourne United', 'MEL', 'legacy-mel-id'), away_team: team('Sydney Kings', 'SYD', 'legacy-syd-id'), season: { name: 'NBL preseason', season_type: 'preseason' } },
+		] };
+		try {
+			const result = await transformStage(fixtureLeague, fixtureYear, { schedule, outputDirectory });
+			assert.deepEqual(result.games.map(game => game.id).sort(), ['O2026_fixture-blitz', rawGameId].sort());
+			assert.equal(result.games.find(game => game.id === 'O2026_fixture-blitz').event_type, 'in_season_tournament');
+			assert.equal(result.games.find(game => game.id === 'O2026_fixture-blitz').is_special_event, 1);
+			assert.equal(result.games.find(game => game.id === rawGameId).home_score, 80);
+			assert.equal(result.games.find(game => game.id === rawGameId).scheduled_start, '2026-09-30T23:00:00.000Z');
+			assert.equal(result.catalog_teams.find(row => row.id === 'melbourne-united').abbreviation, 'MEL');
+			assert.equal(result.catalog_teams.find(row => row.id === 'sydney-kings').abbreviation, 'SYD');
+			assert.equal(result.teams.find(row => row.team_name === 'Melbourne United').team_id, 'melbourne-united');
+			assert.equal(result.teams.find(row => row.team_name === 'Melbourne United').team_abbreviation, 'MEL');
+			assert.equal(result.players[0].game_id, rawGameId);
+			assert.ok(result.team_aliases.some(alias => alias.alias === 'legacy-mel-id' && alias.team_id === 'melbourne-united'));
+		} finally {
+			await fs.rm(rawDir, { recursive: true, force: true });
+			await fs.rm(path.join(outputDirectory, fixtureLeague), { recursive: true, force: true });
 		}
 	});
 

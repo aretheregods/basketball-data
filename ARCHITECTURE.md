@@ -107,7 +107,7 @@ We utilize specialized scraper engines organized by league characteristics and t
 | :--- | :--- | :--- | :--- | :--- |
 | **wnba** | `WNBAScraper` | N/A | Fetches full season schedules from mobile CDN endpoints. Extracts box scores and play-by-play events (`--type=pbp`). | `WNBA.sqlite` |
 | **nba** | `NBAScraper` | N/A | Pulls schedules from CDN endpoints, caching locally under `data/raw/nba/schedule_{year}.json`. Bypasses stats.nba.com to avoid Akamai blocks, extracting raw JSON state directly from `__NEXT_DATA__` on nba.com game pages. Supports Play-by-Play (`--type=pbp`). | `NBA.sqlite` |
-| **europe** | `EuropeScraper` | Multi (`E`,`U`,`B`,`A`,`L`,`I`,`G`,`D`,`K`,`V`,`S`,`Y`) | Master Router routing to specialized scraper engines (`EuroleagueEngine`, `AcbEngine`, `FibaLiveStatsEngine`, `SsrHydrationEngine`, `DomesticRestEngine`, HTML parsers). | `EUROPE.sqlite` |
+| **europe** | `EuropeScraper` | Multi (`E`,`U`,`B`,`A`,`L`,`I`,`G`,`D`,`K`,`V`,`S`,`Y`) | Shared runner/raw archive routing to league-specific scraper engines; transform and Stage 3 route rows by competition ID. | One registered database per competition, such as `EUROLEAGUE.sqlite`, `EUROCUP.sqlite`, and `BNXT.sqlite`; `EUROPE.sqlite` is legacy only. |
 | **mexico** | `LnbpScraper` | N/A | Proballers harvester (League 166). Downloads match pages and parses raw HTML tables using a fast, zero-dependency header-to-column mapper (`LnbpParser.mjs`). | `MEXICO.sqlite` |
 | **canada** | `CeblScraper` | N/A | REST HTTP Zero-Browser pipeline. Queries CEBL API (`api.data.cebl.ca`) for schedule and fetches raw Genius Sports FIBA LiveStats `data.json` directly from Genius CDN. | `CANADA.sqlite` |
 | **puertorico** | `BsnScraper` | B | Proballers league schedule harvester (League 270) returning matchups formatted as `matchup-B{year}_{gameCode}`. High-performance, browser-independent static HTML regex parser. | `PUERTORICO.sqlite` |
@@ -136,10 +136,10 @@ $$\text{GmSC} = \text{PTS} + 0.4 \times \text{FGM} - 0.7 \times \text{FGA} - 0.4
 
 ## 5. Database Staging & Production Sync (D1)
 
-SQLite database files are segregated per league/continent under `data/SQL/`:
+SQLite database files are segregated per service/competition under `data/SQL/`:
 - `data/SQL/NBA.sqlite`
 - `data/SQL/WNBA.sqlite`
-- `data/SQL/EUROPE.sqlite`
+- `data/SQL/EUROLEAGUE.sqlite`, `data/SQL/EUROCUP.sqlite`, and other registered Europe competition files
 - `data/SQL/MEXICO.sqlite`
 - `data/SQL/CANADA.sqlite`
 - `data/SQL/PUERTORICO.sqlite`

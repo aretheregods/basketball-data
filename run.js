@@ -170,8 +170,13 @@ async function main() {
 
 	// Allow targeting specific steps: --step=extract or run all by default
 	const activeSteps = flags.step ? flags.step.split(',') : ['extract', 'transform', 'load', 'sync'];
-	const databaseName = flags.database || 'likelyhigh_db';
-	const dryRun = flags.dryRun === 'true' || flags['dry-run'] === 'true';
+	// Stage 4 resolves per-league API D1 targets from config/d1_targets.json. An explicit
+	// --database or D1_DATABASE_NAME remains an override for legacy/shared targets.
+	const databaseName = flags.database || process.env.D1_DATABASE_NAME;
+	const remoteSync = flags.remote === 'true';
+	const localSync = flags.local === 'true';
+	const workerConfig = flags.config;
+	if (remoteSync && localSync) throw new Error('Choose only one Stage 4 target: --local=true or --remote=true.');
 	const boxscoreType = flags['boxscore-type'] || flags.type || 'traditional';
 	// `--competitions` is optional: when absent each scraper applies its own league-aware
 	// default (europe -> 'euroleague', asia -> 'bcl_asia', southamerica -> 'bcla'). Passing a
@@ -248,7 +253,11 @@ async function main() {
 			let cleanedGamesArray = { players: [], teams: [] };
 			if (activeSteps.includes('transform')) {
 				try {
-					cleanedGamesArray = await transformStage(lowerLeague, year, { boxscoreType, competitions });
+					cleanedGamesArray = await transformStage(lowerLeague, year, {
+						boxscoreType,
+						competitions,
+						...(['wnba', 'nbl', 'bleague'].includes(lowerLeague) && scraper.schedule ? { schedule: scraper.schedule } : {}),
+					});
 				} catch (err) {
 					console.error(`❌ Stage 2 [TRANSFORM] failed for ${lowerLeague.toUpperCase()} - ${year}:`, err.message);
 					if (activeSteps.length === 1) throw err;
@@ -272,7 +281,10 @@ async function main() {
 			// ------------------------------------------------------------
 			if (activeSteps.includes('sync')) {
 				try {
-					await syncStage(lowerLeague, year, { databaseName, dryRun });
+					await syncStage(lowerLeague, year, {
+						databaseName, remote: remoteSync, local: localSync, workerConfig,
+						workspaceRoot: path.resolve(process.cwd(), '..'), competitions,
+					});
 				} catch (err) {
 					console.error(`❌ Stage 4 [SYNC] failed for ${lowerLeague.toUpperCase()} - ${year}:`, err.message);
 					if (activeSteps.length === 1) throw err;

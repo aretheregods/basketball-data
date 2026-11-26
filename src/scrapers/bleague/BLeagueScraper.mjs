@@ -16,7 +16,8 @@ import { parseBLeaguePayload, extractEmbeddedPayload, createUnplayedSkeleton } f
 
 /**
  * @class BLeagueScraper
- * @description Standalone scraper for Japan's B.League B1 (B.LEAGUE PREMIER).
+ * @description Standalone scraper for Japan's B.League top division (B.PREMIER from 2026-27;
+ * historical B1 seasons).
  *
  * Game payloads come from the official B.League infrastructure only:
  * 1. Primary: the S3 `v2_genius_contexts` JSON resolved through `.../{ScheduleKey}/latestid`.
@@ -42,7 +43,7 @@ export class BLeagueScraper extends HTTPClient {
 	}
 
 	/**
-	 * @description Fetches all B1 game slugs/IDs for a given season.
+	 * @description Fetches top-division game slugs/IDs for a given season.
 	 * @param {string|number} year - The season start year
 	 * @returns {Promise<string[]>} List of game slugs
 	 */

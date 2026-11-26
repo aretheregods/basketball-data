@@ -96,7 +96,7 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 			throw new Error(msg);
 		}
 
-		const isEurope = league.toLowerCase().startsWith('europe');
+		const isEurope = league.toLowerCase().startsWith('europe') || isEuropeanLeague(league.toLowerCase());
 		const gamePrefixCompetition = (gameId) => ({ E: 'euroleague', U: 'eurocup', B: 'bcl', A: 'acb', L: 'lnb', I: 'lba', G: 'gbl', D: 'bbl', K: 'lkl', V: 'aba', N: 'bnxt', F: 'korisliiga' })[String(gameId || '').trim()[0]?.toUpperCase()] || '';
 		const leagueBuckets = new Map();
 		if (isEurope) {
@@ -170,7 +170,7 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 	const players = (data && data.players) || [];
 	const teams = (data && data.teams) || [];
 
-	if (players.length === 0 && teams.length === 0) {
+	if (players.length === 0 && teams.length === 0 && !(league.toLowerCase() === 'wnba' && Array.isArray(data?.games) && data.games.length > 0)) {
 		const msg = `❌ No player or team records to load for ${league.toUpperCase()} - ${year}.`;
 		console.error(msg);
 		throw new Error(msg);
@@ -294,8 +294,8 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 				}
 			}
 
-			// Fallback to euroleague if no league found
-			if (leaguesForTeam.size === 0) leaguesForTeam.add('euroleague');
+			// An unassociated reference entity must not leak into a default league DB.
+			if (leaguesForTeam.size === 0) continue;
 
 			for (const leagueId of leaguesForTeam) {
 				if (!dataByLeague.has(leagueId)) {
@@ -339,7 +339,8 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 				}
 			}
 
-			if (leaguesForPlayer.size === 0) leaguesForPlayer.add('euroleague');
+			// An unassociated reference entity must not leak into a default league DB.
+			if (leaguesForPlayer.size === 0) continue;
 
 			for (const leagueId of leaguesForPlayer) {
 				if (!dataByLeague.has(leagueId)) {
@@ -380,7 +381,7 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 		for (const [leagueId, leagueData] of dataByLeague) {
 			console.log(`📊 Loading ${leagueId.toUpperCase()} Europe data into ${EUROPE_LEAGUE_REGISTRY[leagueId].dbFile}...`);
 
-			const db = await initDatabase(leagueId, leagueId);
+			const db = await initDatabase(leagueId, leagueId, options.databaseDirectory || path.resolve('data/SQL'));
 
 			try {
 				db.exec('BEGIN TRANSACTION');
@@ -431,9 +432,9 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 
 				if (leagueData.europe_teams && leagueData.europe_teams.length > 0) {
 					console.log(`📥 Inserting ${leagueData.europe_teams.length} rows into 'teams' for ${leagueId.toUpperCase()}...`);
-					const insertStmt = db.prepare(`INSERT OR REPLACE INTO teams (id, canonical_name, country_code, primary_domestic_league_id) VALUES (?, ?, ?, ?)`);
+					const insertStmt = db.prepare(`INSERT OR REPLACE INTO teams (id, canonical_name, country_code, primary_domestic_league_id, abbreviation) VALUES (?, ?, ?, ?, ?)`);
 					for (const t of leagueData.europe_teams) {
-						insertStmt.run(t.id, t.canonical_name, t.country_code, t.primary_domestic_league_id);
+						insertStmt.run(t.id, t.canonical_name, t.country_code, t.primary_domestic_league_id, t.abbreviation ?? null);
 					}
 				}
 
@@ -455,9 +456,9 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 
 				if (leagueData.europe_games && leagueData.europe_games.length > 0) {
 					console.log(`📥 Inserting ${leagueData.europe_games.length} rows into 'games' for ${leagueId.toUpperCase()}...`);
-					const insertStmt = db.prepare(`INSERT OR REPLACE INTO games (id, competition_id, season_id, game_date, home_team_id, away_team_id, home_score, away_score) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+					const insertStmt = db.prepare(`INSERT INTO games (id, competition_id, season_id, game_date, home_team_id, away_team_id, home_score, away_score, game_state, scheduled_start) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET competition_id=excluded.competition_id,season_id=excluded.season_id,game_date=excluded.game_date,home_team_id=excluded.home_team_id,away_team_id=excluded.away_team_id,home_score=COALESCE(excluded.home_score,games.home_score),away_score=COALESCE(excluded.away_score,games.away_score),game_state=CASE WHEN excluded.game_state='final' THEN 'final' ELSE excluded.game_state END,scheduled_start=COALESCE(excluded.scheduled_start,games.scheduled_start)`);
 					for (const g of leagueData.europe_games) {
-						insertStmt.run(g.id, g.competition_id, g.season_id, g.game_date, g.home_team_id, g.away_team_id, g.home_score, g.away_score);
+						insertStmt.run(g.id, g.competition_id, g.season_id, g.game_date, g.home_team_id, g.away_team_id, g.home_score, g.away_score, g.game_state || 'scheduled', g.scheduled_start ?? null);
 					}
 				}
 
@@ -479,9 +480,16 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 	// ------------------------------------------------------------
 	// ORIGINAL NON-EUROPE LEAGUE LOAD LOGIC (NBA, WNBA, etc.)
 	// ------------------------------------------------------------
-	console.log(`💾 Connecting to SQLite local staging database [data/SQL/${league.toUpperCase()}.sqlite]...`);
-	const standaloneCatalogLeague = ['bleague', 'cba', 'nbl'].includes(league.toLowerCase()) ? league.toLowerCase() : '';
-	const db = await initDatabase(league, standaloneCatalogLeague);
+	const databaseDirectory = path.resolve(options.databaseDirectory || 'data/SQL');
+	const databasePath = path.join(databaseDirectory, `${league.toUpperCase()}.sqlite`);
+	console.log(`💾 Connecting to SQLite local staging database [${databasePath}]...`);
+	const normalizedLeague = league.toLowerCase();
+	const catalogLeagueId = normalizedLeague.startsWith('nbl') ? 'nbl'
+		: normalizedLeague.startsWith('bleague') ? 'bleague'
+		: normalizedLeague.startsWith('cba') ? 'cba'
+		: normalizedLeague;
+	const standaloneCatalogLeague = ['wnba', 'bleague', 'cba', 'nbl'].includes(catalogLeagueId) ? catalogLeagueId : '';
+	const db = await initDatabase(league, standaloneCatalogLeague, databaseDirectory);
 
 	try {
 		db.exec('BEGIN TRANSACTION');
@@ -498,7 +506,9 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 			console.log(`📥 Inserting ${players.length} player rows into 'player_game_stats'...`);
 			const keys = Object.keys(players[0]);
 			const placeholders = keys.map(() => '?').join(', ');
-			const insertStmt = db.prepare(`INSERT OR REPLACE INTO player_game_stats (${keys.join(', ')}) VALUES (${placeholders})`);
+			const insertStmt = db.prepare(league.toLowerCase() === 'wnba'
+				? `INSERT INTO player_game_stats (${keys.join(', ')}) VALUES (${placeholders}) ON CONFLICT(game_id,team_id,player_id) DO UPDATE SET ${keys.filter(key => !['game_id', 'team_id', 'player_id'].includes(key)).map(key => `${key}=excluded.${key}`).join(',')}`
+				: `INSERT OR REPLACE INTO player_game_stats (${keys.join(', ')}) VALUES (${placeholders})`);
 			for (const player of players) {
 				const values = keys.map(k => player[k]);
 				insertStmt.run(...values);
@@ -510,42 +520,45 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 			console.log(`📥 Inserting ${teams.length} team rows into 'team_game_stats'...`);
 			const keys = Object.keys(teams[0]);
 			const placeholders = keys.map(() => '?').join(', ');
-			const insertStmt = db.prepare(`INSERT OR REPLACE INTO team_game_stats (${keys.join(', ')}) VALUES (${placeholders})`);
+			const insertStmt = db.prepare(league.toLowerCase() === 'wnba'
+				? `INSERT INTO team_game_stats (${keys.join(', ')}) VALUES (${placeholders}) ON CONFLICT(game_id,team_id) DO UPDATE SET ${keys.filter(key => !['game_id', 'team_id'].includes(key)).map(key => `${key}=excluded.${key}`).join(',')}`
+				: `INSERT OR REPLACE INTO team_game_stats (${keys.join(', ')}) VALUES (${placeholders})`);
 			for (const team of teams) {
 				const values = keys.map(k => team[k]);
 				insertStmt.run(...values);
 			}
 		}
-		if ((league.toLowerCase() === 'nba' || ['bleague', 'cba', 'nbl'].includes(league.toLowerCase())) && (Array.isArray(data.games) || ['bleague', 'cba', 'nbl'].includes(league.toLowerCase()))) {
+		if ((['nba', 'wnba'].includes(league.toLowerCase()) || ['bleague', 'cba', 'nbl'].includes(catalogLeagueId)) && (Array.isArray(data.games) || ['bleague', 'cba', 'nbl'].includes(catalogLeagueId))) {
 			const games = data.games;
-			if (['bleague', 'cba', 'nbl'].includes(league.toLowerCase()) || games.length > 0) {
+			if (['bleague', 'cba', 'nbl'].includes(catalogLeagueId) || games.length > 0) {
 				console.log(`📥 Inserting ${games.length} rows into 'games'...`);
 				const competitionStmt = db.prepare(`INSERT OR REPLACE INTO competitions (id, name, type) VALUES (?, ?, ?)`);
-				const competitionId = league.toLowerCase();
-				const competitionName = { nba: 'National Basketball Association', bleague: 'B.LEAGUE', cba: 'Chinese Basketball Association', nbl: 'National Basketball League' }[competitionId];
+				const competitionId = catalogLeagueId;
+				const competitionName = { nba: 'National Basketball Association', wnba: "Women's National Basketball Association", bleague: 'B.LEAGUE', cba: 'Chinese Basketball Association', nbl: 'National Basketball League' }[competitionId];
 				competitionStmt.run(competitionId, competitionName, 'league');
-				const teamStmt = db.prepare(`INSERT OR REPLACE INTO teams (id, canonical_name, country_code, primary_domestic_league_id) VALUES (?, ?, ?, ?)`);
-				if (['bleague', 'cba', 'nbl'].includes(league.toLowerCase())) {
-					for (const team of data.catalog_teams || []) teamStmt.run(team.id, team.canonical_name, team.country_code, team.primary_domestic_league_id);
+				const teamStmt = db.prepare(`INSERT OR REPLACE INTO teams (id, canonical_name, country_code, primary_domestic_league_id, abbreviation) VALUES (?, ?, ?, ?, ?)`);
+				if (['bleague', 'cba', 'nbl'].includes(catalogLeagueId)) {
+					for (const team of data.catalog_teams || []) teamStmt.run(team.id, team.canonical_name, team.country_code, team.primary_domestic_league_id, team.abbreviation ?? null);
 					const aliasStmt = db.prepare(`INSERT OR REPLACE INTO team_aliases (alias, team_id) VALUES (?, ?)`);
 					for (const alias of data.team_aliases || []) aliasStmt.run(alias.alias, alias.team_id);
 					const playerStmt = db.prepare(`INSERT OR REPLACE INTO players (id, canonical_name, normalized_name) VALUES (?, ?, ?)`);
 					for (const player of data.catalog_players || []) playerStmt.run(player.id, player.canonical_name, player.normalized_name);
-					if (league.toLowerCase() === 'cba') {
+					if (catalogLeagueId === 'cba') {
 						const catalogCompetitionStmt = db.prepare(`INSERT OR REPLACE INTO competitions (id, name, type) VALUES (?, ?, ?)`);
 						for (const competition of data.competitions || []) catalogCompetitionStmt.run(competition.id, competition.name, competition.type);
 					}
 				}
 				const seenTeams = new Set();
-				for (const team of (['bleague', 'cba', 'nbl'].includes(league.toLowerCase()) ? [] : teams)) {
+				for (const team of (['bleague', 'cba', 'nbl'].includes(catalogLeagueId) ? [] : teams)) {
 					const id = String(team.team_id);
 					if (seenTeams.has(id)) continue;
 					seenTeams.add(id);
-					teamStmt.run(id, team.team_name, 'US', 'nba');
+						teamStmt.run(id, team.team_name, 'US', competitionId, team.team_abbreviation ?? null);
 				}
+				for (const team of data.catalog_teams || []) teamStmt.run(team.id, team.canonical_name, team.country_code || 'US', team.primary_domestic_league_id || competitionId, team.abbreviation ?? null);
 				if (Array.isArray(games)) {
-					const gameStmt = db.prepare(`INSERT OR REPLACE INTO games (id, competition_id, season_id, game_date, home_team_id, away_team_id, home_score, away_score, event_type, event_name, is_special_event) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-					for (const game of games) gameStmt.run(game.id, game.competition_id, game.season_id, game.game_date, game.home_team_id, game.away_team_id, game.home_score, game.away_score, game.event_type || 'league_game', game.event_name ?? null, game.is_special_event ? 1 : 0);
+					const gameStmt = db.prepare(`INSERT INTO games (id, competition_id, season_id, game_date, home_team_id, away_team_id, home_score, away_score, event_type, event_name, is_special_event, game_state, scheduled_start) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET competition_id=excluded.competition_id,season_id=excluded.season_id,game_date=excluded.game_date,home_team_id=excluded.home_team_id,away_team_id=excluded.away_team_id,event_type=excluded.event_type,event_name=excluded.event_name,is_special_event=excluded.is_special_event,home_score=COALESCE(excluded.home_score,games.home_score),away_score=COALESCE(excluded.away_score,games.away_score),game_state=CASE WHEN excluded.game_state='final' THEN 'final' ELSE games.game_state END,scheduled_start=COALESCE(excluded.scheduled_start,games.scheduled_start) WHERE games.competition_id IS NOT excluded.competition_id OR games.season_id IS NOT excluded.season_id OR games.game_date IS NOT excluded.game_date OR games.home_team_id IS NOT excluded.home_team_id OR games.away_team_id IS NOT excluded.away_team_id OR games.event_type IS NOT excluded.event_type OR games.event_name IS NOT excluded.event_name OR games.is_special_event IS NOT excluded.is_special_event OR (excluded.home_score IS NOT NULL AND games.home_score IS NOT excluded.home_score) OR (excluded.away_score IS NOT NULL AND games.away_score IS NOT excluded.away_score) OR (excluded.game_state IS NOT games.game_state) OR (excluded.scheduled_start IS NOT NULL AND games.scheduled_start IS NOT excluded.scheduled_start)`);
+					for (const game of games) gameStmt.run(game.id, game.competition_id, game.season_id, game.game_date, game.home_team_id, game.away_team_id, game.home_score, game.away_score, game.event_type || 'league_game', game.event_name ?? null, game.is_special_event ? 1 : 0, game.game_state || 'scheduled', game.scheduled_start ?? null);
 				}
 			}
 		}

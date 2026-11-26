@@ -1,4 +1,6 @@
 import { HTTPClient } from '#utils';
+import fs from 'fs/promises';
+import path from 'path';
 
 /**
  * @description A single B.League B1 schedule entry discovered from the official schedule feed.
@@ -7,7 +9,12 @@ import { HTTPClient } from '#utils';
  * @property {string} homeTeamName - Home team short name as rendered by the schedule feed
  * @property {string} awayTeamName - Away team short name as rendered by the schedule feed
  * @property {string} gameDate - Scheduled calendar date in JST (`YYYY-MM-DD`)
- * @property {boolean} isFinal - True when the schedule fragment reports a `FINAL` state
+ * @property {boolean} isFinal - True when the schedule fragment reports a final or awarded result
+ * @property {string|null} sourceStatus - Official status text, retained for audit
+ * @property {string} gameState - Normalized scheduled/live/final/postponed/cancelled state
+ * @property {number|null} homeScore - Official home score when shown
+ * @property {number|null} awayScore - Official away score when shown
+ * @property {string|null} scheduledStart - Official local tip converted from JST to UTC
  * @property {string} slug - Unified game slug (`{home}-vs-{away}-BLEAGUE{year}_{key}`)
  */
 
@@ -26,9 +33,9 @@ const FIRST_SUPPORTED_SEASON = 2021;
 /**
  * @description Harvester that discovers B.League B1 fixtures from the official `bleague.jp`
  * schedule JSON feed. It walks every calendar day of the season window (October of `year`
- * through September of `year + 1`) using `tab=1` so only the top tier (B.LEAGUE PREMIER) is
- * collected, then records which fixtures have not yet reached `FINAL` so the scraper can skip
- * the expensive S3 round-trip for future games.
+ * through September of `year + 1`) using `tab=1` so only the top division is collected
+ * (B.PREMIER from 2026-27; legacy B1 in earlier seasons), then records fixtures that have
+ * not reached `FINAL` so the scraper can skip the expensive S3 round-trip for future games.
  */
 export class BLeagueHarvester extends HTTPClient {
 	/**
@@ -50,7 +57,7 @@ export class BLeagueHarvester extends HTTPClient {
 
 	/**
 	 * @description Builds the day-scoped official schedule JSON endpoint.
-	 * `tab=1` restricts results to B1; `event` is intentionally omitted because the site
+	 * `tab=1` restricts results to the top division; `event` is intentionally omitted because the site
 	 * ignores it and the tab parameter is what drives tier filtering.
 	 * @param {number} year - Calendar year of the requested month
 	 * @param {number} month - 1-based month of the requested day
@@ -83,14 +90,31 @@ export class BLeagueHarvester extends HTTPClient {
 		const names = [...fragment.matchAll(/team-name">([^<]*)</g)].map(match => match[1].trim());
 		const homeTeamName = names[0] || '';
 		const awayTeamName = names[1] || '';
-		const isFinal = /<div class="info-scorestate"><span>FINAL<\/span>/.test(fragment);
+		const statusMatch = fragment.match(/class="info-scorestate"[\s\S]*?<span[^>]*>([^<]*)<\/span>/);
+		const sourceStatus = (statusMatch?.[1] || '').trim();
+		const isFinal = /\bFINAL\b|不戦勝|不戦敗|試合終了/.test(sourceStatus);
+		const homeScoreMatch = fragment.match(/class="number home-score[^\"]*"[^>]*>\s*<span>(\d+)<\/span>/);
+		const awayScoreMatch = fragment.match(/class="number away-score[^\"]*"[^>]*>\s*<span>(\d+)<\/span>/);
+		const arena = fragment.match(/class="info-arena"[\s\S]*?<\/div>/)?.[0] || '';
+		const timeMatch = arena.match(/<span[^>]*>\s*(\d{1,2}):(\d{2})\s*<\/span>/);
+		let scheduledStart = null;
+		if (timeMatch) {
+			const [, hour, minute] = timeMatch;
+			const [dateYear, dateMonth, dateDay] = gameDate.split('-').map(Number);
+			scheduledStart = new Date(Date.UTC(dateYear, dateMonth - 1, dateDay, Number(hour) - 9, Number(minute))).toISOString();
+		}
 
 		return {
 			scheduleKey: keyMatch[1],
 			homeTeamName,
 			awayTeamName,
 			gameDate,
+			sourceStatus: sourceStatus || null,
 			isFinal,
+			gameState: isFinal ? 'final' : /延期|postpon/i.test(sourceStatus) ? 'postponed' : /中止|cancel/i.test(sourceStatus) ? 'cancelled' : (homeScoreMatch || awayScoreMatch) ? 'live' : 'scheduled',
+			homeScore: homeScoreMatch ? Number(homeScoreMatch[1]) : null,
+			awayScore: awayScoreMatch ? Number(awayScoreMatch[1]) : null,
+			scheduledStart,
 			slug: `${homeTeamName}-vs-${awayTeamName}-BLEAGUE${year}_${keyMatch[1]}`
 		};
 	}
@@ -132,6 +156,13 @@ export class BLeagueHarvester extends HTTPClient {
 
 		// Compare fixture dates against "today" in JST so future games are never requested.
 		const todayJst = new Date(Date.now() + (9 * 60 * 60 * 1000)).toISOString().slice(0, 10);
+		const schedulePath = this.schedulePath || path.resolve('data/raw/bleague', `schedule_${seasonStart}.json`);
+		let cachedSchedule = null;
+		try {
+			cachedSchedule = JSON.parse(await fs.readFile(schedulePath, 'utf8'));
+		} catch {
+			// No prior schedule cache is available; harvest the official daily feed.
+		}
 
 		/** @type {Array<{ year: number, month: number }>} */
 		const months = [
@@ -144,6 +175,7 @@ export class BLeagueHarvester extends HTTPClient {
 		/** @type {Map<string, BLeagueScheduleGame>} */
 		const discovered = new Map();
 		let requestCount = 0;
+		let failedRequestCount = 0;
 
 		for (const { year: calendarYear, month } of months) {
 			const daysInMonth = new Date(Date.UTC(calendarYear, month, 0)).getUTCDate();
@@ -162,6 +194,7 @@ export class BLeagueHarvester extends HTTPClient {
 						discovered.set(game.scheduleKey, game);
 					}
 				} catch (error) {
+					failedRequestCount++;
 					console.warn(`⚠️ [BLeagueHarvester] Schedule fetch failed for ${gameDate}: ${error.message}`);
 				}
 
@@ -174,8 +207,27 @@ export class BLeagueHarvester extends HTTPClient {
 			console.log(`📅 [BLeagueHarvester] Scanned ${month}/${calendarYear}: ${discovered.size} unique B1 games discovered so far.`);
 		}
 
+		let schedule;
+		if (failedRequestCount === 0 && discovered.size > 0) {
+			schedule = {
+				source: 'bleague_schedule_json', season: String(seasonStart), retrieved_at: new Date().toISOString(),
+				complete: true, data: [...discovered.values()],
+			};
+			await fs.mkdir(path.dirname(schedulePath), { recursive: true });
+			await fs.writeFile(schedulePath, JSON.stringify(schedule, null, 2), 'utf8');
+		} else if (failedRequestCount > 0 && Array.isArray(cachedSchedule?.data) && cachedSchedule.data.length > 0) {
+			schedule = cachedSchedule;
+			console.warn(`⚠️ [BLeagueHarvester] Reusing cached B1 schedule for ${seasonStart} after ${failedRequestCount} daily request failure(s).`);
+		} else {
+			schedule = {
+				source: 'bleague_schedule_json', season: String(seasonStart), retrieved_at: null,
+				complete: failedRequestCount === 0, data: [...discovered.values()],
+			};
+		}
+		if (this.scraper) this.scraper.schedule = schedule;
+
 		const slugs = [];
-		for (const game of discovered.values()) {
+		for (const game of schedule.data) {
 			slugs.push(game.slug);
 
 			// Only fixtures whose tip-off is still today-or-later in JST and that never reached
@@ -193,7 +245,7 @@ export class BLeagueHarvester extends HTTPClient {
 			return [];
 		}
 
-		console.log(`✅ [BLeagueHarvester] Harvested ${slugs.length} B1 game slugs for season ${seasonStart} (${this.unplayedGameIds.size} still unplayed, ${requestCount} schedule requests).`);
+		console.log(`✅ [BLeagueHarvester] Harvested ${slugs.length} top-division game slugs for season ${seasonStart} (${this.unplayedGameIds.size} still unplayed, ${requestCount} schedule requests).`);
 		return slugs;
 	}
 }

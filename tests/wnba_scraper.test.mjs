@@ -339,6 +339,7 @@ test.describe('WNBAScraper', () => {
 			'nyl-vs-con-0042300101',
 			'las-vs-min-0042300102'
 		]);
+		assert.deepEqual(scraper.schedule, mockLeagueGameLogResponse);
 	});
 
 	test('getSeasonGameSlugs should filter out unplayed future games from leagueSchedule format', async () => {
@@ -365,6 +366,15 @@ test.describe('WNBAScraper', () => {
 								gameDateTimeUTC: "2099-05-19T23:00:00Z",
 								homeTeam: { teamTricode: "MIN" },
 								awayTeam: { teamTricode: "LAS" }
+							},
+							{
+								gameId: "0049900103",
+								gameStatus: 3,
+								gameStatusText: "Final",
+								postponedStatus: "Y",
+								gameDateTimeUTC: "2024-05-20T23:00:00Z",
+								homeTeam: { teamTricode: "DAL" },
+								awayTeam: { teamTricode: "NYL" }
 							}
 						]
 					}
@@ -384,7 +394,7 @@ test.describe('WNBAScraper', () => {
 		};
 
 		await scraper.getSeasonGameSlugs('2099');
-		assert.deepEqual(scraper.gameSlugs, ['nyl-vs-con-0049900101']);
+		assert.deepEqual(scraper.gameSlugs, ['nyl-vs-con-0049900101', 'nyl-vs-dal-0049900103']);
 	});
 
 	test('getSeasonGameSlugs should filter out unplayed future games from lscd format', async () => {

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { EuropeScraper } from '../src/scrapers/europe/europe.mjs';
 import { EuroleaguePbpHarvester } from '../src/scrapers/europe/pbp/EuroleaguePbpHarvester.mjs';
@@ -69,18 +70,20 @@ const year = '2024';
 
 const testRawDir = path.resolve(`data/raw/${league}/pbp/${year}`);
 const testTransformedDir = path.resolve(`data/transformed/${league}/pbp/${year}`);
-const testDbPath = path.resolve(`data/SQL/${league.toUpperCase()}.sqlite`);
+let testDatabaseDirectory;
+let testDbPath;
 
 test.before(async () => {
+	testDatabaseDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'europe-pbp-pipeline-db-'));
+	testDbPath = path.join(testDatabaseDirectory, 'EUROLEAGUE.sqlite');
 	await fs.rm(testRawDir, { recursive: true, force: true });
 	await fs.rm(testTransformedDir, { recursive: true, force: true });
-	await fs.rm(testDbPath, { force: true });
 });
 
 test.after(async () => {
 	await fs.rm(testRawDir, { recursive: true, force: true });
 	await fs.rm(testTransformedDir, { recursive: true, force: true });
-	await fs.rm(testDbPath, { force: true });
+	await fs.rm(testDatabaseDirectory, { recursive: true, force: true });
 });
 
 test('EuroLeague, ACB, LNB, LBA, GBL, BBL & ABA PBP Clock and Helper Unit Tests', async (t) => {
@@ -332,6 +335,14 @@ test('BNXT League PBP Harvester & Transformer Unit Tests', async (t) => {
 		assert.equal(stints[0].period, 1);
 		assert.equal(stints[0].duration_seconds, 20);
 	});
+
+	await t.test('period score summaries are retained as raw data but not misrepresented as play-by-play', () => {
+		const result = transformBnxtPbp('N2027_11271', {
+			seasonYear: '2027', competitionId: 'BNXT2027', source: 'period_scores',
+			actions: [{ id: 1, period: 1, gameTime: '00:00', type: 'PERIOD_END', s1: 20, s2: 18 }],
+		});
+		assert.deepEqual(result, { events: [], stints: [] });
+	});
 });
 
 test('Finnish Korisliiga PBP Harvester & Transformer Unit Tests', async (t) => {
@@ -393,6 +404,14 @@ test('Finnish Korisliiga PBP Harvester & Transformer Unit Tests', async (t) => {
 		assert.equal(stints.length, 1);
 		assert.equal(stints[0].period, 1);
 		assert.equal(stints[0].duration_seconds, 20);
+	});
+
+	await t.test('period score summaries are retained as raw data but not misrepresented as play-by-play', () => {
+		const result = transformKorisliigaPbp('F2026_game', {
+			seasonYear: '2026', competitionId: 'KORISLIIGA2026', source: 'period_scores',
+			actions: [{ id: 1, period: 1, gameTime: '00:00', type: 'PERIOD_END', s1: 20, s2: 18 }],
+		});
+		assert.deepEqual(result, { events: [], stints: [] });
 	});
 });
 
@@ -980,64 +999,31 @@ test('Europe, ACB, LNB, LBA, GBL, BBL, ABA, BNXT & Korisliiga PBP Full Pipeline 
 		assert.ok(transformedData.stints.length > 0);
 
 		// Stage 3: Load
-		await loadStage(league, year, transformedData, { type: 'pbp', competitions: 'acb,lnb,lba,gbl,bbl,aba,bnxt,korisliiga,euroleague' });
+		await loadStage(league, year, transformedData, {
+			type: 'pbp',
+			competitions: 'acb,lnb,lba,gbl,bbl,aba,bnxt,korisliiga,euroleague',
+			databaseDirectory: testDatabaseDirectory,
+		});
 
-		// Stage 4: Direct DB verification
-		let db = await initDatabase(league);
+		// Stage 4: Verify each competition's isolated database.
+		let db = await initDatabase(league, 'euroleague', testDatabaseDirectory);
 		try {
-			const elEventsCount = db.prepare('SELECT COUNT(*) as count FROM game_play_by_play WHERE game_id = ?').get('E2024_1');
-			assert.equal(elEventsCount.count, 2);
-
-			const acbEventsCount = db.prepare('SELECT COUNT(*) as count FROM game_play_by_play WHERE game_id = ?').get('A2024_105373');
-			assert.equal(acbEventsCount.count, 2);
-
-			const lnbEventsCount = db.prepare('SELECT COUNT(*) as count FROM game_play_by_play WHERE game_id = ?').get('L2024_1001');
-			assert.equal(lnbEventsCount.count, 2);
-
-			const lbaEventsCount = db.prepare('SELECT COUNT(*) as count FROM game_play_by_play WHERE game_id = ?').get('I2024_24662');
-			assert.equal(lbaEventsCount.count, 2);
-
-			const gblEventsCount = db.prepare('SELECT COUNT(*) as count FROM game_play_by_play WHERE game_id = ?').get('G2024_65708E5D');
-			assert.equal(gblEventsCount.count, 2);
-
-			const bblEventsCount = db.prepare('SELECT COUNT(*) as count FROM game_play_by_play WHERE game_id = ?').get('D2024_48210');
-			assert.equal(bblEventsCount.count, 2);
-
-			const abaEventsCount = db.prepare('SELECT COUNT(*) as count FROM game_play_by_play WHERE game_id = ?').get('V2024_123');
-			assert.equal(abaEventsCount.count, 2);
-
-			const bnxtEventsCount = db.prepare('SELECT COUNT(*) as count FROM game_play_by_play WHERE game_id = ?').get('N2024_7161');
-			assert.equal(bnxtEventsCount.count, 2);
-
-			const korisliigaEventsCount = db.prepare('SELECT COUNT(*) as count FROM game_play_by_play WHERE game_id = ?').get('F2024_431de40c');
-			assert.equal(korisliigaEventsCount.count, 2);
-
-			const elStintsCount = db.prepare('SELECT COUNT(*) as count FROM game_stints WHERE game_id = ?').get('E2024_1');
-			assert.equal(elStintsCount.count, 1);
-
-			const acbStintsCount = db.prepare('SELECT COUNT(*) as count FROM game_stints WHERE game_id = ?').get('A2024_105373');
-			assert.equal(acbStintsCount.count, 1);
-
-			const lnbStintsCount = db.prepare('SELECT COUNT(*) as count FROM game_stints WHERE game_id = ?').get('L2024_1001');
-			assert.equal(lnbStintsCount.count, 1);
-
-			const lbaStintsCount = db.prepare('SELECT COUNT(*) as count FROM game_stints WHERE game_id = ?').get('I2024_24662');
-			assert.equal(lbaStintsCount.count, 1);
-
-			const gblStintsCount = db.prepare('SELECT COUNT(*) as count FROM game_stints WHERE game_id = ?').get('G2024_65708E5D');
-			assert.equal(gblStintsCount.count, 1);
-
-			const bblStintsCount = db.prepare('SELECT COUNT(*) as count FROM game_stints WHERE game_id = ?').get('D2024_48210');
-			assert.equal(bblStintsCount.count, 1);
-
-			const abaStintsCount = db.prepare('SELECT COUNT(*) as count FROM game_stints WHERE game_id = ?').get('V2024_123');
-			assert.equal(abaStintsCount.count, 1);
-
-			const bnxtStintsCount = db.prepare('SELECT COUNT(*) as count FROM game_stints WHERE game_id = ?').get('N2024_7161');
-			assert.equal(bnxtStintsCount.count, 1);
-
-			const korisliigaStintsCount = db.prepare('SELECT COUNT(*) as count FROM game_stints WHERE game_id = ?').get('F2024_431de40c');
-			assert.equal(korisliigaStintsCount.count, 1);
+			const expected = [
+				['euroleague', 'E2024_1'], ['acb', 'A2024_105373'], ['french_pro_a', 'L2024_1001'],
+				['italian_serie_a_basketball', 'I2024_24662'], ['greek_basketball', 'G2024_65708E5D'], ['german_bbl', 'D2024_48210'],
+				['adriatic_basketball', 'V2024_123'], ['bnxt', 'N2024_7161'], ['finnish_korsiliiga', 'F2024_431de40c'],
+			];
+			for (const [competition, gameId] of expected) {
+				const competitionDb = competition === 'euroleague'
+					? db
+					: await initDatabase(league, competition, testDatabaseDirectory);
+				try {
+					assert.equal(competitionDb.prepare('SELECT COUNT(*) AS count FROM game_play_by_play WHERE game_id = ?').get(gameId).count, 2, `${competition} events`);
+					assert.equal(competitionDb.prepare('SELECT COUNT(*) AS count FROM game_stints WHERE game_id = ?').get(gameId).count, 1, `${competition} stints`);
+				} finally {
+					if (competitionDb !== db) competitionDb.close();
+				}
+			}
 
 			// Populate team_game_stats record to test AuditEngine PBP stats query
 			db.prepare(`

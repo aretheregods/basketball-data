@@ -10,6 +10,7 @@ export class EuroleagueEngine extends HTTPClient {
 	constructor() {
 		super('https://live.euroleague.net/api');
 		this.gameSlugs = [];
+		this.scheduleSnapshot = null;
 	}
 
 	/**
@@ -52,6 +53,17 @@ export class EuroleagueEngine extends HTTPClient {
 			const scheduleUrl = `https://api-live.euroleague.net/v2/competitions/${competitionCode}/seasons/${seasonCode}/games`;
 			const schedule = await this.request(scheduleUrl);
 			const games = Array.isArray(schedule) ? schedule : (schedule?.data || []);
+			const total = Number(schedule?.total);
+			this.scheduleSnapshot = {
+				source: scheduleUrl,
+				competitionId,
+				season: yearFull,
+				seasonCode,
+				retrievedAt: new Date().toISOString(),
+				complete: Number.isFinite(total) && total === games.length,
+				total: Number.isFinite(total) ? total : games.length,
+				games,
+			};
 			const slugs = games
 				.filter(game => game?.played === true || String(game?.game_status ?? game?.gameStatus ?? game?.status ?? '').toLowerCase() === 'result')
 				.map(game => {

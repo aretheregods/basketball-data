@@ -2,6 +2,22 @@ import fs from 'fs/promises';
 import path from 'path';
 import { BaseNormalizer, EuropeanEntityResolver } from '#utils';
 
+/** @param {unknown} value @returns {string} */
+function normalizeScheduleTeamName(value) {
+	return String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+/** @param {unknown} value @returns {string} */
+function helsinkiLocalDate(value) {
+	const date = new Date(String(value || ''));
+	if (!Number.isFinite(date.getTime())) return '';
+	const parts = new Intl.DateTimeFormat('en-CA', {
+		timeZone: 'Europe/Helsinki', year: 'numeric', month: '2-digit', day: '2-digit',
+	}).formatToParts(date);
+	const fields = Object.fromEntries(parts.map(part => [part.type, part.value]));
+	return `${fields.year}-${fields.month}-${fields.day}`;
+}
+
 /**
  * @description Transforms European raw boxscore JSON payloads into clean, canonical database-ready arrays.
  * Handles entity resolution and populates referential supplemental structures.
@@ -10,7 +26,12 @@ import { BaseNormalizer, EuropeanEntityResolver } from '#utils';
  * @param {string|number} year - The season year
  * @returns {Promise<Object>} Mapped collection containing players, teams, and referential data
  */
-export async function transformEurope(rawDir, year) {
+export async function transformEurope(rawDir, year, options = {}) {
+	const requestedCompetitions = options.competitions
+		? new Set((Array.isArray(options.competitions) ? options.competitions : String(options.competitions).split(','))
+			.map(value => String(value).trim().toLowerCase()).filter(Boolean))
+		: null;
+	const schedules = options.schedules || (options.schedule ? [options.schedule] : []);
 	let files = [];
 	try {
 		files = await fs.readdir(rawDir);
@@ -32,10 +53,25 @@ export async function transformEurope(rawDir, year) {
 	const teamsMap = new Map();
 	/** @type {Map<string, Object>} */
 	const teamAliasesMap = new Map();
+	const teamIdsByCompetitionAndCode = new Map();
 	/** @type {Map<string, Object>} */
 	const playersMap = new Map();
 	/** @type {Map<string, Object>} */
 	const gamesMap = new Map();
+	const korisliigaScheduleByGameId = new Map();
+	const korisliigaTeamRegistryById = new Map();
+	for (const schedule of schedules) {
+		if (String(schedule?.competitionId || '').toLowerCase() !== 'korisliiga') continue;
+		for (const team of Array.isArray(schedule?.teams) ? schedule.teams : []) {
+			const publicId = String(team?.public_id || '').trim();
+			if (publicId) korisliigaTeamRegistryById.set(publicId, team);
+		}
+		const rows = Array.isArray(schedule?.games) ? schedule.games : Array.isArray(schedule?.data) ? schedule.data : [];
+		for (const fixture of rows) {
+			const publicId = String(fixture?.game_public_id || fixture?.identifier || fixture?.gameId || '').trim();
+			if (publicId) korisliigaScheduleByGameId.set(publicId, fixture);
+		}
+	}
 
 	for (const fileName of jsonFiles) {
 		const filePath = path.join(rawDir, fileName);
@@ -47,7 +83,30 @@ export async function transformEurope(rawDir, year) {
 				continue;
 			}
 
-			const { gameId, competitionId, seasonId, gameDate, homeTeam, awayTeam } = raw;
+			const { gameId, competitionId, seasonId, gameDate } = raw;
+			let { homeTeam, awayTeam } = raw;
+			if (requestedCompetitions && !requestedCompetitions.has(String(competitionId || '').toLowerCase())) continue;
+
+			// Rebind cached Korisliiga box scores to official schedule team_a/team_b.
+			// The provider's boxscore.teams order flips; treating index 0 as home
+			// reversed 38 of the 71 cached 2026-27 games.
+			if (String(competitionId || '').toLowerCase() === 'korisliiga') {
+				const publicId = String(gameId).split('_').at(-1) || '';
+				const fixture = korisliigaScheduleByGameId.get(publicId);
+				if (fixture) {
+					const teamA = new Set([fixture.team_a_name_en, fixture.team_a_name_fi].map(normalizeScheduleTeamName).filter(Boolean));
+					const teamB = new Set([fixture.team_b_name_en, fixture.team_b_name_fi].map(normalizeScheduleTeamName).filter(Boolean));
+					const rawHomeKey = normalizeScheduleTeamName(homeTeam?.teamName);
+					const rawAwayKey = normalizeScheduleTeamName(awayTeam?.teamName);
+					const aSide = teamA.has(rawHomeKey) ? homeTeam : teamA.has(rawAwayKey) ? awayTeam : null;
+					const bSide = teamB.has(rawHomeKey) ? homeTeam : teamB.has(rawAwayKey) ? awayTeam : null;
+					if (!aSide || !bSide || aSide === bSide) {
+						throw new Error(`Cannot reconcile Korisliiga box-score team names to official schedule sides for ${gameId}`);
+					}
+					homeTeam = aSide;
+					awayTeam = bSide;
+				}
+			}
 
 			// Skip unplayed/postponed/future games
 			if (homeTeam.teamName === 'Unplayed' || !homeTeam.players || homeTeam.players.length === 0) {
@@ -149,15 +208,22 @@ export async function transformEurope(rawDir, year) {
 			});
 
 			// Resolve team entities
-			const resolvedHomeId = resolver.resolveTeam(homeTeam.teamName);
-			const resolvedAwayId = resolver.resolveTeam(awayTeam.teamName);
+			const homeCode = String(homeTeam.teamId || '').trim().toUpperCase();
+			const awayCode = String(awayTeam.teamId || '').trim().toUpperCase();
+			const homeKey = `${String(competitionId).toLowerCase()}|${homeCode}`;
+			const awayKey = `${String(competitionId).toLowerCase()}|${awayCode}`;
+			const resolvedHomeId = (homeCode && teamIdsByCompetitionAndCode.get(homeKey)) || resolver.resolveTeam(homeTeam.teamName);
+			const resolvedAwayId = (awayCode && teamIdsByCompetitionAndCode.get(awayKey)) || resolver.resolveTeam(awayTeam.teamName);
+			if (homeCode && !teamIdsByCompetitionAndCode.has(homeKey)) teamIdsByCompetitionAndCode.set(homeKey, resolvedHomeId);
+			if (awayCode && !teamIdsByCompetitionAndCode.has(awayKey)) teamIdsByCompetitionAndCode.set(awayKey, resolvedAwayId);
 
 			// Populate Teams & Team Aliases Maps
 			teamsMap.set(resolvedHomeId, {
 				id: resolvedHomeId,
 				canonical_name: homeTeam.teamName,
 				country_code: 'EUR',
-				primary_domestic_league_id: null
+				primary_domestic_league_id: null,
+				abbreviation: homeCode || null,
 			});
 			teamAliasesMap.set(homeTeam.teamName.toUpperCase(), {
 				alias: homeTeam.teamName,
@@ -168,7 +234,8 @@ export async function transformEurope(rawDir, year) {
 				id: resolvedAwayId,
 				canonical_name: awayTeam.teamName,
 				country_code: 'EUR',
-				primary_domestic_league_id: null
+				primary_domestic_league_id: null,
+				abbreviation: awayCode || null,
 			});
 			teamAliasesMap.set(awayTeam.teamName.toUpperCase(), {
 				alias: awayTeam.teamName,
@@ -382,6 +449,118 @@ export async function transformEurope(rawDir, year) {
 		} catch (error) {
 			console.error(`❌ Failed to transform Europe file ${filePath}:`, error);
 			throw error;
+		}
+	}
+
+	// Official league schedules are merged after box-score rows so every
+	// competition gets schedule-only fixtures without sharing its team/game data.
+	// Club codes preserve identity through sponsor/name changes within a league.
+	const competitionByProviderCode = { E: 'euroleague', U: 'eurocup', B: 'bcl', N: 'bnxt' };
+	const providerCodeByCompetition = { euroleague: 'E', eurocup: 'U', bcl: 'B', bnxt: 'N', korisliiga: 'F' };
+	const competitionNames = { euroleague: 'EuroLeague', eurocup: 'EuroCup', bcl: 'Basketball Champions League', bnxt: 'BNXT League', korisliiga: 'Finnish Korisliiga' };
+	// Provider team IDs outlive sponsor/display-name changes. First bind each
+	// schedule source ID to a stable identity from any matching box score, then
+	// use that binding for schedule-only games regardless of source ordering.
+	const teamIdsByCompetitionAndSourceId = new Map();
+	for (const schedule of schedules) {
+		const competitionId = String(schedule?.competitionId || '').toLowerCase();
+		if (!competitionId || (requestedCompetitions && !requestedCompetitions.has(competitionId))) continue;
+		const scheduleRows = Array.isArray(schedule?.games) ? schedule.games : Array.isArray(schedule?.data) ? schedule.data : Array.isArray(schedule) ? schedule : [];
+		for (const fixture of scheduleRows) {
+			const gameId = competitionId === 'korisliiga'
+				? `F${fixture?.season || schedule?.season || year}_${fixture?.game_public_id || fixture?.identifier || fixture?.gameId || ''}`
+				: String(fixture?.identifier || fixture?.gameId || (competitionId === 'bnxt' && fixture?.external_id != null ? `N${fixture?.season || schedule?.season || year}_${fixture.external_id}` : '')).trim();
+			const previous = gamesMap.get(gameId);
+			if (!previous) continue;
+			const sourceSideIds = competitionId === 'korisliiga'
+				? [[fixture?.team_a_public_id, previous.home_team_id], [fixture?.team_b_public_id, previous.away_team_id]]
+				: [[fixture?.home_team_id, previous.home_team_id], [fixture?.away_team_id, previous.away_team_id]];
+			for (const [sourceId, teamId] of sourceSideIds) {
+				if (sourceId != null && teamId) teamIdsByCompetitionAndSourceId.set(`${competitionId}|${sourceId}`, teamId);
+			}
+		}
+	}
+	for (const schedule of schedules) {
+		const scheduleCompetition = String(schedule?.competitionId || '').toLowerCase();
+		const scheduleRows = Array.isArray(schedule?.games) ? schedule.games
+			: Array.isArray(schedule?.data) ? schedule.data : Array.isArray(schedule) ? schedule : [];
+		for (const fixture of scheduleRows) {
+			const fixtureCode = String(fixture?.season?.competitionCode || fixture?.competitionCode || fixture?.identifier || '').toUpperCase().match(/^[EUBN]/)?.[0] || '';
+			const competitionId = scheduleCompetition || competitionByProviderCode[fixtureCode];
+			if (!competitionId || (requestedCompetitions && !requestedCompetitions.has(competitionId))) continue;
+			const providerCode = providerCodeByCompetition[competitionId];
+			if (!providerCode) continue;
+			const seasonId = String(fixture?.season?.year || schedule?.season || year);
+			const gameId = competitionId === 'korisliiga'
+				? `F${seasonId}_${fixture?.game_public_id || fixture?.identifier || fixture?.gameId || ''}`
+				: String(fixture?.identifier || fixture?.gameId || (competitionId === 'bnxt' && fixture?.external_id != null ? `${providerCode}${seasonId}_${fixture.external_id}` : '')).trim();
+			if (!gameId || (competitionId !== 'korisliiga' && !gameId.startsWith(`${providerCode}${seasonId}_`))) continue;
+			const homeClub = competitionId === 'korisliiga' ? {} : fixture?.local?.club || fixture?.homeTeam || {};
+			const awayClub = competitionId === 'korisliiga' ? {} : fixture?.road?.club || fixture?.awayTeam || {};
+			const homeRegistryTeam = competitionId === 'korisliiga' ? korisliigaTeamRegistryById.get(String(fixture?.team_a_public_id || '')) : null;
+			const awayRegistryTeam = competitionId === 'korisliiga' ? korisliigaTeamRegistryById.get(String(fixture?.team_b_public_id || '')) : null;
+			const homeName = String(competitionId === 'korisliiga'
+				? homeRegistryTeam?.name_en || homeRegistryTeam?.name_fi || fixture?.team_a_name_en || fixture?.team_a_name_fi
+				: homeClub?.name || homeClub?.abbreviatedName || fixture?.home_team || '').trim();
+			const awayName = String(competitionId === 'korisliiga'
+				? awayRegistryTeam?.name_en || awayRegistryTeam?.name_fi || fixture?.team_b_name_en || fixture?.team_b_name_fi
+				: awayClub?.name || awayClub?.abbreviatedName || fixture?.away_team || '').trim();
+			if (!homeName || !awayName) continue;
+			const homeCode = String(competitionId === 'korisliiga' ? homeRegistryTeam?.code3_en || homeRegistryTeam?.code3_fi || '' : homeClub?.code || homeClub?.tvCode || '').trim().toUpperCase();
+			const awayCode = String(competitionId === 'korisliiga' ? awayRegistryTeam?.code3_en || awayRegistryTeam?.code3_fi || '' : awayClub?.code || awayClub?.tvCode || '').trim().toUpperCase();
+			// Prefer IDs from a matching box-score row; this preserves the source's
+			// abbreviated identity even when the schedule uses a different display name.
+			const previous = gamesMap.get(gameId) || {};
+			const homeSourceId = competitionId === 'korisliiga' ? fixture?.team_a_public_id : fixture?.home_team_id;
+			const awaySourceId = competitionId === 'korisliiga' ? fixture?.team_b_public_id : fixture?.away_team_id;
+			const homeId = previous.home_team_id || teamIdsByCompetitionAndSourceId.get(`${competitionId}|${homeSourceId}`) || teamIdsByCompetitionAndCode.get(`${competitionId}|${homeCode}`) || resolver.resolveTeam(homeName);
+			const awayId = previous.away_team_id || teamIdsByCompetitionAndSourceId.get(`${competitionId}|${awaySourceId}`) || teamIdsByCompetitionAndCode.get(`${competitionId}|${awayCode}`) || resolver.resolveTeam(awayName);
+			for (const [id, name, code] of [[homeId, homeName, homeCode], [awayId, awayName, awayCode]]) {
+				const existing = teamsMap.get(id) || {};
+				teamsMap.set(id, {
+					...existing,
+					id, canonical_name: existing.canonical_name || name, country_code: 'EUR', primary_domestic_league_id: null,
+					abbreviation: code || existing.abbreviation || null,
+				});
+				teamAliasesMap.set(name.toUpperCase(), { alias: name, team_id: id });
+				if (code) teamAliasesMap.set(code.toUpperCase(), { alias: code, team_id: id });
+			}
+			const localDate = String(fixture?.localDate || fixture?.date || (competitionId === 'korisliiga' ? helsinkiLocalDate(fixture?.time) : '')).trim();
+			const gameDate = localDate ? localDate.slice(0, 10) : previous.game_date || null;
+			// A schedule row without a date or start time is not a usable fixture yet.
+			// Keep it in the immutable raw source snapshot and pick it up on refresh
+			// once basket.fi publishes complete scheduling data.
+			if (competitionId === 'korisliiga' && !gameDate) continue;
+			const portalTimestamp = Number(fixture?.played_at_ts);
+			const utcDate = String(fixture?.utcDate || (Number.isFinite(portalTimestamp) && portalTimestamp > 0 ? new Date(portalTimestamp).toISOString() : competitionId === 'korisliiga' ? fixture?.time : '')).trim();
+			const status = String(fixture?.gameStatus || fixture?.status || '').toLowerCase();
+			const isFinal = fixture?.played === true || ['result', 'final', 'completed', 'confirmed'].includes(status);
+			const isPostponed = status.includes('postpon');
+			const isCancelled = status.includes('cancel');
+			const isLive = status === 'live' || status.includes('progress');
+			const eventName = String(fixture?.competition || fixture?.event_name || '').trim() || null;
+			const isSpecialEvent = Boolean(eventName && /supercup|cup/i.test(eventName));
+			const eventType = isSpecialEvent ? 'special_event' : eventName && /playoff/i.test(eventName) ? 'playoff_game' : 'league_game';
+			competitionsMap.set(competitionId, { id: competitionId, name: competitionNames[competitionId] || competitionId.toUpperCase(), type: ['euroleague', 'eurocup', 'bcl'].includes(competitionId) ? 'continental' : 'domestic' });
+			const score = (value) => isFinal && value !== null && value !== undefined && Number.isFinite(Number(value)) ? Number(value) : null;
+			const homeScoreValue = competitionId === 'korisliiga' ? fixture?.score_a : fixture?.local?.score ?? fixture?.homeTeam?.score ?? fixture?.home_score;
+			const awayScoreValue = competitionId === 'korisliiga' ? fixture?.score_b : fixture?.road?.score ?? fixture?.awayTeam?.score ?? fixture?.away_score;
+			gamesMap.set(gameId, {
+				...previous,
+				id: gameId,
+				competition_id: competitionId,
+				season_id: seasonId,
+				game_date: gameDate,
+				home_team_id: homeId,
+				away_team_id: awayId,
+				home_score: score(homeScoreValue) ?? previous.home_score ?? null,
+				away_score: score(awayScoreValue) ?? previous.away_score ?? null,
+				event_type: eventType,
+				event_name: eventName,
+				is_special_event: isSpecialEvent ? 1 : 0,
+				game_state: isFinal ? 'final' : isCancelled ? 'cancelled' : isPostponed ? 'postponed' : isLive ? 'live' : 'scheduled',
+				scheduled_start: /^\d{4}-\d{2}-\d{2}T/.test(utcDate) ? utcDate : previous.scheduled_start || null,
+			});
 		}
 	}
 

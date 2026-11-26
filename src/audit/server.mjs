@@ -73,7 +73,7 @@ export function startServer(port = PORT) {
 								continue;
 							}
 							const leagueKey = file.replace('.sqlite', '').toLowerCase();
-							// EUROPE.sqlite contains shared cross-league mappings, not league audit data.
+							// Ignore the obsolete aggregate file if it remains in a user's local data directory.
 							if (leagueKey === 'europe') continue;
 							const dbPath = path.join(DB_DIR, file);
 							try {

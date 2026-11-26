@@ -326,7 +326,8 @@ test.describe('Pipeline Stages', () => {
 			assert.equal(cacheExists, true);
 
 			const cachedContent = JSON.parse(await fs.readFile(cacheFile, 'utf8'));
-			assert.deepEqual(cachedContent, result);
+			// JSON persistence normalizes non-finite numeric values (such as missing IDs) to null.
+			assert.deepEqual(cachedContent, JSON.parse(JSON.stringify(result)));
 		});
 	});
 
@@ -419,11 +420,13 @@ test.describe('Pipeline Stages', () => {
 		});
 	});
 
-	test('Stage 4 [SYNC] should run wrangler command and set synced = 1', async () => {
+	test('Stage 4 [SYNC] only runs remote Wrangler and marks rows synced when explicitly requested', async () => {
 		await runWithCleanErrors(async () => {
 			// Mock spawn with simple assignment to avoid Node's V8 structured clone deserialization bugs with native child_process test.mock.method
 			const originalSpawn = child_process.spawn;
-			child_process.spawn = () => {
+			let spawnDetails;
+			child_process.spawn = (command, args, options) => {
+				spawnDetails = { command, args, options };
 				return {
 					stdout: {
 						on: (event, cb) => {
@@ -457,7 +460,10 @@ test.describe('Pipeline Stages', () => {
 
 			try {
 				// Run syncStage
-				await syncStage(league, year, { databaseName: 'test_db' });
+				await syncStage(league, year, { databaseName: 'test_db', remote: true });
+				assert.match(spawnDetails.command, /node_modules[\\/]\.bin[\\/]wrangler$/);
+				assert.ok(spawnDetails.args.includes('--remote'));
+				assert.ok(spawnDetails.args.includes('--config'));
 
 				// Verify synced flag is now 1
 				const db = await initDatabase(league);
@@ -470,6 +476,36 @@ test.describe('Pipeline Stages', () => {
 				}
 			} finally {
 				// Restore original spawn
+				child_process.spawn = originalSpawn;
+			}
+		});
+	});
+
+	test('Stage 4 [SYNC] applies to local D1 only when explicitly requested and does not mark remote rows synced', async () => {
+		await runWithCleanErrors(async () => {
+			const originalSpawn = child_process.spawn;
+			let spawnDetails;
+			child_process.spawn = (command, args, options) => {
+				spawnDetails = { command, args, options };
+				return {
+					stdout: { on: (event, callback) => { if (event === 'data') callback(Buffer.from('Success')); } },
+					stderr: { on: () => {} },
+					on: (event, callback) => { if (event === 'close') callback(0); },
+				};
+			};
+			try {
+				await loadStage(league, year, { players: [{ game_id: '0012300001', player_id: 1001, player_name: 'Angel Spur', pts: 20, season: year, league, synced: 0 }], teams: [] });
+				await syncStage(league, year, { databaseName: 'test_db', local: true });
+				assert.match(spawnDetails.command, /node_modules[\\/]\.bin[\\/]wrangler$/);
+				assert.ok(spawnDetails.args.includes('--local'));
+				const db = await initDatabase(league);
+				try {
+					const row = db.prepare('SELECT synced FROM player_game_stats WHERE league=? AND season=?').get(league, year);
+					assert.equal(row.synced, 0);
+				} finally {
+					db.close();
+				}
+			} finally {
 				child_process.spawn = originalSpawn;
 			}
 		});

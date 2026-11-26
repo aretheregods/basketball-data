@@ -1,4 +1,6 @@
 import { HTTPClient } from '#utils';
+import fs from 'fs/promises';
+import path from 'path';
 import { buildNblTeamIdSet, isInterleaguePreseasonMatch } from './nblScheduleUtils.mjs';
 
 /**
@@ -34,6 +36,7 @@ export class NblHarvester extends HTTPClient {
 		// Raw schedule records are collected first so the interleague/preseason filter can
 		// see the full regular-season roster before any preseason slug is emitted.
 		const collectedMatches = [];
+		const schedulePath = this.schedulePath || path.resolve('data/raw/nbl', `schedule_${year}.json`);
 		const isExplicitlyUnplayed = (match) => {
 			const status = String(match?.match_status ?? match?.matchStatus ?? match?.status ?? match?.match_status_string ?? '').trim().toLowerCase();
 			if (/^(postponed|cancelled|canceled)$/.test(status)) return true;
@@ -123,9 +126,29 @@ export class NblHarvester extends HTTPClient {
 		// Emit only after both schedule endpoints are collected so the interleague filter
 		// can see the full regular-season roster before judging any preseason fixture.
 		if (collectedMatches.length > 0) {
+			const uniqueMatches = [...new Map(collectedMatches.filter(match => match?.id).map(match => [String(match.id), match])).values()];
+			const schedule = { source: 'nbl_rosetta', season: String(year), retrieved_at: new Date().toISOString(), data: uniqueMatches };
+			await fs.mkdir(path.dirname(schedulePath), { recursive: true });
+			await fs.writeFile(schedulePath, JSON.stringify(schedule, null, 2), 'utf8');
+			if (this.scraper) this.scraper.schedule = schedule;
 			const skippedInterleague = emitMatchSlugs(collectedMatches);
 			if (skippedInterleague > 0) {
 				console.log(`⏭️ [NblHarvester] Skipped ${skippedInterleague} interleague preseason exhibition game(s) for season ${year}.`);
+			}
+		}
+		if (collectedMatches.length === 0) {
+			try {
+				const cached = JSON.parse(await fs.readFile(schedulePath, 'utf8'));
+				const matches = Array.isArray(cached?.data) ? cached.data : [];
+				if (matches.length > 0) {
+					collectedMatches.push(...matches);
+					if (this.scraper) this.scraper.schedule = cached;
+					const skippedInterleague = emitMatchSlugs(matches);
+					if (skippedInterleague > 0) console.log(`⏭️ [NblHarvester] Cached schedule excluded ${skippedInterleague} interleague preseason exhibition game(s).`);
+					console.warn(`⚠️ [NblHarvester] Using cached Rosetta schedule for ${year} (${matches.length} matches).`);
+				}
+			} catch {
+				// No cached official schedule is available; continue to provider fallbacks.
 			}
 		}
 

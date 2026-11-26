@@ -1,8 +1,13 @@
 import fs from 'fs/promises';
+import fsSync from 'node:fs';
 import path from 'path';
 import child_process from 'child_process';
+import { createHash } from 'node:crypto';
 import { initDatabase } from './3-load.mjs';
-import { isEuropeanLeague, getAllEuropeanLeagueIds } from '../db/europe_league_registry.mjs';
+import { isEuropeanLeague } from '../db/europe_league_registry.mjs';
+import { buildImportBatch } from './import-batch.mjs';
+import { validateImportChunkV1, validateImportManifestV1 } from '../../../cloudflare/packages/contracts/src/import.ts';
+import { buildScheduleCatalogSync, readScheduleCatalog, readScheduleSourceMetadata, resolveD1DatabaseName } from './schedule-catalog-sync.mjs';
 
 /**
  * @description Escapes any unsafe characters in a value for raw SQL insertion.
@@ -43,16 +48,27 @@ function generateInsertStatements(tableName, rows) {
 /**
  * @description Programmatically executes wrangler CLI to sync the local SQL file to Cloudflare D1.
  * @param {string} dbName - The name of the Cloudflare D1 database
- * @param {string} sqlFilePath - The path to the local temporary .sql file
+ * @param {string} sqlFilePath - The path to the retained SQL artifact
+ * @param {'--local'|'--remote'} target - Wrangler environment
+ * @param {string|undefined} configPath - Worker config path relative to the monorepo root
+ * @param {string} workspaceRoot - Monorepo root used to resolve the installed Wrangler binary
  * @returns {Promise<void>}
  */
-function runWranglerSync(dbName, sqlFilePath) {
+function runWranglerSync(dbName, sqlFilePath, target, configPath, workspaceRoot) {
 	return new Promise((resolve, reject) => {
-		console.log(`📡 Spawning Wrangler thread: wrangler d1 execute ${dbName} --remote --file=${sqlFilePath}`);
+		const args = ['d1', 'execute', dbName, target];
+		if (configPath) args.push('--config', configPath);
+		args.push(`--file=${sqlFilePath}`);
+		const wranglerBin = path.join(workspaceRoot, 'node_modules', '.bin', 'wrangler');
+		const childPath = [path.dirname(process.execPath), path.join(workspaceRoot, 'node_modules', '.bin'), process.env.PATH]
+			.filter(Boolean).join(path.delimiter);
+		console.log(`📡 Spawning Wrangler: ${wranglerBin} ${args.join(' ')}`);
 
-		// Use shell to execute wrangler in case wrangler is a globally installed CLI or shimmed by pnpm/npm
-		const child = child_process.spawn('wrangler', ['d1', 'execute', dbName, '--remote', `--file=${sqlFilePath}`], {
-			shell: true,
+		// Resolve the workspace-installed binary directly; ETL may be launched with Node's absolute path and no pnpm on PATH.
+		const child = child_process.spawn(wranglerBin, args, {
+			cwd: workspaceRoot,
+			shell: false,
+			env: { ...process.env, PATH: childPath },
 			stdio: 'pipe'
 		});
 
@@ -69,10 +85,16 @@ function runWranglerSync(dbName, sqlFilePath) {
 
 		child.on('close', (code) => {
 			if (code !== 0) {
-				const errMsg = stderr.trim() || stdout.trim() || `Exit code ${code}`;
+				const errMsg = (stderr.trim() || stdout.trim() || `Exit code ${code}`).slice(-4000);
 				reject(new Error(`Wrangler execution failed: ${errMsg}`));
 			} else {
-				console.log(stdout);
+				// Wrangler emits one result per SQL statement. Keep routine ETL logs useful
+				// without printing thousands of successful D1 command results.
+				const commandCount = stdout.match(/([\d,]+) commands executed successfully/i)?.[1];
+				console.log(commandCount
+					? `✅ Wrangler applied ${commandCount} D1 commands.`
+					: `✅ Wrangler completed successfully (${stdout.length} output characters).`);
+				if (stderr.trim()) console.warn(stderr.trim().slice(-2000));
 				resolve();
 			}
 		});
@@ -84,21 +106,29 @@ function runWranglerSync(dbName, sqlFilePath) {
 }
 
 /**
- * @description Syncs unsynced rows from a single league database.
+ * @description Exports unsynced rows to a checksummed artifact, then optionally applies it to one explicit D1 target.
  * @param {string} leagueId - The league identifier
  * @param {string|number} year - The season year
- * @param {Object} options - Sync options (databaseName, dryRun)
- * @returns {Promise<{ players: number, teams: number }>} Count of synced rows
+ * @param {{databaseName?: string, remote?: boolean, local?: boolean, workerConfig?: string, workspaceRoot?: string, databaseDirectory?: string, tempDirectory?: string}} options - Target and staging options
+ * @returns {Promise<{players: number, teams: number, catalog?: number, artifactPath?: string, manifestPath?: string}>} Export/apply summary
  * @throws {Error} - If sync fails
  */
 async function syncSingleLeague(leagueId, year, options) {
-	const dbName = options.databaseName || process.env.D1_DATABASE_NAME || 'likelyhigh_db';
-	const dryRun = options.dryRun || false;
+	if ((options.remote === true || options.local === true) && !hasExplicitD1Target(leagueId, options)) {
+		throw new Error(`No dedicated D1 target is registered for "${leagueId}"; refusing to apply to the legacy fallback database.`);
+	}
+	const dbName = resolveD1DatabaseName(leagueId, options.databaseName);
+	const remote = options.remote === true;
+	const local = options.local === true;
+	if (remote && local) throw new Error('Stage 4 accepts only one target: choose local or remote.');
+	const workspaceRoot = options.workspaceRoot || path.resolve(process.cwd(), '..');
 
 	console.log(`🚀 Starting Stage 4 [SYNC] for ${leagueId.toUpperCase()} - ${year}`);
 
-	console.log(`💾 Querying local staging database [data/SQL/${leagueId.toUpperCase()}.sqlite] for unsynced rows...`);
-	const db = await initDatabase(leagueId);
+	const databasePath = path.resolve(options.databaseDirectory || 'data/SQL', `${leagueId.toUpperCase()}.sqlite`);
+	console.log(`💾 Querying local staging database [${databasePath}] for unsynced rows...`);
+	const catalogDbLeague = isEuropeanLeague(leagueId) || leagueId.toLowerCase() === 'wnba' ? leagueId : '';
+	const db = await initDatabase(leagueId, catalogDbLeague, options.databaseDirectory);
 
 	let playersToSync = [];
 	let teamsToSync = [];
@@ -115,35 +145,104 @@ async function syncSingleLeague(leagueId, year, options) {
 		return { players: 0, teams: 0 };
 	}
 
-	if (playersToSync.length === 0 && teamsToSync.length === 0) {
-		console.log(`✅ Everything is already synced! 0 unsynced rows found for ${leagueId.toUpperCase()} - ${year}.\n`);
+	const localCatalog = readScheduleCatalog(db, year, leagueId, options.scheduleRoot || process.cwd());
+	const catalogSync = localCatalog.available ? buildScheduleCatalogSync(localCatalog) : null;
+	const catalogRows = catalogSync?.counts.games ?? 0;
+	if (playersToSync.length === 0 && teamsToSync.length === 0 && catalogRows === 0) {
+		console.log(`✅ No unsynced stats or schedule catalog rows found for ${leagueId.toUpperCase()} - ${year}.\n`);
 		db.destroy();
 		return { players: 0, teams: 0 };
 	}
 
-	console.log(`📦 Found ${playersToSync.length} unsynced players and ${teamsToSync.length} unsynced teams.`);
+	console.log(`📦 Found ${playersToSync.length} unsynced players, ${teamsToSync.length} unsynced team stats, and ${catalogRows} schedule games.`);
+	if (catalogSync) {
+		console.log(`🗂️ Schedule catalog ${catalogSync.sourceVersion.slice(0, 12)}: ${catalogSync.counts.competitions} competitions, ${catalogSync.counts.teams} teams, ${catalogSync.counts.games} games, ${catalogSync.counts.skippedGames} skipped for unresolved team IDs.`);
+		const sourceMetadata = readScheduleSourceMetadata(leagueId, year);
+		if (sourceMetadata) {
+			console.log(`🧾 Schedule source ${sourceMetadata.file}: timestamp=${sourceMetadata.sourceTimestamp ?? 'unavailable'}, providerVersion=${sourceMetadata.providerVersion ?? 'unavailable'}.`);
+		}
+	}
 
 	// Create temp SQL file
-	const tempDir = path.resolve('data/temp');
+	const tempDir = path.resolve(options.tempDirectory || 'data/temp');
 	await fs.mkdir(tempDir, { recursive: true });
 	const tempFileName = `temp_delta_${leagueId}_${year}_${Date.now()}.sql`;
 	const tempFilePath = path.join(tempDir, tempFileName);
 
 	const playerStatements = generateInsertStatements('player_game_stats', playersToSync);
 	const teamStatements = generateInsertStatements('team_game_stats', teamsToSync);
-	const sqlContent = [...playerStatements, ...teamStatements].join('\n');
+	const catalogStatements = catalogSync?.sql ? [catalogSync.sql] : [];
+	const sqlContent = [...catalogStatements, ...playerStatements, ...teamStatements].join('\n');
 
 	await fs.writeFile(tempFilePath, sqlContent, 'utf8');
 	console.log(`💾 Delta SQL file written to ${tempFilePath}`);
+	const manifestPath = tempFilePath.replace(/\.sql$/, '.manifest.json');
+	const importDirectoryName = `${path.basename(tempFilePath, '.sql')}.chunks`;
+	const importBatch = buildImportBatch({
+		leagueId,
+		season: year,
+		sourceVersion: catalogSync?.sourceVersion ?? null,
+		target: { service: await resolveWorkerService(leagueId, workspaceRoot), databaseName: dbName },
+		filePrefix: importDirectoryName,
+		groups: {
+			competitions: catalogSync?.records?.competitions ?? [],
+			teams: catalogSync?.records?.teams ?? [],
+			games: catalogSync?.records?.games ?? [],
+			team_game_stats: teamsToSync,
+			player_game_stats: playersToSync,
+		},
+	});
+	const importIssues = validateImportManifestV1(importBatch.manifest);
+	if (importIssues.length) throw new Error(`Generated import manifest is invalid: ${JSON.stringify(importIssues)}`);
+	const importDirectory = path.join(tempDir, importDirectoryName);
+	await fs.mkdir(importDirectory, { recursive: true });
+	for (const chunkFile of importBatch.chunks) {
+		const outputPath = path.resolve(tempDir, chunkFile.file);
+		if (!outputPath.startsWith(`${importDirectory}${path.sep}`)) throw new Error(`Import chunk path escapes its bundle: ${chunkFile.file}`);
+		const chunk = JSON.parse(chunkFile.content);
+		const descriptor = importBatch.manifest.chunks.find((item) => item.file === chunkFile.file);
+		if (!descriptor) throw new Error(`Generated import chunk has no manifest descriptor: ${chunkFile.file}`);
+		const chunkIssues = validateImportChunkV1(chunk, importBatch.manifest, descriptor);
+		if (chunkIssues.length) throw new Error(`Generated import chunk is invalid: ${JSON.stringify(chunkIssues)}`);
+		await fs.mkdir(path.dirname(outputPath), { recursive: true });
+		await fs.writeFile(outputPath, chunkFile.content, 'utf8');
+	}
+	const manifest = {
+		manifestVersion: 1,
+		leagueId,
+		season: String(year),
+		databaseName: dbName,
+		generatedAt: new Date().toISOString(),
+		artifact: path.basename(tempFilePath),
+		artifactSha256: createHash('sha256').update(sqlContent).digest('hex'),
+		sourceVersion: catalogSync?.sourceVersion ?? null,
+		counts: {
+			competitions: catalogSync?.counts.competitions ?? 0,
+			teams: catalogSync?.counts.teams ?? teamsToSync.length,
+			games: catalogSync?.counts.games ?? 0,
+			players: playersToSync.length,
+			teamStats: teamsToSync.length,
+			skippedGames: catalogSync?.counts.skippedGames ?? 0,
+		},
+		importBatch: importBatch.manifest,
+		targetMode: remote ? 'remote' : local ? 'local' : 'artifact_only',
+	};
+	await fs.writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+	console.log(`🧾 Import manifest written to ${manifestPath}`);
 
-	if (dryRun) {
-		console.log(`🧪 [DRY RUN] Skipping Wrangler sync execution.`);
+	if (!remote && !local) {
+		console.log(`📦 [ARTIFACT ONLY] No D1 write was performed. Review the SQL and manifest before applying.`);
 		db.destroy();
-		return { players: playersToSync.length, teams: teamsToSync.length };
+		return { players: playersToSync.length, teams: teamsToSync.length, catalog: catalogRows, artifactPath: tempFilePath, manifestPath };
 	}
 
 	try {
-		await runWranglerSync(dbName, tempFilePath);
+		const configPath = options.workerConfig || await resolveWorkerConfig(leagueId, workspaceRoot);
+		await runWranglerSync(dbName, tempFilePath, local ? '--local' : '--remote', configPath, workspaceRoot);
+		if (local) {
+			console.log(`✅ Local D1 import complete. Source rows remain eligible for later remote sync.`);
+			return { players: playersToSync.length, teams: teamsToSync.length, catalog: catalogRows, artifactPath: tempFilePath, manifestPath };
+		}
 
 		// If successful, update synced flag to 1 locally
 		console.log(`📝 Updating 'synced' flag to 1 in local staging database...`);
@@ -164,58 +263,122 @@ async function syncSingleLeague(leagueId, year, options) {
 			throw trxError;
 		}
 
-		console.log(`✅ Stage 4 [SYNC] complete for ${leagueId.toUpperCase()}. Cloudflare D1 is now fully synced.`);
-		return { players: playersToSync.length, teams: teamsToSync.length };
+		console.log(`✅ Stage 4 [SYNC] complete for ${leagueId.toUpperCase()} → ${dbName}.`);
+		return { players: playersToSync.length, teams: teamsToSync.length, catalog: catalogRows };
 	} catch (error) {
 		console.error(`❌ Wrangler Sync Failure for ${leagueId.toUpperCase()}:`, error.message);
 		console.warn(`⚠️ The delta SQL file has been preserved at ${tempFilePath} for manual inspection.`);
 		throw error;
 	} finally {
-		// Cleanup the temp file if sync was successful
-		try {
-			const fileExists = await fs.access(tempFilePath).then(() => true).catch(() => false);
-			if (fileExists && !dryRun) {
-				await fs.unlink(tempFilePath);
-				console.log(`🧹 Cleaned up temporary file ${tempFilePath}`);
-			}
-		} catch (cleanupErr) {
-			console.error(`⚠️ Failed to cleanup ${tempFilePath}:`, cleanupErr);
-		}
+		console.log(`🗃️ Retained SQL artifact and manifest for audit: ${tempFilePath}`);
 		db.destroy();
 	}
 }
 
 /**
- * @description Runs the synchronization stage: queries local staging databases for unsynced rows,
- * packages them into temporary SQL files, spawns Wrangler to execute against Cloudflare D1,
- * and marks local rows as synced upon successful completion.
+ * @description Finds the owning Worker config from the checked-in league registry instead of guessing from a league slug.
+ * @param {string} leagueId - ETL league identifier.
+ * @param {string} workspaceRoot - Monorepo root.
+ * @returns {Promise<string>} Registry-relative Wrangler config path.
+ */
+async function resolveWorkerConfig(leagueId, workspaceRoot) {
+	const registryPath = path.join(workspaceRoot, 'cloudflare/packages/contracts/src/league-registry.json');
+	const registry = JSON.parse(await fs.readFile(registryPath, 'utf8'));
+	const league = registry.find((entry) => entry.etlLeagueIds?.includes(leagueId));
+	if (!league?.worker) throw new Error(`No Worker config is registered for ETL league "${leagueId}".`);
+	return league.worker;
+}
+
+/**
+ * @description Resolves the canonical service directory for an ETL league through the shared registry.
+ * @param {string} leagueId - ETL league identifier.
+ * @param {string} workspaceRoot - Monorepo root.
+ * @returns {Promise<string>} Service directory slug used by import manifests.
+ */
+async function resolveWorkerService(leagueId, workspaceRoot) {
+	const registryPath = path.join(workspaceRoot, 'cloudflare/packages/contracts/src/league-registry.json');
+	const registry = JSON.parse(await fs.readFile(registryPath, 'utf8'));
+	const league = registry.find((entry) => entry.etlLeagueIds?.includes(leagueId));
+	if (!league?.worker) throw new Error(`No Worker service is registered for ETL league "${leagueId}".`);
+	return path.basename(path.dirname(league.worker));
+}
+
+/**
+ * @description Resolves only API-supported European ETL keys for Stage 4, avoiding accidental writes of unrelated competitions to the fallback D1.
+ * @param {string|string[]|undefined} competitions - Selected competition IDs or `all`.
+ * @param {string} workspaceRoot - Monorepo root.
+ * @returns {Promise<string[]>} Supported European ETL league IDs.
+ */
+export async function resolveSupportedEuropeanLeagueIds(competitions, workspaceRoot = path.resolve(process.cwd(), '..')) {
+	const registryPath = path.join(workspaceRoot, 'cloudflare/packages/contracts/src/league-registry.json');
+	const registry = JSON.parse(await fs.readFile(registryPath, 'utf8'));
+	const european = registry.filter((entry) => entry.etlRunner === 'europe');
+	const requested = (Array.isArray(competitions) ? competitions : String(competitions || 'euroleague').split(','))
+		.map((value) => String(value).toLowerCase().trim()).filter(Boolean);
+	if (requested.includes('all')) return european.flatMap((entry) => entry.etlLeagueIds);
+	const matches = european.filter((entry) => {
+		const keys = [entry.code.toLowerCase(), ...entry.etlLeagueIds, ...entry.competitionIds].map((key) => key.toLowerCase());
+		return requested.some((value) => keys.includes(value));
+	});
+	if (matches.length === 0) throw new Error(`No API-supported European league matches competitions: ${requested.join(', ')}.`);
+	return [...new Set(matches.flatMap((entry) => entry.etlLeagueIds))];
+}
+
+/**
+ * @description Rejects legacy fallback targets for any explicit D1 apply.
+ * @param {string} leagueId - ETL league identifier.
+ * @param {{databaseName?: string}} options - Stage 4 target options.
+ * @returns {boolean} Whether a dedicated target or explicit override exists.
+ */
+function hasExplicitD1Target(leagueId, options) {
+	if (options.databaseName || process.env.D1_DATABASE_NAME) return true;
+	try {
+		const targetsPath = path.resolve('config/d1_targets.json');
+		const config = JSON.parse(fsSync.readFileSync(targetsPath, 'utf8'));
+		return typeof config.targets?.[String(leagueId).toLowerCase()] === 'string';
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * @description Runs the Stage 4 export/apply stage. Artifact-only is the safe default; local and remote applies must be selected explicitly.
  *
  * For European leagues, syncs from each individual league database (euroleague.sqlite, acb.sqlite, etc.).
  *
  * @param {string} league - The lowercase league identifier (e.g., 'wnba')
  * @param {string|number} year - The season year (e.g., '2023')
  * @param {Object} [options] - Optional configurations
- * @param {string} [options.databaseName='likelyhigh_db'] - The Cloudflare D1 database name to sync with
- * @param {boolean} [options.dryRun=false] - If true, generates the delta file but does not execute wrangler
+ * @param {string} [options.databaseName] - Explicit Cloudflare D1 database override; otherwise resolve per league
+ * @param {boolean} [options.artifactOnly=true] - Generate the delta file without Wrangler (safe default)
+ * @param {boolean} [options.remote=false] - Explicitly execute Wrangler against remote D1
+ * @param {boolean} [options.local=false] - Explicitly execute Wrangler against local D1
+ * @param {string} [options.workerConfig] - Worker Wrangler config path relative to workspace root
+ * @param {string} [options.workspaceRoot] - Monorepo root; defaults to parent of ETL repository
+ * @param {string} [options.databaseDirectory] - Local SQLite staging database directory override
+ * @param {string} [options.tempDirectory] - SQL delta output directory override
+ * @param {string|string[]} [options.competitions] - European competitions to include; defaults to EuroLeague, `all` means all supported European services
  * @returns {Promise<void>}
  * @throws {Error} - If database queries or Wrangler sync fail
  */
 export async function syncStage(league, year, options = {}) {
-	const dryRun = options.dryRun || false;
+	const remote = options.remote === true;
+	const local = options.local === true;
+	if (remote && local) throw new Error('Stage 4 accepts only one target: choose local or remote.');
 
 	// ------------------------------------------------------------
 	// EUROPE LEAGUE SPLIT SYNC
 	// ------------------------------------------------------------
 	if (league.toLowerCase().startsWith('europe')) {
-		console.log(`🌍 Detected European league. Syncing from per-league databases...`);
+		console.log(`🌍 Detected European league. Resolving supported competition targets...`);
 
-		const leagueIds = getAllEuropeanLeagueIds();
+		const leagueIds = await resolveSupportedEuropeanLeagueIds(options.competitions, options.workspaceRoot);
 		let totalPlayers = 0;
 		let totalTeams = 0;
 
 		for (const leagueId of leagueIds) {
 			try {
-				const result = await syncSingleLeague(leagueId, year, options);
+				const result = await syncSingleLeague(leagueId, year, { ...options, remote, local });
 				totalPlayers += result.players;
 				totalTeams += result.teams;
 			} catch (error) {
@@ -230,5 +393,5 @@ export async function syncStage(league, year, options = {}) {
 	// ------------------------------------------------------------
 	// ORIGINAL SINGLE LEAGUE SYNC
 	// ------------------------------------------------------------
-	await syncSingleLeague(league, year, options);
+	await syncSingleLeague(league, year, { ...options, remote, local });
 }

@@ -65,6 +65,30 @@ test.describe('Finnish Korisliiga Scraper & Pipeline Integration', () => {
 		assert.equal(player.statistics.min, '29:09');
 	});
 
+	test('KorisliigaScraper binds box-score teams by official schedule public IDs, not array order', async () => {
+		const scraper = new KorisliigaScraper();
+		const teamA = {
+			team_public_id: 'ktp-id', team_name_en: 'KTP-Basket', team_name_fi: 'KTP-Basket',
+			players: [{ first_name: 'Home', last_name: 'Player', points: 87, minutes: 30, seconds: 0 }],
+		};
+		const teamB = {
+			team_public_id: 'bisons-id', team_name_en: 'Bisons Loimaa', team_name_fi: 'Bisons Loimaa',
+			players: [{ first_name: 'Away', last_name: 'Player', points: 64, minutes: 30, seconds: 0 }],
+		};
+		const result = await scraper.parseKorisliigaPayload(
+			{ teams: [teamB, teamA] },
+			[{ team_public_id: 'ktp-id', points_for: 87 }, { team_public_id: 'bisons-id', points_for: 64 }],
+			{ team_a_public_id: 'ktp-id', team_b_public_id: 'bisons-id', score_a: 87, score_b: 64, time: '2026-10-01T15:30:00Z' },
+			'F2026_game-id', 'korisliiga', '2026', ''
+		);
+		assert.equal(result.homeTeam.teamName, 'KTP-Basket');
+		assert.equal(result.homeTeam.score, 87);
+		assert.equal(result.homeTeam.players[0].playerName, 'Home Player');
+		assert.equal(result.awayTeam.teamName, 'Bisons Loimaa');
+		assert.equal(result.awayTeam.score, 64);
+		assert.equal(result.awayTeam.players[0].playerName, 'Away Player');
+	});
+
 	test('EuropeScraper should route gameId prefixed with F to KorisliigaScraper', () => {
 		const scraper = new EuropeScraper({ competitions: 'korisliiga' });
 		const engine = scraper.getEngineForGame('tampereen-pyrinto-vs-kataja-basket-F2024_431de40c-bebb-5f53-813d-66c80842ff20');

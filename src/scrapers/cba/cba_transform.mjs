@@ -69,16 +69,17 @@ function resolveCBATeam(rawName, mappings) {
  *
  * @param {string} rawDir - Directory containing the raw unified box score JSON files
  * @param {string|number} year - The season start year (e.g. `2024`)
+ * @param {{schedule?: Record<string, any>[]}} [options] - Optional official schedule records for metadata repair.
  * @returns {Promise<CbaTransformResult>} Mapped collection containing player and team rows
  * @throws {Error} If reading or transforming a raw file fails
  */
-export async function transformCBA(rawDir, year) {
+export async function transformCBA(rawDir, year, options = {}) {
 	let files = [];
 	try {
 		files = await fs.readdir(rawDir);
 	} catch (error) {
 		console.warn(`⚠️ Raw CBA directory does not exist: ${rawDir}`);
-		return { players: [], teams: [], competitions: [], catalog_teams: [], team_aliases: [], catalog_players: [], games: [] };
+		return { players: [], teams: [], competitions: [], catalog_teams: [], team_aliases: [], catalog_players: [], games: [], quarantined_games: [] };
 	}
 
 	// Side-cache subdirectories (e.g. `payloads/`) never end in `.json`, so the flat
@@ -106,7 +107,32 @@ export async function transformCBA(rawDir, year) {
 	const teamAliases = new Map();
 	const catalogPlayers = new Map();
 	const games = [];
+	const quarantinedGames = [];
 	const teamNamesByRawId = new Map();
+	let scheduleGames = Array.isArray(options.schedule) ? options.schedule : [];
+	if (scheduleGames.length === 0) {
+		const scheduleDir = path.resolve(path.dirname(rawDir), 'schedule', String(year));
+		try {
+			const snapshots = (await fs.readdir(scheduleDir))
+				.filter((file) => file.startsWith('official_') && file.endsWith('.json'))
+				.sort()
+			const scheduleById = new Map();
+			for (const snapshotFile of snapshots.reverse()) {
+				const snapshot = JSON.parse(await fs.readFile(path.join(scheduleDir, snapshotFile), 'utf8'));
+				const candidateGames = Array.isArray(snapshot.games) ? snapshot.games : [];
+				// Merge immutable snapshots by official ID. Newest records take precedence,
+				// while smaller focused harvests cannot discard older archive coverage.
+				for (const game of candidateGames) {
+					const scheduleId = String(game.scheduleId || '').trim();
+					if (scheduleId && !scheduleById.has(scheduleId)) scheduleById.set(scheduleId, game);
+				}
+			}
+			scheduleGames = [...scheduleById.values()];
+		} catch (error) {
+			// Schedule snapshots are optional for older caches; incomplete records will be quarantined below.
+		}
+	}
+	const scheduleById = new Map(scheduleGames.map((game) => [String(game.scheduleId || '').trim(), game]));
 	try {
 		const statsDbPath = path.resolve('data/SQL/CBA.sqlite');
 		const { DatabaseSync } = await import('node:sqlite');
@@ -152,44 +178,62 @@ export async function transformCBA(rawDir, year) {
 			const gameId = String(rawData.gameId || '').trim();
 			if (!gameId) continue;
 
-			const homeScore = Number(rawData.homeTeam?.score ?? 0);
-			const awayScore = Number(rawData.awayTeam?.score ?? 0);
-			const pbpMetadata = pbpTeamIds.get(gameId.split('_').pop());
-			const homeRawId = String(rawData.homeTeam?.teamId || pbpMetadata?.homeTeamId || '');
-			const awayRawId = String(rawData.awayTeam?.teamId || pbpMetadata?.awayTeamId || '');
-			const homeTeamId = rawData.homeTeam?.teamName ? resolveCBATeam(rawData.homeTeam.teamName, mappings) : '';
-			const awayTeamId = rawData.awayTeam?.teamName ? resolveCBATeam(rawData.awayTeam.teamName, mappings) : '';
+			const scheduleId = gameId.split('_').at(-1) || '';
+			const scheduleGame = scheduleById.get(scheduleId);
+			const pbpMetadata = pbpTeamIds.get(scheduleId);
+			const homeRawId = String(rawData.homeTeam?.teamId || pbpMetadata?.homeTeamId || scheduleGame?.homeTeamId || '');
+			const awayRawId = String(rawData.awayTeam?.teamId || pbpMetadata?.awayTeamId || scheduleGame?.visitingTeamId || '');
+			const homeTeamName = BaseNormalizer.cleanString(rawData.homeTeam?.teamName || scheduleGame?.homeTeamName || '');
+			const awayTeamName = BaseNormalizer.cleanString(rawData.awayTeam?.teamName || scheduleGame?.visitingTeamName || '');
+			const gameDate = rawData.gameDate || scheduleGame?.gameDate || '';
+			const homeScore = Number(rawData.homeTeam?.score ?? scheduleGame?.homeScore ?? 0);
+			const awayScore = Number(rawData.awayTeam?.score ?? scheduleGame?.visitingScore ?? 0);
+			const homeTeamId = homeTeamName ? resolveCBATeam(homeTeamName, mappings) : '';
+			const awayTeamId = awayTeamName ? resolveCBATeam(awayTeamName, mappings) : '';
 			const mappedSlugByName = new Map(Object.entries(mappings).map(([name, id]) => [name, id]));
 			const cachedHome = teamNamesByRawId.get(homeRawId);
 			const cachedAway = teamNamesByRawId.get(awayRawId);
-			const mappedHomeId = homeTeamId || cachedHome?.id || mappedSlugByName.get(pbpMetadata?.homeTeamName || '') || '';
-			const mappedAwayId = awayTeamId || cachedAway?.id || mappedSlugByName.get(pbpMetadata?.awayTeamName || '') || '';
-			for (const [teamId, rawId, teamObj, cachedTeam] of [[mappedHomeId, homeRawId, rawData.homeTeam, cachedHome], [mappedAwayId, awayRawId, rawData.awayTeam, cachedAway]]) {
-				if (!teamId) continue;
-				const mappedName = teamObj?.teamName || cachedTeam?.name || teamId;
+			const mappedHomeId = homeTeamId || cachedHome?.id || mappedSlugByName.get(homeTeamName.toUpperCase()) || '';
+			const mappedAwayId = awayTeamId || cachedAway?.id || mappedSlugByName.get(awayTeamName.toUpperCase()) || '';
+			const resolvedHomeName = homeTeamName || BaseNormalizer.cleanString(cachedHome?.name || '');
+			const resolvedAwayName = awayTeamName || BaseNormalizer.cleanString(cachedAway?.name || '');
+			if (!mappedHomeId || !mappedAwayId || !resolvedHomeName || !resolvedAwayName || !gameDate) {
+				quarantinedGames.push({
+					game_id: gameId,
+					reason: 'incomplete_game_identity',
+					home_team_id: mappedHomeId || null,
+					away_team_id: mappedAwayId || null,
+					home_team_name: resolvedHomeName || null,
+					away_team_name: resolvedAwayName || null,
+					game_date: gameDate ? String(gameDate).slice(0, 10) : null,
+				});
+				continue;
+			}
+			for (const [teamId, rawId, teamObj, cachedTeam, resolvedName] of [[mappedHomeId, homeRawId, rawData.homeTeam, cachedHome, resolvedHomeName], [mappedAwayId, awayRawId, rawData.awayTeam, cachedAway, resolvedAwayName]]) {
+				const mappedName = resolvedName || teamObj?.teamName || cachedTeam?.name || '';
 				const canonicalName = BaseNormalizer.cleanString(mappedName);
 				catalogTeams.set(teamId, { id: teamId, canonical_name: canonicalName, country_code: 'CN', primary_domestic_league_id: 'cba' });
 				teamAliases.set(canonicalName.toUpperCase(), { alias: canonicalName, team_id: teamId });
-				if (teamObj?.teamName) teamAliases.set(String(teamObj.teamName).trim().toUpperCase(), { alias: String(teamObj.teamName).trim(), team_id: teamId });
+				if (resolvedName) teamAliases.set(String(resolvedName).trim().toUpperCase(), { alias: String(resolvedName).trim(), team_id: teamId });
 				if (rawId) teamAliases.set(rawId.toUpperCase(), { alias: rawId, team_id: teamId });
 				for (const player of teamObj?.players || []) {
 					if (!player.playerId || !player.playerName) continue;
 					catalogPlayers.set(String(player.playerId), { id: String(player.playerId), canonical_name: BaseNormalizer.cleanString(player.playerName), normalized_name: BaseNormalizer.normalizeName(player.playerName) });
 				}
 			}
-			if (mappedHomeId && mappedAwayId && rawData.gameDate) games.push({
-				id: gameId, competition_id: rawData.competitionId === 'cba_club_cup' ? 'cba_club_cup' : 'cba', season_id: String(rawData.season || year), game_date: String(rawData.gameDate).slice(0, 10),
+			games.push({
+				id: gameId, competition_id: scheduleGame?.competitionId || (rawData.competitionId === 'cba_club_cup' ? 'cba_club_cup' : 'cba'), season_id: String(rawData.season || year), game_date: String(gameDate).slice(0, 10),
 				home_team_id: mappedHomeId, away_team_id: mappedAwayId,
 				home_score: Number.isFinite(homeScore) ? homeScore : null, away_score: Number.isFinite(awayScore) ? awayScore : null,
-				event_type: rawData.isSpecialEvent ? 'special_event' : 'league_game',
-				event_name: rawData.isSpecialEvent ? (rawData.eventName || 'CBA Club Cup') : null,
-				is_special_event: rawData.isSpecialEvent ? 1 : 0
+				game_state: scheduleGame?.isFinal || (rawData.homeTeam?.score != null && rawData.awayTeam?.score != null) ? 'final' : 'scheduled',
+				event_type: scheduleGame?.isSpecialEvent || rawData.isSpecialEvent ? 'special_event' : 'league_game',
+				event_name: scheduleGame?.eventName || (rawData.isSpecialEvent ? (rawData.eventName || 'CBA Club Cup') : null),
+				is_special_event: scheduleGame?.isSpecialEvent || rawData.isSpecialEvent ? 1 : 0
 			});
 
-			const processCbaTeam = (teamObj, otherScore) => {
+			const processCbaTeam = (teamObj, otherScore, canonicalTeamId, resolvedName, rawTeamId) => {
 				if (!teamObj) return;
-				const rawTeamName = teamObj.teamName || '';
-				const canonicalTeamId = resolveCBATeam(rawTeamName, mappings);
+				const rawTeamName = resolvedName;
 
 				const players = teamObj.players || [];
 				let fgm = 0, fga = 0, fg3m = 0, fg3a = 0, ftm = 0, fta = 0;
@@ -218,7 +262,7 @@ export async function transformCBA(rawDir, year) {
 					game_id: gameId,
 					team_id: canonicalTeamId,
 					team_name: BaseNormalizer.cleanString(rawTeamName),
-					team_abbreviation: teamObj.teamId || canonicalTeamId.substring(0, 4).toUpperCase(),
+					team_abbreviation: rawTeamId || canonicalTeamId.substring(0, 4).toUpperCase(),
 					team_city: BaseNormalizer.cleanString(rawTeamName).split(' ')[0] || '',
 					min: '200:00',
 					fgm,
@@ -286,7 +330,7 @@ export async function transformCBA(rawDir, year) {
 						player_name: BaseNormalizer.cleanString(rawPlayerName),
 						normalized_name: BaseNormalizer.normalizeName(rawPlayerName),
 						team_id: canonicalTeamId,
-						team_abbreviation: teamObj.teamId || canonicalTeamId.substring(0, 4).toUpperCase(),
+						team_abbreviation: rawTeamId || canonicalTeamId.substring(0, 4).toUpperCase(),
 						team_city: BaseNormalizer.cleanString(rawTeamName).split(' ')[0] || '',
 						start_position: '',
 						comment: '',
@@ -331,7 +375,7 @@ export async function transformCBA(rawDir, year) {
 						player_name: 'Team/Bench',
 						normalized_name: 'Team/Bench',
 						team_id: canonicalTeamId,
-						team_abbreviation: teamObj.teamId || canonicalTeamId.substring(0, 4).toUpperCase(),
+						team_abbreviation: rawTeamId || canonicalTeamId.substring(0, 4).toUpperCase(),
 						team_city: BaseNormalizer.cleanString(rawTeamName).split(' ')[0] || '',
 						start_position: '',
 						comment: 'Points Variance Reconciliation',
@@ -365,13 +409,65 @@ export async function transformCBA(rawDir, year) {
 				}
 			};
 
-			processCbaTeam(rawData.homeTeam, awayScore);
-			processCbaTeam(rawData.awayTeam, homeScore);
+			processCbaTeam(rawData.homeTeam, awayScore, mappedHomeId, homeTeamName, homeRawId);
+			processCbaTeam(rawData.awayTeam, homeScore, mappedAwayId, awayTeamName, awayRawId);
 		} catch (error) {
 			console.error(`❌ Failed to transform CBA file ${filePath}:`, error);
 			throw error;
 		}
 	}
 
-	return { players: allPlayers, teams: allTeams, competitions, catalog_teams: [...catalogTeams.values()], team_aliases: [...teamAliases.values()], catalog_players: [...catalogPlayers.values()], games };
+	// The official schedule is the catalog source of truth. Add fixtures that do not
+	// yet have box-score files so upcoming games are available to API clients while
+	// keeping team/player statistics limited to observed box-score data.
+	const transformedGameIds = new Set(games.map((game) => String(game.id)));
+	for (const scheduleGame of scheduleGames) {
+		const scheduleId = String(scheduleGame.scheduleId || '').trim();
+		const gameId = `CBA${year}_${scheduleId}`;
+		if (!scheduleId || transformedGameIds.has(gameId)) continue;
+		const homeName = BaseNormalizer.cleanString(scheduleGame.homeTeamName || '');
+		const awayName = BaseNormalizer.cleanString(scheduleGame.visitingTeamName || '');
+		const homeRawId = String(scheduleGame.homeTeamId || '');
+		const awayRawId = String(scheduleGame.visitingTeamId || '');
+		const homeId = homeName ? resolveCBATeam(homeName, mappings) : '';
+		const awayId = awayName ? resolveCBATeam(awayName, mappings) : '';
+		const gameDate = String(scheduleGame.gameDate || '').slice(0, 10);
+		if (!homeId || !awayId || !homeName || !awayName || !gameDate) {
+			quarantinedGames.push({
+				game_id: gameId,
+				reason: 'incomplete_schedule_identity',
+				home_team_id: homeId || null,
+				away_team_id: awayId || null,
+				home_team_name: homeName || null,
+				away_team_name: awayName || null,
+				game_date: gameDate || null,
+			});
+			continue;
+		}
+		for (const [teamId, teamName, rawId] of [[homeId, homeName, homeRawId], [awayId, awayName, awayRawId]]) {
+			catalogTeams.set(teamId, { id: teamId, canonical_name: teamName, country_code: 'CN', primary_domestic_league_id: 'cba' });
+			teamAliases.set(teamName.toUpperCase(), { alias: teamName, team_id: teamId });
+			if (rawId) teamAliases.set(rawId.toUpperCase(), { alias: rawId, team_id: teamId });
+		}
+		const scoreValue = (value) => value === null || value === undefined || value === ''
+			? null
+			: Number.isFinite(Number(value)) ? Number(value) : null;
+		games.push({
+			id: gameId,
+			competition_id: scheduleGame.competitionId || 'cba',
+			season_id: String(year),
+			game_date: gameDate,
+			home_team_id: homeId,
+			away_team_id: awayId,
+			home_score: scoreValue(scheduleGame.homeScore),
+			away_score: scoreValue(scheduleGame.visitingScore),
+			game_state: scheduleGame.isFinal ? 'final' : Number(scheduleGame.status) === 2 ? 'live' : 'scheduled',
+			event_type: scheduleGame.isSpecialEvent ? 'special_event' : 'league_game',
+			event_name: scheduleGame.eventName || null,
+			is_special_event: scheduleGame.isSpecialEvent ? 1 : 0,
+		});
+		transformedGameIds.add(gameId);
+	}
+
+	return { players: allPlayers, teams: allTeams, competitions, catalog_teams: [...catalogTeams.values()], team_aliases: [...teamAliases.values()], catalog_players: [...catalogPlayers.values()], games, quarantined_games: quarantinedGames };
 }

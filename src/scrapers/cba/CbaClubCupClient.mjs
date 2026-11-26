@@ -1,24 +1,16 @@
-import { createDecipheriv } from 'node:crypto';
-import { HTTPClient, validateSchema } from '#utils';
+import { validateSchema } from '#utils';
+import { CbaEncryptedApiClient, decryptCbaApiResponse } from './CbaEncryptedApiClient.mjs';
 
 /** @description Official CBA Club Cup API host. @type {string} */
 export const CBA_CLUB_CUP_API_BASE = 'https://club-cup-server.cbaleague.com/api';
-/** @description AES key used by the official Club Cup website response wrapper. @type {string} */
-const CLUB_CUP_RESPONSE_KEY = 'uVayqL4ONKjFbVzQ';
-
 /**
- * @description Decodes a response encrypted by the official Club Cup website.
+ * @description Backwards-compatible name for the shared official CBA response decoder.
  * @param {string} ciphertext - Base64 encoded AES-128-ECB response
  * @returns {any} Parsed JSON response
  * @throws {Error} When the response cannot be decrypted or parsed
  */
 export function decryptClubCupResponse(ciphertext) {
-	const decipher = createDecipheriv('aes-128-ecb', Buffer.from(CLUB_CUP_RESPONSE_KEY, 'utf8'), null);
-	const plainText = Buffer.concat([
-		decipher.update(Buffer.from(ciphertext, 'base64')),
-		decipher.final()
-	]).toString('utf8');
-	return JSON.parse(plainText);
+	return decryptCbaApiResponse(ciphertext);
 }
 
 /**
@@ -41,7 +33,7 @@ function getResponseSchema(endpoint) {
  * @class CbaClubCupClient
  * @description HTTP client for the separate, encrypted CBA Club Cup API.
  */
-export class CbaClubCupClient extends HTTPClient {
+export class CbaClubCupClient extends CbaEncryptedApiClient {
 	/** @description Creates an encrypted-response Club Cup API client. @constructor */
 	constructor() {
 		super(CBA_CLUB_CUP_API_BASE, { isEncrypt: 'encrypt', 'content-type': 'application/json' });
@@ -57,15 +49,7 @@ export class CbaClubCupClient extends HTTPClient {
 	 * @throws {Error} When the request or response decoding fails
 	 */
 	async request(endpoint, options = {}, retries = 3, delay = 1000) {
-		const payload = await super.request(endpoint, options, retries, delay);
-		let decoded = payload;
-		if (typeof payload === 'string') {
-		try {
-			decoded = decryptClubCupResponse(payload);
-		} catch (error) {
-			throw new Error(`Unable to decode CBA Club Cup API response: ${error.message}`);
-		}
-		}
+		const decoded = await super.request(endpoint, options, retries, delay);
 		const schema = getResponseSchema(endpoint);
 		if (schema) validateSchema(schema, decoded);
 		return decoded;

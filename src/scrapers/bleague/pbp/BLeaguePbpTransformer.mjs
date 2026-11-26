@@ -217,7 +217,15 @@ export function transformBLeaguePbp(gameId, rawJson, competitionId = null) {
 	if (!rawJson || typeof rawJson !== 'object') {
 		return { events: [], stints: [] };
 	}
-	const rows = Array.isArray(rawJson.PlayByPlays) ? rawJson.PlayByPlays : null;
+	// The official feed can append corrections and overtime rows after regulation rows, so its
+	// array order is not always game order. Period + official No is the stable chronology key.
+	const rows = Array.isArray(rawJson.PlayByPlays)
+		? [...rawJson.PlayByPlays].sort((left, right) => {
+			const periodDelta = (Number(left.Period) || 0) - (Number(right.Period) || 0);
+			if (periodDelta !== 0) return periodDelta;
+			return (Number(left.No) || 0) - (Number(right.No) || 0);
+		})
+		: null;
 	if (!rows || rows.length === 0) {
 		return { events: [], stints: [] };
 	}

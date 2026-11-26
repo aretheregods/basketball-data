@@ -33,11 +33,13 @@ const mockCdnPbpResponse = {
 				actionSubtype: 2,
 				teamId: "1610612738",
 				personId: "203935",
-				description: "Tatum 26' 3PT Jump Shot (3 PTS)",
+				description: "Tatum 26' 3PT Jump Shot (3 PTS) (Brown 1 AST)",
 				scoreHome: "3",
 				scoreAway: "0",
 				isFieldGoal: 1,
 				shotResult: "made",
+				shotValue: 3,
+				assistPersonId: "1628401",
 				xLegacy: 15,
 				yLegacy: 25,
 				shotDistance: 26
@@ -136,6 +138,13 @@ test.describe('NBA Play-by-Play Unit Tests', () => {
 		assert.equal(result.events[1].game_seconds_remaining, 2850); // Period 1 at 11:30 = 2850s total game remaining
 		assert.equal(result.events[1].loc_x, 15);
 		assert.equal(result.events[1].loc_y, 25);
+		assert.equal(result.events[1].source_action_id, '2');
+		assert.equal(result.events[1].source_provider, 'nba_cdn');
+		assert.equal(result.events[1].transform_version, 'nba-pbp-v2');
+		assert.equal(result.events[1].shot_value, 3);
+		assert.equal(result.events[1].shot_result, 'made');
+		assert.equal(result.events[1].assist_player_id, '1628401');
+		assert.equal(result.events[1].assist_player_name, 'Brown');
 
 		assert.equal(result.stints.length, 2);
 		assert.equal(result.stints[0].game_id, '0022300001');
@@ -154,6 +163,54 @@ test.describe('NBA Play-by-Play Unit Tests', () => {
 
 		assert.equal(result.stints.length, 1);
 		assert.equal(result.stints[0].away_pts, 2);
+	});
+
+	test('transformNbaPbp normalizes numeric field-goal miss actions to event type 2', () => {
+		const result = transformNbaPbp('0022300003', {
+			game: { actions: [
+				{ actionNumber: 1, period: 1, clock: '11:00', actionType: 1, teamId: '1610612738', personId: '203935', description: "MISS J. Tatum 26' 3PT Jump Shot", scoreHome: 0, scoreAway: 0 },
+				{ actionNumber: 2, period: 1, clock: '10:30', actionType: 1, teamId: '1610612738', personId: '203935', description: "J. Tatum 26' 3PT Jump Shot (3 PTS)", scoreHome: 3, scoreAway: 0 }
+			] }
+		});
+
+		assert.equal(result.events[0].event_type, 2);
+		assert.equal(result.events[0].is_scoring_play, 0);
+		assert.equal(result.events[1].event_type, 1);
+		assert.equal(result.events[1].is_scoring_play, 1);
+	});
+
+	test('transformNbaPbp retains HANA shot metadata and unresolved assist names', () => {
+		const result = transformNbaPbp('0022300004', {
+			source: 'hanaV3',
+			actions: [
+				{ actionId: 17, actionNumber: 23, period: 1, clock: '10:00', actionType: 'Made Shot', personId: 1, teamId: 10, shotValue: 3, shotResult: 'Made', description: 'Shooter 24\' 3PT Jump Shot (3 PTS) (Creator 1 AST)', scoreHome: 3, scoreAway: 0 },
+				{ actionId: 18, actionNumber: 24, period: 1, clock: '09:30', actionType: 'Missed Shot', personId: 1, teamId: 10, shotValue: 3, shotResult: 'Missed', description: 'MISS Shooter 24\' 3PT Jump Shot', scoreHome: 3, scoreAway: 0 }
+			]
+		});
+
+		assert.equal(result.events[0].source_action_id, '17');
+		assert.equal(result.events[0].source_provider, 'hanaV3');
+		assert.equal(result.events[0].transform_version, 'nba-pbp-v2');
+		assert.equal(result.events[0].shot_value, 3);
+		assert.equal(result.events[0].shot_result, 'Made');
+		assert.equal(result.events[0].assist_player_id, null);
+		assert.equal(result.events[0].assist_player_name, 'Creator');
+		assert.equal(result.events[1].event_type, 2);
+		assert.equal(result.events[1].shot_result, 'Missed');
+	});
+
+	test('period end closes stint duration before a malformed game-end clock', () => {
+		const result = transformNbaPbp('0022300005', {
+			actions: [
+				{ actionNumber: 1, period: 1, clock: '12:00', actionType: 'period', description: 'Period Start' },
+				{ actionNumber: 2, period: 1, clock: '00:02', actionType: 'substitution', description: 'SUB out: Player' },
+				{ actionNumber: 3, period: 1, clock: '00:00', actionType: 'period', description: 'Period End' },
+				{ actionNumber: 4, period: 1, clock: '19:59', actionType: 'game', description: 'Game End' }
+			]
+		});
+
+		assert.equal(result.stints.reduce((sum, stint) => sum + stint.duration_seconds, 0), 720);
+		assert.equal(result.stints.at(-1).duration_seconds, 2);
 	});
 
 	test('fetchNbaPbp should fetch from CDN Live endpoint', async () => {
@@ -226,6 +283,16 @@ test.describe('NBA Play-by-Play Unit Tests', () => {
 
 			const maxHomeScore = db.prepare('SELECT MAX(home_score) as max_score FROM game_play_by_play WHERE game_id = ?').get('0022300001');
 			assert.equal(maxHomeScore.max_score, 3);
+			const metadata = db.prepare('SELECT source_action_id, source_provider, transform_version, shot_value, shot_result, assist_player_id, assist_player_name FROM game_play_by_play WHERE game_id = ? AND CAST(event_type AS INTEGER) = 1').get('0022300001');
+			assert.deepEqual({ ...metadata }, {
+				source_action_id: '2',
+				source_provider: 'nba_cdn',
+				transform_version: 'nba-pbp-v2',
+				shot_value: 3,
+				shot_result: 'made',
+				assist_player_id: '1628401',
+				assist_player_name: 'Brown'
+			});
 
 			const stintsCount = db.prepare('SELECT COUNT(*) as count FROM game_stints WHERE game_id = ?').get('0022300001');
 			assert.equal(stintsCount.count, 2);
@@ -330,5 +397,5 @@ test('NBA PBP reports a page shell without embedded data and uses the V3 Stats f
 		return { ok: true, json: async () => mockStatsApiPbpResponse };
 	};
 	assert.deepEqual(await new NbaPbpHarvester().fetchNbaPbp('0022300999', 'page_shell_test'), mockStatsApiPbpResponse);
-	assert.match(urls[2], /playbyplayv3\\?GameID=0022300999/);
+	assert.match(urls[2], /playbyplayv3\?GameID=0022300999/);
 });

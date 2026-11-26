@@ -14,6 +14,8 @@ export class KorisliigaHarvester extends HTTPClient {
 		this.scraper = scraperInstance;
 		this.baseUrl = 'https://basket.fi/wp-json/basket/v1/pena-api/api/v1';
 		this.korisliigaCompId = 'f874dc00-e92f-5090-beb3-e47826cda185';
+		this.scheduleSnapshot = null;
+		this.teamRegistry = [];
 	}
 
 	/**
@@ -58,12 +60,29 @@ export class KorisliigaHarvester extends HTTPClient {
 			const seasonPublicId = matchedSeason.season_public_id;
 
 			// 2. Fetch games for this season
-			const gamesRes = await fetch(`${this.baseUrl}/competitions/${this.korisliigaCompId}/seasons/${seasonPublicId}/games`);
+			const gamesUrl = `${this.baseUrl}/competitions/${this.korisliigaCompId}/seasons/${seasonPublicId}/games`;
+			const teamsUrl = `${this.baseUrl}/competitions/${this.korisliigaCompId}/seasons/${seasonPublicId}/teams`;
+			const [gamesRes, teamsRes] = await Promise.all([fetch(gamesUrl), fetch(teamsUrl)]);
 			if (!gamesRes.ok) {
 				throw new Error(`Failed to fetch Korisliiga games: ${gamesRes.status}`);
 			}
 			const gamesJson = await gamesRes.json();
 			const games = gamesJson.games || [];
+			this.teamRegistry = teamsRes.ok ? ((await teamsRes.json()).teams || []) : [];
+			if (!teamsRes.ok) console.warn(`⚠️ [KorisliigaHarvester] Team registry unavailable: ${teamsRes.status}`);
+			this.scheduleSnapshot = {
+				source: gamesUrl,
+				teamRegistrySource: teamsUrl,
+				competitionId: 'korisliiga',
+				season: targetYear,
+				seasonCode: `F${targetYear}`,
+				seasonPublicId,
+				retrievedAt: new Date().toISOString(),
+				complete: Number.isFinite(Number(gamesJson.count)) ? Number(gamesJson.count) === games.length : null,
+				total: Number.isFinite(Number(gamesJson.count)) ? Number(gamesJson.count) : null,
+				teams: this.teamRegistry,
+				games,
+			};
 
 			const slugify = (text) => {
 				return String(text || '')

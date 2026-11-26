@@ -14,6 +14,7 @@ export class BnxtHarvester extends HTTPClient {
 		super('https://bnxt.sportpress.info');
 		this.scraper = scraperInstance;
 		this.apiToken = process.env.BNXT_API_TOKEN || 'BWSyE7sgg9QAurh2JX9cpjzjGc652BWLuNUS';
+		this.scheduleSnapshot = null;
 	}
 
 	/**
@@ -91,7 +92,13 @@ export class BnxtHarvester extends HTTPClient {
 				console.warn(`⚠️ [BnxtHarvester] Sportpress returned no games for season ${targetYear}; trying BNXT Portal schedule.`);
 				return this.getPortalScheduleFallback(targetYear);
 			}
-			await this.enrichWithPortalGeniusIds(targetYear, gameMap);
+			let portalGames = [];
+			try {
+				portalGames = await this.getPortalScheduleSnapshot(targetYear);
+			} catch (error) {
+				console.warn(`⚠️ [BnxtHarvester] Could not capture BNXT Portal catalog for season ${targetYear}: ${error.message || error}`);
+			}
+			await this.enrichWithPortalGeniusIds(targetYear, gameMap, portalGames);
 
 			const slugs = [];
 			for (const [gameId, g] of gameMap.entries()) {
@@ -139,10 +146,9 @@ export class BnxtHarvester extends HTTPClient {
 	 * @param {Map<string|number, Object>} gameMap - Sportpress game records keyed by BNXT game ID.
 	 * @returns {Promise<number>} Number of game records enriched with a Genius ID.
 	 */
-	async enrichWithPortalGeniusIds(targetYear, gameMap) {
+	async enrichWithPortalGeniusIds(targetYear, gameMap, portalGames = []) {
 		if (![...gameMap.values()].some(game => !(game.genius_id || game.geniusId || game.genius_match_id))) return 0;
 		try {
-			const portalGames = await fetchBnxtPortalSchedule(targetYear);
 			const geniusIdByExternalId = new Map(
 				portalGames
 					.filter(game => game.external_id && game.genius_id)
@@ -172,7 +178,7 @@ export class BnxtHarvester extends HTTPClient {
 	 */
 	async getPortalScheduleFallback(targetYear) {
 		try {
-			const games = await fetchBnxtPortalSchedule(targetYear);
+			const games = await this.getPortalScheduleSnapshot(targetYear);
 			const competitionIds = { '2022': 1, '2023': 3, '2024': 12, '2025': 22, '2026': 24, '2027': 25 };
 			const slugs = [];
 			for (const game of games) {
@@ -205,6 +211,27 @@ export class BnxtHarvester extends HTTPClient {
 			console.error(`❌ [BnxtHarvester] BNXT Portal schedule fallback failed:`, fallbackError.message || fallbackError);
 			return [];
 		}
+	}
+
+	/**
+	 * @description Captures the public schedule once for transformation and optional provider-ID enrichment.
+	 * The page has no total-count field, so completeness remains unknown rather than asserted.
+	 * @param {string} targetYear - BNXT season end year.
+	 * @returns {Promise<Object[]>} Public schedule records for the requested season.
+	 */
+	async getPortalScheduleSnapshot(targetYear) {
+		const games = await fetchBnxtPortalSchedule(targetYear);
+		this.scheduleSnapshot = {
+			source: 'https://bnxtportal.com/wedstrijden',
+			competitionId: 'bnxt',
+			season: String(targetYear),
+			seasonCode: `N${targetYear}`,
+			retrievedAt: new Date().toISOString(),
+			complete: null,
+			total: games.length,
+			games,
+		};
+		return games;
 	}
 }
 

@@ -65,6 +65,8 @@ export class EuropeScraper extends HTTPClient {
 
 		this.boxscoreType = options.boxscoreType || 'traditional';
 		this.gameSlugs = [];
+		this.schedule = null;
+		this.schedules = [];
 		this.pbpHarvester = new EuroleaguePbpHarvester(options);
 		this.acbPbpHarvester = new AcbPbpHarvester(options);
 		this.lnbPbpHarvester = new LnbPbpHarvester(options);
@@ -180,6 +182,8 @@ export class EuropeScraper extends HTTPClient {
 	 */
 	async getSeasonGameSlugs(year) {
 		const allSlugs = [];
+		this.schedule = null;
+		this.schedules = [];
 
 		for (const comp of this.competitions) {
 			const engine = this.engines[comp];
@@ -188,6 +192,10 @@ export class EuropeScraper extends HTTPClient {
 				try {
 					const slugs = await engine.getSeasonGameSlugs(year, comp);
 					allSlugs.push(...slugs);
+					const scheduleSnapshot = engine.scheduleSnapshot || engine.harvester?.scheduleSnapshot;
+					if (Array.isArray(scheduleSnapshot?.games) && scheduleSnapshot.games.length > 0) {
+						this.schedules.push(scheduleSnapshot);
+					}
 				} catch (error) {
 					console.error(`❌ Failed to fetch slugs for ${comp}:`, error);
 				}
@@ -197,6 +205,7 @@ export class EuropeScraper extends HTTPClient {
 		}
 
 		this.gameSlugs = [...new Set(allSlugs)];
+		this.schedule = this.schedules.length === 1 ? this.schedules[0] : null;
 		return this;
 	}
 

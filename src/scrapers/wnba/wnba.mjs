@@ -87,6 +87,9 @@ export class WNBAScraper extends HTTPClient {
 
 		// Validate against JSON schema
 		validateSchema('wnba/leaguegamelog.json', data);
+		const scheduleCacheDir = path.resolve('data/raw', 'wnba');
+		await fs.mkdir(scheduleCacheDir, { recursive: true });
+		await fs.writeFile(path.join(scheduleCacheDir, `schedule_${year}.json`), JSON.stringify(data, null, 2), 'utf8');
 
 		/** @type {string[]} */
 		const slugs = [];
@@ -126,10 +129,11 @@ export class WNBAScraper extends HTTPClient {
 						if (game && game.gameId) {
 							// Filter out games that haven't occurred yet
 							const gameDate = new Date(game.gameDateTimeUTC || game.gameDateUTC || dateObj.gameDate);
+							const isFinal = Number(game.gameStatus) === 3 || /^final/i.test(String(game.gameStatusText || ''));
 							const isFuture = (game.gameStatus === 1) &&
 								(!game.gameStatusText || !game.gameStatusText.toLowerCase().startsWith('final')) &&
 								(!isNaN(gameDate.getTime()) && gameDate > now);
-							if (isFuture || game.postponedStatus === 'Y') {
+							if (isFuture || (game.postponedStatus === 'Y' && !isFinal)) {
 								continue;
 							}
 							const visitor = (game.awayTeam && game.awayTeam.teamTricode) ? game.awayTeam.teamTricode.toLowerCase() : '';
@@ -147,6 +151,7 @@ export class WNBAScraper extends HTTPClient {
 		}
 
 		this.gameSlugs = [...new Set(slugs)];
+		this.schedule = data;
 
 		return this;
 	}

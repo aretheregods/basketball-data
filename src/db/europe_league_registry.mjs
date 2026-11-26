@@ -111,7 +111,9 @@ const EUROPE_LEAGUE_REGISTRY = {
  * @returns {string} The league ID (e.g. 'euroleague', 'acb', 'gbl')
  */
 export function resolveLeagueForCompetition(competitionId) {
-	if (!competitionId) return 'euroleague';
+	// An absent source competition must never silently route into EuroLeague.
+	// Callers that need a default should choose it explicitly at their boundary.
+	if (!competitionId || !String(competitionId).trim()) return '';
 	const key = String(competitionId).toLowerCase().trim();
 	for (const [leagueId, config] of Object.entries(EUROPE_LEAGUE_REGISTRY)) {
 		if (config.competitions.includes(key)) {

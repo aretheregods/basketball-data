@@ -68,6 +68,17 @@ export async function extractStage(scraper, league, year, options = {}) {
 
 	// 1. Fetch game slugs/keys for the given season
 	await scraper.getSeasonGameSlugs(year);
+	const scheduleSnapshots = scraper.schedules || (scraper.schedule ? [scraper.schedule] : []);
+	if (!isPbp && league.toLowerCase().startsWith('europe')) {
+		for (const snapshot of scheduleSnapshots) {
+			if (!Array.isArray(snapshot?.games) || snapshot.games.length === 0) continue;
+			const competitionId = String(snapshot.competitionId || 'euroleague').toLowerCase();
+			const schedulePath = path.resolve('data/raw/europe', `schedule_${competitionId}_${year}.json`);
+			await fs.mkdir(path.dirname(schedulePath), { recursive: true });
+			await fs.writeFile(schedulePath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8');
+			console.log(`💾 Persisted ${snapshot.complete === true ? 'complete' : 'source-returned'} ${competitionId} schedule (${snapshot.games.length} games) to ${schedulePath}`);
+		}
+	}
 
 	if (!scraper.gameSlugs || scraper.gameSlugs.length === 0) {
 		console.log(`⚠️ No games found for ${league.toUpperCase()} - ${year}`);

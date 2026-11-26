@@ -9,6 +9,7 @@ import { fileURLToPath } from 'url';
 import { CbaScraper } from '../src/scrapers/cba/CbaScraper.mjs';
 import { CbaHarvester } from '../src/scrapers/cba/harvesters/CbaHarvester.mjs';
 import { CbaClubCupClient, decryptClubCupResponse } from '../src/scrapers/cba/CbaClubCupClient.mjs';
+import { CbaEncryptedApiClient } from '../src/scrapers/cba/CbaEncryptedApiClient.mjs';
 import {
 	parseCbaGame,
 	formatUpTime,
@@ -267,6 +268,14 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 		assert.equal(clubCupGame.isSpecialEvent, true);
 		const clubCupWithoutLabel = harvester.parseScheduleGame(DAY_FEED_GAMES.clubCupWithoutLabel, '2026');
 		assert.equal(clubCupWithoutLabel?.competitionId, 'cba_club_cup', 'official Club Cup match type 62 is sufficient for classification');
+		const dedicatedCupFeedGame = harvester.parseScheduleGame({
+			scheduleId: '100111254', homeTeamId: '29115', visitingTeamId: '29102',
+			homeTeamName: '北京控股', visitingTeamName: '江西大谦', matchTypeId: 14,
+			scheduleTypeName: 'B组下半区', groupName: 'B组下半区', status: 4,
+			scheduleTime: '2026-11-18 19:35:00', homeTeamScore: 91, visitingTeamScore: 84,
+		}, '2026', { sourceCompetition: 'cba_club_cup' });
+		assert.equal(dedicatedCupFeedGame?.competitionId, 'cba_club_cup', 'The dedicated official Club Cup endpoint defines competition identity even when matchTypeId is 14');
+		assert.equal(harvester.parseScheduleGame({ scheduleId: '100111254', matchTypeId: 14 }, '2026'), null, 'Match type 14 is not globally treated as Club Cup outside its dedicated source');
 
 		// Malformed records never produce a game entry.
 		assert.equal(harvester.parseScheduleGame(null, '2026'), null);
@@ -280,6 +289,23 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 		const encrypted = Buffer.concat([cipher.update(Buffer.from('{"ok":true}', 'utf8')), cipher.final()]).toString('base64');
 		assert.deepEqual(decryptClubCupResponse(encrypted), { ok: true });
 		assert.ok(new CbaClubCupClient());
+	});
+
+	test('CbaEncryptedApiClient decrypts encrypted JSON responses for the main CBA API', async () => {
+		const key = Buffer.from('uVayqL4ONKjFbVzQ', 'utf8');
+		const cipher = createCipheriv('aes-128-ecb', key, null);
+		const encrypted = Buffer.concat([cipher.update(Buffer.from('[{"scheduleId":"100110655"}]', 'utf8')), cipher.final()]).toString('base64');
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = async () => new Response(JSON.stringify(encrypted), {
+			status: 200,
+			headers: { 'content-type': 'application/json' },
+		});
+		try {
+			const client = new CbaEncryptedApiClient('https://example.invalid/api');
+			assert.deepEqual(await client.request('/schedules/day', {}, 0), [{ scheduleId: '100110655' }]);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
 	});
 
 	test('CbaScraper routes Club Cup play-by-play requests to the dedicated Cup API', async () => {
@@ -308,6 +334,11 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 		const scraper = { unplayedGameIds: null, gameIndex: null };
 		const harvester = new CbaHarvester(scraper);
 		harvester.requestDelayMs = 0;
+		let capturedSnapshot;
+		harvester.saveScheduleSnapshot = async (games, seasonStart, capturedAt, sourceResponses) => {
+			capturedSnapshot = { games, seasonStart, capturedAt, sourceResponses };
+			return 'test-schedule-snapshot.json';
+		};
 
 		/** @type {string[]} */
 		const requestedUrls = [];
@@ -359,6 +390,8 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 			assert.equal(harvester.gameIndex.size, 3);
 			assert.equal(harvester.gameIndex.get('100099001').homeScore, 98);
 			assert.equal(harvester.gameIndex.get('100099004').competitionId, 'cba_club_cup');
+			assert.equal(capturedSnapshot?.games.length, 3);
+			assert.ok(capturedSnapshot?.sourceResponses.length > 0, 'Schedule snapshots retain request coverage metadata');
 
 			// 12 month pre-filter requests, but only game-hosting days are walked.
 			assert.equal(requestedUrls.filter(u => u.includes('/schedules/month?')).length, 12);
@@ -377,6 +410,29 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 		const harvester = new CbaHarvester();
 		try {
 			await assert.rejects(() => harvester.getSeasonGameSlugs('not-a-year'), /Invalid CBA season year/);
+		} finally {
+			process.env.NODE_ENV = originalNodeEnv;
+		}
+	});
+
+	test('CbaHarvester should refuse to snapshot an incomplete official calendar walk', async () => {
+		const originalNodeEnv = process.env.NODE_ENV;
+		process.env.NODE_ENV = 'development';
+		const harvester = new CbaHarvester();
+		harvester.requestDelayMs = 0;
+		harvester.request = async (url) => {
+			if (url.includes('year=2026&month=10')) throw new Error('fixture source failure');
+			return [];
+		};
+		harvester.clubCupClient.request = async () => [];
+		let wroteSnapshot = false;
+		harvester.saveScheduleSnapshot = async () => {
+			wroteSnapshot = true;
+			return 'unexpected-snapshot.json';
+		};
+		try {
+			await assert.rejects(() => harvester.getSeasonGameSlugs('2026'), /Schedule snapshot is incomplete/);
+			assert.equal(wroteSnapshot, false, 'Incomplete source walks must not be persisted as authoritative snapshots');
 		} finally {
 			process.env.NODE_ENV = originalNodeEnv;
 		}
@@ -621,9 +677,12 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 	test('transformCBA should skip unplayed skeletons, reconcile points variance, and surface unreadable directories', async () => {
 		// Missing directory: warn + empty result rather than crashing.
 		const missing = await transformCBA(path.resolve('data/raw', league, 'does-not-exist'), year);
-		assert.deepEqual(missing, { players: [], teams: [], competitions: [], catalog_teams: [], team_aliases: [], catalog_players: [], games: [] });
+		assert.deepEqual(missing, { players: [], teams: [], competitions: [], catalog_teams: [], team_aliases: [], catalog_players: [], games: [], quarantined_games: [] });
 
 		const unitDir = path.resolve('data/raw', league, 'unit_transform');
+		const scheduleDir = path.resolve('data/raw', league, 'schedule', year);
+		await fs.rm(unitDir, { recursive: true, force: true });
+		await fs.rm(scheduleDir, { recursive: true, force: true });
 		await fs.mkdir(unitDir, { recursive: true });
 		try {
 			// Unplayed skeleton files are dropped instead of transformed.
@@ -680,6 +739,7 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 			assert.equal(reconciled.teams.length, 2, 'The skeleton game must not produce team rows');
 			assert.equal(reconciled.players.length, 3, '2 players + 1 variance row');
 			assert.equal(reconciled.games[0].competition_id, 'cba_club_cup');
+			assert.equal(reconciled.games[0].game_state, 'final');
 			assert.equal(reconciled.games[0].event_type, 'special_event');
 			assert.equal(reconciled.games[0].event_name, 'CBA Club Cup');
 			assert.equal(reconciled.games[0].is_special_event, 1);
@@ -696,11 +756,55 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 			assert.ok(awayPlayer);
 			assert.equal(awayPlayer.team_id, 'liaoning-leopards');
 
+			// A box score with no recoverable away identity is quarantined as a whole game.
+			await fs.writeFile(path.join(unitDir, 'CBA2024_90011.json'), JSON.stringify({
+				gameId: 'CBA2024_90011', season: year, gameDate: '2024-12-06',
+				homeTeam: { teamId: '29124', teamName: '广东东阳光', score: 80, players: [{ playerId: '90005', playerName: '测试主队', statistics: { pts: 80 } }] },
+				awayTeam: { teamId: '', teamName: '', score: 70, players: [{ playerId: '90006', playerName: '测试客队', statistics: { pts: 70 } }] },
+			}), 'utf8');
+			const withQuarantine = await transformCBA(unitDir, year);
+			assert.equal(withQuarantine.quarantined_games.length, 1);
+			assert.equal(withQuarantine.quarantined_games[0].game_id, 'CBA2024_90011');
+			assert.ok(!withQuarantine.games.some(game => game.id === 'CBA2024_90011'));
+			assert.ok(!withQuarantine.teams.some(team => team.game_id === 'CBA2024_90011'));
+			assert.ok(!withQuarantine.players.some(player => player.game_id === 'CBA2024_90011'));
+
+			// An official schedule snapshot restores missing side identity without guessing.
+			await fs.mkdir(scheduleDir, { recursive: true });
+			await fs.writeFile(path.join(scheduleDir, 'official_2024-12-06T00-00-00-000Z.json'), JSON.stringify({
+				provider: 'cbaleague.com', seasonStart: 2024,
+				games: [{
+					scheduleId: '90011', gameDate: '2024-12-06', homeTeamId: '29124', visitingTeamId: '29129',
+					homeTeamName: '广东东阳光', visitingTeamName: '辽宁本钢', homeScore: 80, visitingScore: 70,
+					competitionId: 'cba', isSpecialEvent: false,
+				}],
+			}), 'utf8');
+			// A later focused harvest must not hide a more complete archive snapshot.
+			await fs.writeFile(path.join(scheduleDir, 'official_2024-12-07T00-00-00-000Z.json'), JSON.stringify({
+				provider: 'cbaleague.com', seasonStart: 2024,
+				games: [
+					{ scheduleId: '90010', gameDate: '2024-12-05', homeTeamId: '29124', visitingTeamId: '29129', homeTeamName: '广东东阳光', visitingTeamName: '辽宁本钢', homeScore: 90, visitingScore: 80, competitionId: 'cba_club_cup', isSpecialEvent: true },
+					{ scheduleId: '90012', gameDate: '2024-12-07', homeTeamId: '29124', visitingTeamId: '29129', homeTeamName: '广东东阳光', visitingTeamName: '辽宁本钢', homeScore: null, visitingScore: null, competitionId: 'cba', isSpecialEvent: false, isFinal: false, status: 1 },
+				],
+			}), 'utf8');
+			const repaired = await transformCBA(unitDir, year);
+			assert.ok(repaired.games.some(game => game.id === 'CBA2024_90011'));
+			assert.equal(repaired.games.length, 3, 'Merged snapshots should retain both repaired archive games and the schedule-only fixture');
+			const upcoming = repaired.games.find(game => game.id === 'CBA2024_90012');
+			assert.equal(upcoming?.game_state, 'scheduled');
+			assert.equal(upcoming?.home_score, null);
+			assert.equal(upcoming?.away_score, null);
+			assert.equal(repaired.teams.some(team => team.game_id === 'CBA2024_90012'), false, 'A schedule-only fixture must not fabricate box-score rows');
+			assert.equal(repaired.quarantined_games.length, 0);
+			assert.equal(repaired.teams.filter(team => team.game_id === 'CBA2024_90011').length, 2);
+			assert.ok(repaired.teams.filter(team => team.game_id === 'CBA2024_90011').every(team => team.team_id && team.team_name));
+
 			// Malformed JSON must reject instead of silently dropping data.
 			await fs.writeFile(path.join(unitDir, 'broken.json'), '{ not valid json', 'utf8');
 			await assert.rejects(() => transformCBA(unitDir, year));
 		} finally {
 			await fs.rm(unitDir, { recursive: true, force: true });
+			await fs.rm(scheduleDir, { recursive: true, force: true });
 		}
 	});
 

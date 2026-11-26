@@ -49,7 +49,7 @@ The pipeline supports 11 major league categories and numerous domestic and inter
 |---|---|---|
 | `nba` | North American NBA Men's Professional Basketball (Traditional, Advanced, Play-by-Play). | `data/SQL/NBA.sqlite` |
 | `wnba` | Women's National Basketball Association (Traditional, Advanced, Play-by-Play). | `data/SQL/WNBA.sqlite` |
-| `europe` | European Basketball: EuroLeague (`E`), EuroCup (`U`), Basketball Champions League (`B`), Spanish Liga ACB (`A`), French LNB (`L`), Italian LBA (`I`), Greek GBL (`G`), German BBL (`D`), Lithuanian LKL (`K`), Adriatic ABA (`V`), Turkish BSL (`S`), Israeli Winner League (`Y`). | `data/SQL/EUROPE.sqlite` |
+| `europe` | Shared European extraction/transform runner and raw archive for EuroLeague (`E`), EuroCup (`U`), Basketball Champions League (`B`), Spanish Liga ACB (`A`), French LNB (`L`), Italian LBA (`I`), Greek GBL (`G`), German BBL (`D`), Lithuanian LKL (`K`), Adriatic ABA (`V`), Turkish BSL (`S`), Israeli Winner League (`Y`), and other registered competitions. | One `data/SQL/<COMPETITION>.sqlite` per registered league, resolved by `europe_league_registry.mjs` (for example `EUROLEAGUE.sqlite`, `EUROCUP.sqlite`). `EUROPE.sqlite` is a legacy aggregate artifact only; do not use it for current loads or API imports. |
 | `mexico` | Liga Nacional de Baloncesto Profesional (LNBP). | `data/SQL/MEXICO.sqlite` |
 | `canada` | Canadian Elite Basketball League (CEBL). | `data/SQL/CANADA.sqlite` |
 | `puertorico` | Baloncesto Superior Nacional (BSN). | `data/SQL/PUERTORICO.sqlite` |
@@ -77,8 +77,11 @@ node run.js [options]
 | `--competitions` | `--competitions=easl,kbl` | Default competition for targeted league (`euroleague`, `bcla`, `bcl_asia`) | Comma-separated list or `all` for sub-competitions within Europe, South America, or Asia. (`bleague` and `cba` are standalone leagues; use `--league=bleague` / `--league=cba`.) |
 | `--years` | `--years=2023` or `--years=2024,2025` | Current Year | Comma-separated list of target season years to process. |
 | `--step` | `--step=extract,transform` | `extract,transform,load,sync` | Comma-separated list of pipeline stages to run (`extract`, `transform`, `load`, `sync`, `audit`). |
-| `--database` | `--database=my_d1_db` | `likelyhigh_db` | Name of the target Cloudflare D1 database for the `sync` stage. |
-| `--dryRun` / `--dry-run` | `--dryRun=true` or `--dry-run=true` | `false` | If true, generates temporary SQL delta files but skips actual Wrangler sync execution. |
+| `--database` | `--database=my_d1_db` | Per-league target from `config/d1_targets.json` | Optional D1 override. Explicit local/remote apply rejects unregistered fallback targets unless an override is provided. |
+| `--local` | `--local=true` | `false` | Explicitly apply the generated artifact to the selected Worker's local D1. The config is selected from the monorepo registry; local import does not mark source rows synced. |
+| `--remote` | `--remote=true` | `false` | Explicitly apply to remote D1. Never the default; reserve for a separately approved deployment task. |
+| `--config` | `--config=cloudflare/services/nba/wrangler.jsonc` | Registry entry | Optional Wrangler config override, relative to the monorepo root. |
+| `--dryRun` / `--dry-run` | `--dryRun=true` or `--dry-run=true` | `true` | Artifact-only mode. Stage 4 always writes retained SQL plus a SHA-256 manifest; without `--local=true` or `--remote=true`, it performs no D1 operation. |
 | `--boxscore-type` / `--type` | `--boxscore-type=advanced` or `--type=pbp` | `traditional` | Scraper configuration type (`traditional`, `advanced`, `pbp`). |
 | `--game` / `--games` | `--game=0022400123` | None | Filter pipeline execution to matching game ID or slug substring. |
 
@@ -148,32 +151,55 @@ node run.js [options]
 
 ## Stage 4: Sync (`4-sync.mjs`)
 
-**Sync Stage** uploads local SQLite increments to production database engines hosted on Cloudflare D1.
+**Stage 4** exports the normalized schedule catalog and unsynchronized stats from local SQLite to a retained SQL artifact plus checksum manifest. Targets are configured in `config/d1_targets.json`, and the owning Worker config is read from the shared monorepo league registry. The safe default performs no D1 operation. `--local=true` applies to the registered local D1; `--remote=true` is a deliberate remote write. An explicit `--database` or `D1_DATABASE_NAME` overrides the D1 name. Explicit apply refuses to use the legacy fallback for unregistered leagues.
+
+For NBA, Stage 2 includes every official scheduled game, including games without a box score yet. Stage 3 loads those canonical game IDs and the team/competition directory locally. Stage 4 publishes competitions and teams first, then idempotently upserts games, followed by player/team statistics. If a game already exists in D1, the catalog update changes identity, schedule, and event metadata while preserving scores and live state owned by the API Worker. Catalog sync is repeatable and reports a deterministic source hash and row counts; unresolved team references are skipped and counted.
+
+Generate and inspect the artifact without executing Wrangler (default behavior):
+
+```bash
+node run.js --league=nba --years=2026 --step=sync --dry-run=true
+```
+
+Apply to local D1 after its migrations have been applied. Stage 4 leaves the ETL rows eligible for a separate remote import:
+
+```bash
+node run.js --league=nba --years=2026 --step=sync --local=true
+```
+
+The default full pipeline still runs each configured stage in sequence. Schedule extraction cadence remains league-owned: invoke the ETL independently for each league/season rather than coupling ingestion schedules across services. Never pass a production D1 target for a local verification run.
 
 ### Sync Pipeline Workflow
 
 ```
 ┌───────────────────────────┐
-│ Local SQLite Staging DB   │  (Identify rows where 'synced' = 0)
+│ Local SQLite Staging DB   │  (Schedule catalog + unsynced stats)
 └─────────────┬─────────────┘
               │
               ▼
 ┌───────────────────────────┐
-│ Compile Local SQL delta   │  (Generates raw SQLite-compatible INSERT statements)
+│ Compile ordered SQL batch │  (Competition/team/game catalog, then stats)
 └─────────────┬─────────────┘
               │
               ▼
 ┌───────────────────────────┐
-│ Spawns Wrangler Process   │  (wrangler d1 execute <dbName> --remote --file=<sql>)
+│ Resolve league D1 target  │  (config/d1_targets.json or explicit override)
+└─────────────┬─────────────┘
+              │
+              ▼
+┌───────────────────────────┐
+│ Stage 4 apply             │  (None by default; explicit local or remote)
 └─────────────┬─────────────┘
               │
               ├──────────────────────────────┐
               ▼ (On Success)                 ▼ (On Error)
 ┌───────────────────────────┐  ┌───────────────────────────┐
-│ Update 'synced' = 1 local │  │ Preserve SQL delta file   │
+│ Mark remote rows synced   │  │ Retain SQL + manifest    │
 └───────────────────────────┘  │ for audit & debugging     │
                                └───────────────────────────┘
 ```
+
+The SQL artifact and manifest remain available after successful applies for audit and replay. Only successful remote apply updates the ETL `synced` fields; local apply is an isolated acceptance target and must not suppress a later remote import.
 
 ---
 

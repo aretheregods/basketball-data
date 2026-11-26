@@ -35,12 +35,14 @@ function mapResultSet(resultSet) {
  *
  * @param {string} league - The lowercase league identifier (e.g., 'wnba')
  * @param {string|number} year - The season year (e.g., '2023')
+ * @param {{boxscoreType?: string, type?: string, competitions?: string, competition?: string, outputDirectory?: string, schedule?: Record<string, any>}} [options] - Transform mode, competition filters, schedule source, and optional isolated output root.
  * @returns {Promise<{ players: Record<string, any>[], teams: Record<string, any>[] }>} - The transformed collections
  * @throws {Error} - If reading files or transformation fails
  */
 export async function transformStage(league, year, options = {}) {
 	const isPbp = options.boxscoreType === 'pbp' || options.type === 'pbp';
 	const requestedComps = (options.competitions || options.competition || 'all').toLowerCase();
+	const outputDirectory = options.outputDirectory || path.resolve('data/transformed');
 	console.log(`⚙️ Starting Stage 2 [TRANSFORM] for ${league.toUpperCase()} - ${year}${isPbp ? ' (PBP)' : ''}`);
 
 	let rawDir = path.resolve('data/raw', league, String(year));
@@ -64,16 +66,29 @@ export async function transformStage(league, year, options = {}) {
 				}
 			}
 
+			const expectedPbpPrefix = {
+				euroleague: 'E', eurocup: 'U', bcl: 'B', acb: 'A', lnb: 'L', lba: 'I',
+				gbl: 'G', bbl: 'D', lkl: 'K', aba: 'V', bnxt: 'N', korisliiga: 'F',
+			};
+			let misplacedFiles = 0;
 			for (const sf of subFolders) {
 				const sfDir = path.resolve('data/raw', league.includes('_test') ? league : 'europe', 'pbp', sf, String(year));
 				try {
 					const sfFiles = await fs.readdir(sfDir);
 					for (const f of sfFiles.filter(file => file.endsWith('.json'))) {
+						const expectedPrefix = expectedPbpPrefix[sf];
+						if (expectedPrefix && getEuropeGamePrefix(f) !== expectedPrefix) {
+							misplacedFiles++;
+							continue;
+						}
 						jsonFilesMap.push({ dir: sfDir, fileName: f });
 					}
 				} catch (e) {
 					// Subfolder doesn't exist
 				}
+			}
+			if (misplacedFiles > 0) {
+				console.warn(`⚠️ Ignored ${misplacedFiles} play-by-play files whose competition prefix does not match their archive folder.`);
 			}
 		} else {
 			const dir = path.resolve('data/raw', league, 'pbp', String(year));
@@ -188,7 +203,7 @@ export async function transformStage(league, year, options = {}) {
 
 		const pbpResult = { events: allEvents, stints: allStints };
 		const cacheKey = requestedComps && requestedComps !== 'all' ? requestedComps.replaceAll(',', '_') : 'all';
-		const cacheDir = path.resolve('data/transformed', league, 'pbp', cacheKey, String(year));
+		const cacheDir = path.resolve(outputDirectory, league, 'pbp', cacheKey, String(year));
 		await fs.mkdir(cacheDir, { recursive: true });
 		const cachePath = path.join(cacheDir, 'transformed.json');
 		await fs.writeFile(cachePath, JSON.stringify(pbpResult, null, 2), 'utf8');
@@ -200,7 +215,22 @@ export async function transformStage(league, year, options = {}) {
 	}
 
 	if (league.toLowerCase().startsWith('europe')) {
-		const result = await transformEurope(rawDir, year);
+		const europeSchedules = options.schedules || (options.schedule ? [options.schedule] : []);
+		const europeCompetitionFilter = requestedComps === 'all' ? null : requestedComps.split(',').map(value => value.trim().toLowerCase()).filter(Boolean);
+		if (!europeSchedules.length) {
+			const scheduleCompetitions = europeCompetitionFilter || [...new Set(Object.values(EUROPE_LEAGUE_REGISTRY).flatMap(config => config.competitions))];
+			for (const competition of scheduleCompetitions) {
+				try {
+					europeSchedules.push(JSON.parse(await fs.readFile(path.resolve('data/raw/europe', `schedule_${competition}_${year}.json`), 'utf8')));
+				} catch {
+					// Some registered European providers do not expose a full season schedule.
+				}
+			}
+		}
+		const result = await transformEurope(rawDir, year, {
+			...(europeCompetitionFilter ? { competitions: europeCompetitionFilter } : {}),
+			...(europeSchedules.length ? { schedules: europeSchedules } : {}),
+		});
 
 		// Apply supplemental overrides if present
 		try {
@@ -219,7 +249,7 @@ export async function transformStage(league, year, options = {}) {
 		}
 
 		// Cache the transformed data to disk
-		const cacheDir = path.resolve('data/transformed', league, String(year));
+		const cacheDir = path.resolve(outputDirectory, league, String(year));
 		await fs.mkdir(cacheDir, { recursive: true });
 		const cachePath = path.join(cacheDir, 'transformed.json');
 		await fs.writeFile(cachePath, JSON.stringify(result, null, 2), 'utf8');
@@ -251,7 +281,7 @@ export async function transformStage(league, year, options = {}) {
 		}
 
 		// Cache the transformed data to disk
-		const cacheDir = path.resolve('data/transformed', league, String(year));
+		const cacheDir = path.resolve(outputDirectory, league, String(year));
 		await fs.mkdir(cacheDir, { recursive: true });
 		const cachePath = path.join(cacheDir, 'transformed.json');
 		await fs.writeFile(cachePath, JSON.stringify(result, null, 2), 'utf8');
@@ -263,7 +293,7 @@ export async function transformStage(league, year, options = {}) {
 	}
 
 	if (league.toLowerCase() === 'bleague' || league.toLowerCase().startsWith('bleague')) {
-		const result = await transformBLeague(rawDir, year);
+		const result = await transformBLeague(rawDir, year, { schedule: options.schedule });
 		result.games = result.games || [];
 
 		// Apply generic system game score overrides if present
@@ -284,7 +314,7 @@ export async function transformStage(league, year, options = {}) {
 		}
 
 		// Cache the transformed data to disk
-		const cacheDir = path.resolve('data/transformed', league, String(year));
+		const cacheDir = path.resolve(outputDirectory, league, String(year));
 		await fs.mkdir(cacheDir, { recursive: true });
 		const cachePath = path.join(cacheDir, 'transformed.json');
 		await fs.writeFile(cachePath, JSON.stringify(result, null, 2), 'utf8');
@@ -378,6 +408,9 @@ export async function transformStage(league, year, options = {}) {
 
 	// Load NBL team mappings config once outside the loop
 	let nblMappings = {};
+	let nblSchedule = options.schedule || null;
+	const nblScheduleTeams = new Map();
+	const nblTeamNames = new Map();
 	if (league.toLowerCase() === 'nbl' || league.toLowerCase().startsWith('nbl')) {
 		try {
 			const mappingPath = path.resolve('config/nbl_team_mappings.json');
@@ -388,6 +421,23 @@ export async function transformStage(league, year, options = {}) {
 			}
 		} catch (e) {
 			console.warn('⚠️ Could not load NBL team mappings:', e.message);
+		}
+		if (!nblSchedule) {
+			try {
+				nblSchedule = JSON.parse(await fs.readFile(path.resolve('data/raw/nbl', `schedule_${year}.json`), 'utf8'));
+			} catch {
+				nblSchedule = null;
+			}
+		}
+		const scheduleRows = Array.isArray(nblSchedule?.data) ? nblSchedule.data : Array.isArray(nblSchedule) ? nblSchedule : [];
+		for (const match of scheduleRows) {
+			for (const team of [match?.home_team, match?.away_team]) {
+				if (!team) continue;
+				const name = BaseNormalizer.cleanString(team.name || team.external_team_name || '');
+				const canonicalId = nblMappings[name.toUpperCase()] || name.toLowerCase().replace(/[^a-z0-9\s-]/g, '').trim().replace(/\s+/g, '-');
+				for (const key of [team.external_id, team.id]) if (key !== undefined && key !== null) nblScheduleTeams.set(String(key), team);
+				if (name) nblTeamNames.set(name.toUpperCase(), canonicalId);
+			}
 		}
 	}
 
@@ -416,8 +466,67 @@ export async function transformStage(league, year, options = {}) {
 				continue;
 			}
 
+			const wnbaGameId = String(rawData.parameters?.GameID || rawData.gameId || '').trim();
 			if (BaseNormalizer.isGameUnplayed(rawData, league)) {
 				console.log(`⏭️ [Transform] Skipping unplayed/future game: ${fileName}`);
+				continue;
+			}
+
+			if (league.toLowerCase() === 'wnba') {
+				const gameId = wnbaGameId;
+				if (!gameId) continue;
+				const resultSets = Array.isArray(rawData.resultSets) ? rawData.resultSets : [];
+				const teamSet = resultSets.find(set => set.name === 'TeamStats');
+				const playerSet = resultSets.find(set => set.name === 'PlayerStats');
+				const rawTeams = mapResultSet(teamSet);
+				const rawPlayers = mapResultSet(playerSet);
+				if (rawTeams.length > 0 && rawPlayers.length > 0 && Number(rawData.gameStatus) !== 1) {
+					for (const team of rawTeams) {
+						const teamId = String(team.TEAM_ID);
+						const teamName = BaseNormalizer.cleanString(team.TEAM_NAME || team.TEAM_ABBREVIATION || teamId);
+						allTeams.push({
+							game_id: gameId, team_id: Number(team.TEAM_ID), team_name: teamName,
+							team_abbreviation: BaseNormalizer.cleanString(team.TEAM_ABBREVIATION || ''),
+							team_city: BaseNormalizer.cleanString(team.TEAM_CITY || ''), min: team.MIN ? String(team.MIN) : null,
+							fgm: Number(team.FGM || 0), fga: Number(team.FGA || 0), fg_pct: Number(team.FG_PCT || 0),
+							fg3m: Number(team.FG3M || 0), fg3a: Number(team.FG3A || 0), fg3_pct: Number(team.FG3_PCT || 0),
+							ftm: Number(team.FTM || 0), fta: Number(team.FTA || 0), ft_pct: Number(team.FT_PCT || 0),
+							oreb: Number(team.OREB || 0), dreb: Number(team.DREB || 0), reb: Number(team.REB || 0),
+							ast: Number(team.AST || 0), stl: Number(team.STL || 0), blk: Number(team.BLK || 0),
+							tov: Number(team.TO || 0), pf: Number(team.PF || 0), pts: Number(team.PTS || 0),
+							plus_minus: Number(team.PLUS_MINUS || 0),
+							ts_pct: BaseNormalizer.calculateTSPct(Number(team.PTS || 0), Number(team.FGA || 0), Number(team.FTA || 0)),
+							efg_pct: BaseNormalizer.calculateEFGPct(Number(team.FGM || 0), Number(team.FG3M || 0), Number(team.FGA || 0)),
+							season: String(year), league: 'wnba', synced: 0,
+						});
+					}
+					for (const player of rawPlayers) {
+						if (!player.PLAYER_ID) continue;
+						const pts = Number(player.PTS || 0), fgm = Number(player.FGM || 0), fga = Number(player.FGA || 0);
+						const fg3m = Number(player.FG3M || 0), fg3a = Number(player.FG3A || 0), fta = Number(player.FTA || 0);
+						const ftm = Number(player.FTM || 0), oreb = Number(player.OREB || 0), dreb = Number(player.DREB || 0);
+						const ast = Number(player.AST || 0), stl = Number(player.STL || 0), blk = Number(player.BLK || 0);
+						const pf = Number(player.PF || 0), tov = Number(player.TO || 0);
+						const name = BaseNormalizer.cleanString(player.PLAYER_NAME || '');
+						allPlayers.push({
+							game_id: gameId, player_id: Number(player.PLAYER_ID), player_name: name,
+							normalized_name: BaseNormalizer.normalizeName(name), team_id: Number(player.TEAM_ID),
+							team_abbreviation: BaseNormalizer.cleanString(player.TEAM_ABBREVIATION || ''),
+							team_city: BaseNormalizer.cleanString(player.TEAM_CITY || ''),
+							start_position: BaseNormalizer.cleanString(player.START_POSITION || ''),
+							comment: BaseNormalizer.cleanString(player.COMMENT || ''),
+							min: player.MIN ? String(player.MIN) : null, fgm, fga,
+							fg_pct: Number(player.FG_PCT || 0), fg3m, fg3a, fg3_pct: Number(player.FG3_PCT || 0),
+							ftm, fta, ft_pct: Number(player.FT_PCT || 0), oreb, dreb,
+							reb: Number(player.REB || 0), ast, stl, blk, tov, pf, pts,
+							plus_minus: Number(player.PLUS_MINUS || 0),
+							ts_pct: BaseNormalizer.calculateTSPct(pts, fga, fta),
+							efg_pct: BaseNormalizer.calculateEFGPct(fgm, fg3m, fga),
+							game_score: BaseNormalizer.calculateGameScore(pts, fgm, fga, fta, ftm, oreb, dreb, stl, ast, blk, pf, tov),
+							season: String(year), league: 'wnba', synced: 0,
+						});
+					}
+				}
 				continue;
 			}
 
@@ -436,28 +545,6 @@ export async function transformStage(league, year, options = {}) {
 
 				const homeScore = Number(rawData.homeTeam?.score ?? 0);
 				const awayScore = Number(rawData.awayTeam?.score ?? 0);
-				if (!catalogCompetitions.length) catalogCompetitions.push({ id: 'nbl', name: 'National Basketball League', type: 'league' });
-				const addNblCatalogTeam = (teamObj) => {
-					const name = BaseNormalizer.cleanString(teamObj?.teamName || '');
-					const id = resolveNblTeam(name);
-					if (!name || !id) return '';
-					catalogTeams.set(id, { id, canonical_name: name, country_code: 'AU', primary_domestic_league_id: 'nbl' });
-					catalogAliases.set(name.toUpperCase(), { alias: name, team_id: id });
-					if (teamObj.teamId) catalogAliases.set(String(teamObj.teamId).toUpperCase(), { alias: String(teamObj.teamId), team_id: id });
-					for (const player of teamObj.players || []) {
-						if (!player.playerId || !player.playerName) continue;
-						const playerName = BaseNormalizer.cleanString(player.playerName);
-						catalogPlayers.set(String(player.playerId), { id: String(player.playerId), canonical_name: playerName, normalized_name: BaseNormalizer.normalizeName(playerName) });
-					}
-					return id;
-				};
-				const catalogHomeId = addNblCatalogTeam(rawData.homeTeam);
-				const catalogAwayId = addNblCatalogTeam(rawData.awayTeam);
-				if (catalogHomeId && catalogAwayId && rawData.gameDate) catalogGames.push({
-					id: gameId, competition_id: 'nbl', season_id: String(rawData.season || year), game_date: String(rawData.gameDate).slice(0, 10),
-					home_team_id: catalogHomeId, away_team_id: catalogAwayId,
-					home_score: Number.isFinite(homeScore) ? homeScore : null, away_score: Number.isFinite(awayScore) ? awayScore : null
-				});
 
 				const processMexicoTeam = (teamObj, isHome, otherScore) => {
 					if (!teamObj) return;
@@ -1219,6 +1306,8 @@ export async function transformStage(league, year, options = {}) {
 					if (!teamObj) return;
 					const rawTeamName = teamObj.teamName || '';
 					const canonicalTeamId = resolveNblTeam(rawTeamName);
+					const officialTeam = nblScheduleTeams.get(String(teamObj.teamId || ''));
+					const teamAbbreviation = officialTeam?.team_code || '';
 
 					const players = teamObj.players || [];
 					let fgm = 0, fga = 0, fg3m = 0, fg3a = 0, ftm = 0, fta = 0;
@@ -1247,7 +1336,7 @@ export async function transformStage(league, year, options = {}) {
 						game_id: gameId,
 						team_id: canonicalTeamId,
 						team_name: BaseNormalizer.cleanString(rawTeamName),
-						team_abbreviation: teamObj.teamId || canonicalTeamId.substring(0, 4).toUpperCase(),
+						team_abbreviation: teamAbbreviation,
 						team_city: BaseNormalizer.cleanString(rawTeamName).split(' ')[0] || '',
 						min: '200:00',
 						fgm,
@@ -1301,7 +1390,7 @@ export async function transformStage(league, year, options = {}) {
 							player_name: BaseNormalizer.cleanString(rawPlayerName),
 							normalized_name: BaseNormalizer.normalizeName(rawPlayerName),
 							team_id: canonicalTeamId,
-							team_abbreviation: teamObj.teamId || canonicalTeamId.substring(0, 4).toUpperCase(),
+							team_abbreviation: teamAbbreviation,
 							team_city: BaseNormalizer.cleanString(rawTeamName).split(' ')[0] || '',
 							start_position: '',
 							comment: '',
@@ -1664,12 +1753,15 @@ export async function transformStage(league, year, options = {}) {
 				addGame(game, game.gameId, game.gameDateUTC || game.gameDateTimeUTC || date.gameDate, { tid: home.teamId, s: home.score }, { tid: away.teamId, s: away.score });
 			}
 		}
+		const transformedScheduleIds = new Set();
+		// Keep every source schedule row, including games whose box score is not available yet.
+		// The API's live feed routing needs canonical game IDs before the first completed-game ETL.
+		for (const [gameId, scheduleGame] of scheduleGames) {
+			allGames.push(scheduleGame);
+			transformedScheduleIds.add(gameId);
+		}
 		for (const gameId of new Set(allTeams.map(team => String(team.game_id)))) {
-			const scheduleGame = scheduleGames.get(gameId);
-			if (scheduleGame) {
-				allGames.push(scheduleGame);
-				continue;
-			}
+			if (transformedScheduleIds.has(gameId)) continue;
 			const gameTeams = allTeams.filter(team => String(team.game_id) === gameId);
 			if (gameTeams.length !== 2) continue;
 			const rawGame = JSON.parse(await fs.readFile(path.join(rawDir, `${gameId}.json`), 'utf8'));
@@ -1689,7 +1781,183 @@ export async function transformStage(league, year, options = {}) {
 	}
 
 	const result = { players: allPlayers, teams: allTeams, games: allGames };
+	if (league.toLowerCase() === 'wnba') {
+		const catalog = new Map(catalogGames.map(game => [game.id, game]));
+		let schedule = options.schedule || null;
+		if (!schedule) {
+			try {
+				schedule = JSON.parse(await fs.readFile(path.resolve('data/raw/wnba', `schedule_${year}.json`), 'utf8'));
+			} catch {
+				schedule = null;
+			}
+		}
+		const scheduleGames = Array.isArray(schedule?.lscd)
+			? schedule.lscd.flatMap(month => month?.mscd?.g || [])
+			: Array.isArray(schedule?.leagueSchedule?.gameDates)
+				? schedule.leagueSchedule.gameDates.flatMap(date => (date?.games || []).map(game => ({ ...game, _scheduleDate: date.gameDate })))
+				: [];
+		for (const game of scheduleGames) {
+			const id = String(game.gid || game.gameId || '').trim();
+			const home = game.h || game.homeTeam || {};
+			const away = game.v || game.awayTeam || {};
+			const homeId = String(home.tid || home.teamId || '');
+			const awayId = String(away.tid || away.teamId || '');
+			const rawDate = game.gdte || game.gameDateUTC || game.gameDateTimeUTC || game.gameDateEst || game._scheduleDate || '';
+			const date = String(rawDate).slice(0, 10);
+			if (!id || !date || !homeId || !awayId) continue;
+			const statusCode = Number(game.gameStatus ?? game.st);
+			const statusText = String(game.gameStatusText ?? game.stt ?? '').toLowerCase();
+			const isFinal = statusCode === 3 || /final/.test(statusText);
+			const postponedFlag = String(game.postponedStatus ?? '').toUpperCase() === 'Y';
+			for (const [teamId, sourceTeam] of [[homeId, home], [awayId, away]]) {
+				if (!catalogTeams.has(teamId)) {
+					const name = BaseNormalizer.cleanString(sourceTeam.tn || sourceTeam.teamName || sourceTeam.tc || teamId);
+					catalogTeams.set(teamId, { id: teamId, canonical_name: name, country_code: 'US', primary_domestic_league_id: 'wnba' });
+				}
+			}
+			if (!catalogCompetitions.length) catalogCompetitions.push({ id: 'wnba', name: "Women's National Basketball Association", type: 'league' });
+			const prior = catalog.get(id);
+			catalog.set(id, {
+				id, competition_id: 'wnba', season_id: `WNBA${year}`, game_date: date,
+				home_team_id: homeId, away_team_id: awayId,
+				home_score: prior?.home_score ?? (isFinal && Number.isFinite(Number(home.score ?? home.s)) ? Number(home.score ?? home.s) : null),
+				away_score: prior?.away_score ?? (isFinal && Number.isFinite(Number(away.score ?? away.s)) ? Number(away.score ?? away.s) : null),
+				game_state: isFinal ? 'final' : postponedFlag ? 'postponed' : /cancel/.test(statusText) ? 'cancelled' : 'scheduled',
+				scheduled_start: game.gameDateTimeUTC || game.gameDateUTC || null,
+			});
+		}
+		result.games = [...catalog.values()].sort((a, b) => a.game_date.localeCompare(b.game_date) || a.id.localeCompare(b.id));
+		result.competitions = catalogCompetitions;
+		result.catalog_teams = [...catalogTeams.values()];
+	}
 	if (league.toLowerCase() === 'nbl' || league.toLowerCase().startsWith('nbl')) {
+		const schedule = nblSchedule;
+		const scheduleRows = Array.isArray(schedule?.data) ? schedule.data : Array.isArray(schedule) ? schedule : [];
+		const includedMatches = new Map();
+		for (const match of scheduleRows) {
+			const matchType = String(match?.match_type ?? '').toLowerCase();
+			const seasonType = String(match?.season?.season_type ?? match?.season_type ?? '').toLowerCase();
+			const isInSeasonTournament = seasonType === 'in_season';
+			const isRegularOrPostseason = ['regular', 'regular_season', 'postseason', 'playoffs', 'finals'].includes(matchType) || ['regular', 'postseason', 'playoffs', 'finals'].includes(seasonType);
+			if (!match?.id || (!isRegularOrPostseason && !isInSeasonTournament)) continue;
+			const home = match.home_team || {};
+			const away = match.away_team || {};
+			const resolveScheduleTeam = (source) => {
+				const name = BaseNormalizer.cleanString(source?.name || source?.external_team_name || '');
+				const canonicalId = nblMappings[name.toUpperCase()] || name.toLowerCase().replace(/[^a-z0-9\s-]/g, '').trim().replace(/\s+/g, '-');
+				const team = { id: canonicalId, canonical_name: name || canonicalId, country_code: 'AU', primary_domestic_league_id: 'nbl', abbreviation: String(source?.team_code || '') || null };
+				catalogTeams.set(canonicalId, team);
+				for (const alias of [name, source?.team_code, source?.id, source?.external_id, source?.external_team_name]) {
+					if (alias !== undefined && alias !== null && String(alias).trim()) catalogAliases.set(String(alias).trim(), { alias: String(alias).trim(), team_id: canonicalId });
+				}
+				for (const key of [source?.external_id, source?.id]) if (key !== undefined && key !== null) nblScheduleTeams.set(String(key), source);
+				if (name) nblTeamNames.set(name.toUpperCase(), canonicalId);
+				return canonicalId;
+			};
+			const homeId = resolveScheduleTeam(home);
+			const awayId = resolveScheduleTeam(away);
+			const rawDate = match.start_time_datetime || match.start_time || match.startTime || '';
+			const gameDate = String(rawDate).slice(0, 10);
+			if (!gameDate) continue;
+			const scheduledStart = nblLocalStartToUtc(rawDate, match.venue?.timezone);
+			const id = `O${year}_${match.id}`;
+			const status = String(match.match_status ?? match.matchStatus ?? match.status ?? '').toLowerCase();
+			const isFinal = /^(complete|completed|final|finalized|closed)$/.test(status);
+			const homeScore = match.home_score;
+			const awayScore = match.away_score;
+			const eventName = isInSeasonTournament
+				? String(match.season?.name || match.season?.season_name || match.event_name || 'NBL Blitz')
+				: null;
+			includedMatches.set(id, {
+				id, competition_id: 'nbl', season_id: String(year), game_date: gameDate,
+				home_team_id: homeId, away_team_id: awayId,
+				scheduled_start: scheduledStart,
+				home_score: isFinal && homeScore !== null && homeScore !== undefined && homeScore !== '' && Number.isFinite(Number(homeScore)) ? Number(homeScore) : null,
+				away_score: isFinal && awayScore !== null && awayScore !== undefined && awayScore !== '' && Number.isFinite(Number(awayScore)) ? Number(awayScore) : null,
+				event_type: isInSeasonTournament ? 'in_season_tournament' : 'league_game',
+				event_name: eventName, is_special_event: isInSeasonTournament ? 1 : 0,
+				game_state: isFinal ? 'final' : /postponed/.test(status) ? 'postponed' : /cancel/.test(status) ? 'cancelled' : 'scheduled',
+			});
+		}
+		if (includedMatches.size > 0) {
+			catalogCompetitions.push({ id: 'nbl', name: 'National Basketball League', type: 'league' });
+			const includedGameIds = new Set(includedMatches.keys());
+			for (let index = allTeams.length - 1; index >= 0; index--) {
+				const stat = allTeams[index];
+				const sourceId = String(stat.game_id || '').replace(/^O\d{4}_/, '');
+				const canonicalGameId = `O${year}_${sourceId}`;
+				if (!includedGameIds.has(canonicalGameId)) {
+					allTeams.splice(index, 1);
+					continue;
+				}
+				stat.game_id = canonicalGameId;
+				const knownTeamId = nblTeamNames.get(String(stat.team_name || '').toUpperCase());
+				if (knownTeamId) stat.team_id = knownTeamId;
+			}
+			for (let index = allPlayers.length - 1; index >= 0; index--) {
+				const stat = allPlayers[index];
+				const sourceId = String(stat.game_id || '').replace(/^O\d{4}_/, '');
+				const canonicalGameId = `O${year}_${sourceId}`;
+				if (!includedGameIds.has(canonicalGameId)) {
+					allPlayers.splice(index, 1);
+					continue;
+				}
+				stat.game_id = canonicalGameId;
+				const knownTeamId = nblTeamNames.get(String(stat.team_id || '').toUpperCase());
+				if (knownTeamId) stat.team_id = knownTeamId;
+			}
+		}
+		if (includedMatches.size === 0) {
+			// Degraded catalog recovery for historical/test runs that have boxscores but no
+			// official schedule cache. These rows are limited to completed raw games.
+			console.warn(`⚠️ NBL official schedule cache is unavailable for ${year}; deriving catalog rows from completed boxscores only.`);
+			for (const gameId of new Set(allTeams.map(team => String(team.game_id)))) {
+				const gameTeams = allTeams.filter(team => String(team.game_id) === gameId);
+				if (gameTeams.length !== 2) continue;
+				let rawGame;
+				try {
+					rawGame = JSON.parse(await fs.readFile(path.join(rawDir, `${gameId}.json`), 'utf8'));
+				} catch {
+					continue;
+				}
+				const gameDate = String(rawGame.gameDate || rawGame.gameDateTimeUTC || '').slice(0, 10);
+				if (!gameDate) continue;
+				const canonicalGameId = gameId.startsWith(`O${year}_`) ? gameId : `O${year}_${gameId.replace(/^.*_/, '')}`;
+				for (const player of allPlayers) {
+					if (String(player.game_id) === gameId) player.game_id = canonicalGameId;
+				}
+				for (const team of gameTeams) {
+					const teamId = String(team.team_id);
+					catalogTeams.set(teamId, { id: teamId, canonical_name: team.team_name, country_code: 'AU', primary_domestic_league_id: 'nbl' });
+					for (const alias of [team.team_name, team.team_abbreviation]) {
+						if (alias) catalogAliases.set(String(alias), { alias: String(alias), team_id: teamId });
+					}
+					team.game_id = canonicalGameId;
+				}
+				const resolveFallbackTeam = (name) => nblMappings[String(name || '').toUpperCase()] || String(name || '').toLowerCase().replace(/[^a-z0-9\s-]/g, '').trim().replace(/\s+/g, '-');
+				const homeId = resolveFallbackTeam(rawGame.homeTeam?.teamName || gameTeams[0].team_name);
+				const awayId = resolveFallbackTeam(rawGame.awayTeam?.teamName || gameTeams[1].team_name);
+				const status = String(rawGame.status || rawGame.gameStatus || '').toLowerCase();
+				const hasScore = Number.isFinite(Number(rawGame.homeTeam?.score)) && Number.isFinite(Number(rawGame.awayTeam?.score));
+				includedMatches.set(canonicalGameId, {
+					id: canonicalGameId, competition_id: 'nbl', season_id: String(year), game_date: gameDate,
+					home_team_id: homeId, away_team_id: awayId,
+					home_score: /final|complete|closed/.test(status) || hasScore ? Number(rawGame.homeTeam.score) : null,
+					away_score: /final|complete|closed/.test(status) || hasScore ? Number(rawGame.awayTeam.score) : null,
+					event_type: 'league_game', event_name: null, is_special_event: 0,
+					game_state: /final|complete|closed/.test(status) || hasScore ? 'final' : 'scheduled',
+				});
+			}
+			if (includedMatches.size > 0) catalogCompetitions.push({ id: 'nbl', name: 'National Basketball League', type: 'league' });
+		}
+		for (const player of allPlayers) {
+			if (!player.player_id) continue;
+			catalogPlayers.set(String(player.player_id), {
+				id: String(player.player_id), canonical_name: String(player.player_name || player.player_id),
+				normalized_name: String(player.normalized_name || BaseNormalizer.normalizeName(player.player_name || player.player_id)),
+			});
+		}
+		catalogGames.push(...includedMatches.values());
 		result.competitions = catalogCompetitions;
 		result.catalog_teams = [...catalogTeams.values()];
 		result.team_aliases = [...catalogAliases.values()];
@@ -1715,7 +1983,7 @@ export async function transformStage(league, year, options = {}) {
 	}
 
 	// Cache the transformed data to disk
-	const cacheDir = path.resolve('data/transformed', league, String(year));
+	const cacheDir = path.resolve(outputDirectory, league, String(year));
 	await fs.mkdir(cacheDir, { recursive: true });
 	const cachePath = path.join(cacheDir, 'transformed.json');
 	await fs.writeFile(cachePath, JSON.stringify(result, null, 2), 'utf8');
@@ -1724,4 +1992,27 @@ export async function transformStage(league, year, options = {}) {
 	console.log(`✅ Stage 2 [TRANSFORM] complete. Produced ${allPlayers.length} player rows and ${allTeams.length} team rows.\n`);
 
 	return result;
+}
+
+/** Convert a provider-local wall time to an unambiguous UTC instant using its venue timezone. */
+function nblLocalStartToUtc(value, timeZone) {
+	if (!timeZone || typeof value !== 'string') return null;
+	const match = value.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/);
+	if (!match) return null;
+	const target = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5]), Number(match[6] || 0));
+	let utc = target;
+	const formatter = new Intl.DateTimeFormat('en-CA', {
+		timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+		hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+	});
+	try {
+		for (let attempt = 0; attempt < 3; attempt++) {
+			const fields = Object.fromEntries(formatter.formatToParts(new Date(utc)).map(part => [part.type, part.value]));
+			const represented = Date.UTC(Number(fields.year), Number(fields.month) - 1, Number(fields.day), Number(fields.hour), Number(fields.minute), Number(fields.second));
+			utc -= represented - utc - (target - utc);
+		}
+		return new Date(utc).toISOString();
+	} catch {
+		return null;
+	}
 }

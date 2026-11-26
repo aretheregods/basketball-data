@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs/promises';
+import os from 'node:os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { HTTPClient, validateSchema } from '#utils';
 import { NBAScraper } from '../src/scrapers/nba/nba.mjs';
 import { transformStage } from '../src/stages/2-transform.mjs';
 import { loadStage, initDatabase } from '../src/stages/3-load.mjs';
+import { syncStage } from '../src/stages/4-sync.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -442,20 +444,29 @@ test.describe('NBAScraper & Pipeline Integration', () => {
 	test('Full Transform & Load Integration for NBA', async () => {
 		const testYear = '1985'; // Custom year to keep SQL staging isolated
 		const rawDir = path.resolve('data/raw/nba', testYear);
-		const transformedDir = path.resolve('data/transformed/nba', testYear);
 		const schedulePath = path.resolve('data/raw/nba', `schedule_${testYear}.json`);
+		const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'nba-etl-catalog-'));
+		const databaseDirectory = path.join(tempRoot, 'sqlite');
+		const tempDirectory = path.join(tempRoot, 'delta');
+		const outputDirectory = path.join(tempRoot, 'transformed');
 
 		try {
 			await fs.mkdir(rawDir, { recursive: true });
 			await fs.writeFile(path.join(rawDir, '0022300001.json'), JSON.stringify(mockNBANextData.props.pageProps.game), 'utf8');
-			await fs.writeFile(schedulePath, JSON.stringify({ lscd: [{ mscd: { g: [{ gid: '0022300001', gcode: '20231024/LALBOS', v: { ta: 'LAL' }, h: { ta: 'BOS' }, gdte: '2023-10-24', h: { tid: 1610612738, ta: 'BOS', s: '108' }, v: { tid: 1610612747, ta: 'LAL', s: '103' } }] } }] }), 'utf8');
+			await fs.writeFile(schedulePath, JSON.stringify({ lscd: [{ mscd: { g: [
+				{ gid: '0022300001', gcode: '20231024/LALBOS', gdte: '2023-10-24', h: { tid: 1610612738, ta: 'BOS', s: '108' }, v: { tid: 1610612747, ta: 'LAL', s: '103' } },
+				{ gid: '0022300002', gcode: '20231025/LALBOS', gdte: '2023-10-25', h: { tid: 1610612738, ta: 'BOS' }, v: { tid: 1610612747, ta: 'LAL' } },
+			] } }] }), 'utf8');
 
 			// 1. Run Transform Stage
-			const transformed = await transformStage('nba', testYear);
+			const transformed = await transformStage('nba', testYear, { outputDirectory });
 			assert.equal(transformed.players.length, 2);
 			assert.equal(transformed.teams.length, 2);
-			assert.equal(transformed.games.length, 1);
+			assert.equal(transformed.games.length, 2);
 			assert.equal(transformed.games[0].game_date, '2023-10-24');
+			assert.equal(transformed.games[1].id, '0022300002');
+			assert.equal(transformed.games[1].home_score, null);
+			assert.equal(transformed.games[1].away_score, null);
 
 			// Check ISO-8601 minutes conversion inside Transform
 			const kdPlayer = transformed.players.find(p => p.player_id === 201142);
@@ -471,9 +482,9 @@ test.describe('NBAScraper & Pipeline Integration', () => {
 			assert.equal(homeTeam.min, "200"); // PT200M converted to 200
 
 			// 2. Run Load Stage (This will verify NBA.sqlite creation and dynamic migrations)
-			await loadStage('nba', testYear, transformed);
+			await loadStage('nba', testYear, transformed, { databaseDirectory });
 
-			const db = await initDatabase('nba');
+			const db = await initDatabase('nba', '', databaseDirectory);
 			try {
 				const playerRows = db.prepare(`SELECT * FROM player_game_stats WHERE league = ? AND season = ? ORDER BY player_id`)
 					.all('nba', testYear);
@@ -486,25 +497,37 @@ test.describe('NBAScraper & Pipeline Integration', () => {
 					.all('nba', testYear);
 				assert.equal(teamRows.length, 2);
 				assert.equal(teamRows[0].team_name, "Boston Celtics");
-				const games = db.prepare(`SELECT * FROM games WHERE season_id = ?`).all(testYear);
-				assert.equal(games.length, 1);
+				const games = db.prepare(`SELECT * FROM games WHERE season_id = ? ORDER BY id`).all(testYear);
+				assert.equal(games.length, 2);
 				assert.equal(games[0].competition_id, 'nba');
 				assert.equal(games[0].home_team_id, '1610612738');
 				assert.equal(games[0].away_team_id, '1610612747');
 				assert.equal(games[0].home_score, 108);
 				assert.equal(games[0].away_score, 103);
+				assert.equal(games[1].id, '0022300002');
+				assert.equal(games[1].home_score, null);
+				assert.equal(games[1].away_score, null);
 				assert.equal(db.prepare('SELECT COUNT(*) AS count FROM competitions WHERE id = ?').get('nba').count, 1);
 				assert.equal(db.prepare('SELECT COUNT(*) AS count FROM teams WHERE id IN (?, ?)').get('1610612738', '1610612747').count, 2);
 			} finally {
 				db.close();
 			}
 
+			await syncStage('nba', testYear, {
+				databaseName: 'isolated-test-nba', databaseDirectory, tempDirectory,
+			});
+			const deltaFiles = await fs.readdir(tempDirectory);
+			assert.equal(deltaFiles.length, 2);
+			const sqlFile = deltaFiles.find((file) => file.endsWith('.sql'));
+			assert.ok(deltaFiles.some((file) => file.endsWith('.manifest.json')));
+			const deltaSql = await fs.readFile(path.join(tempDirectory, sqlFile), 'utf8');
+			assert.match(deltaSql, /INSERT INTO games .*0022300002/s);
+
 		} finally {
-			// Cleanup generated raw and transformed paths
+			// Cleanup generated raw paths; transformed output and SQLite stay isolated under tempRoot.
 			await fs.rm(rawDir, { recursive: true, force: true });
-			await fs.rm(transformedDir, { recursive: true, force: true });
 			await fs.rm(schedulePath, { force: true });
-			await fs.rm(path.resolve('data/SQL/NBA.sqlite'), { force: true });
+			await fs.rm(tempRoot, { recursive: true, force: true });
 		}
 	});
 });

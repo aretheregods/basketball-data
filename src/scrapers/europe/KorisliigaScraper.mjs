@@ -263,9 +263,25 @@ export class KorisliigaScraper extends HTTPClient {
 			});
 		};
 
-		// In Pena API, teamsList[0] is typically home team (team_a) and [1] away (team_b)
-		const homeRawTeam = teamsList[0];
-		const awayRawTeam = teamsList[1];
+		// The box-score teams[] order is not stable. Match its public team IDs to
+		// the schedule's team_a/team_b identities, which are the catalog sides.
+		// Venue-city audits of the official 2026-27 schedule independently agree
+		// with team_a for every fixture with a participant-city match (160/204).
+		const teamAId = String(gameData?.team_a_public_id || '');
+		const teamBId = String(gameData?.team_b_public_id || '');
+		let homeRawTeam = teamAId ? teamsList.find(team => String(team.team_public_id || '') === teamAId) : undefined;
+		let awayRawTeam = teamBId ? teamsList.find(team => String(team.team_public_id || '') === teamBId) : undefined;
+
+		// Older direct callers may not provide schedule metadata. Keep the legacy
+		// order fallback only for those callers; when metadata exists, fail closed
+		// rather than silently assigning reversed or unrelated sides.
+		if (!gameData) {
+			homeRawTeam = teamsList[0];
+			awayRawTeam = teamsList[1];
+		}
+		if (!homeRawTeam || !awayRawTeam || homeRawTeam === awayRawTeam) {
+			throw new Error(`Could not bind Korisliiga box-score teams to official schedule IDs for ${gameId}`);
+		}
 
 		const homePlayers = mapPlayers(homeRawTeam.players);
 		const awayPlayers = mapPlayers(awayRawTeam.players);

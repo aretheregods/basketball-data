@@ -1,6 +1,6 @@
 import fs from 'fs/promises';
 import path from 'path';
-import { HTTPClient } from '#utils';
+import { CbaEncryptedApiClient } from './CbaEncryptedApiClient.mjs';
 import { CbaHarvester } from './harvesters/CbaHarvester.mjs';
 import { CbaClubCupClient } from './CbaClubCupClient.mjs';
 import { parseCbaGame, createUnplayedSkeleton } from './parsers/CbaParser.mjs';
@@ -102,7 +102,7 @@ function mockPlayer(spec) {
  * `request()` returns the unified box score shape shared by all leagues, so the raw cache
  * written by the extract stage already holds normalized data.
  */
-export class CbaScraper extends HTTPClient {
+export class CbaScraper extends CbaEncryptedApiClient {
 	/**
 	 * @constructor
 	 * @param {Object} [options={}] - Scraper options

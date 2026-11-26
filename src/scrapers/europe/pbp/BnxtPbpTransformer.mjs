@@ -274,6 +274,9 @@ function buildStintsFromEvents(gameId, competitionId, events) {
  */
 export function transformBnxtPbp(gameId, rawPayload) {
 	if (!rawPayload) return { events: [], stints: [] };
+	// Period score summaries are not play-by-play. Keep their raw payload archived,
+	// but don't manufacture event rows or lineup stints from quarter totals.
+	if (rawPayload.source === 'period_scores') return { events: [], stints: [] };
 
 	const cleanGameId = String(gameId || '').trim();
 	const seasonYear = rawPayload.seasonYear || '2024';

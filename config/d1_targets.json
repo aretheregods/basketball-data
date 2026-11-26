@@ -1,0 +1,15 @@
+{
+  "fallback": "likelyhigh_db",
+  "targets": {
+    "nba": "sports-data-nba",
+    "wnba": "sports-data-wnba",
+    "nbl": "sports-data-nbl",
+    "bleague": "sports-data-bleague",
+    "cba": "sports-data-cba",
+    "euroleague": "sports-data-euroleague",
+    "eurocup": "sports-data-eurocup",
+    "bnxt": "sports-data-bnxt",
+    "finnish_korsiliiga": "sports-data-finnish-korisliiga",
+    "korisliiga": "sports-data-finnish-korisliiga"
+  }
+}

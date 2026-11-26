@@ -1,4 +1,6 @@
-import { HTTPClient } from '#utils';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { CbaEncryptedApiClient } from '../CbaEncryptedApiClient.mjs';
 import { CbaClubCupClient } from '../CbaClubCupClient.mjs';
 
 /**
@@ -49,7 +51,7 @@ const COLLECTED_MATCH_TYPES = new Set([1, 2]);
  * to the parent scraper as `gameIndex` so box score requests resolve team names/IDs/scores and
  * play status without any extra API round-trips.
  */
-export class CbaHarvester extends HTTPClient {
+export class CbaHarvester extends CbaEncryptedApiClient {
 	/**
 	 * @constructor
 	 * @param {Object} [scraperInstance] - Parent scraper instance
@@ -92,19 +94,20 @@ export class CbaHarvester extends HTTPClient {
 
 	/**
 	 * @description Parses one raw day-feed game record into a structured schedule entry.
-	 * Regular-season and playoff games plus official Club Cup matchTypeId 62 enter the harvest.
+	 * Regular-season and playoff games plus records from the dedicated Club Cup endpoint enter the harvest.
 	 * @param {any} raw - Raw game record from `/schedules/day`
 	 * @param {string|number} seasonYear - Season start year used to build the unified slug
+	 * @param {{sourceCompetition?: 'cba'|'cba_club_cup'}} [options] - Known competition for a dedicated source endpoint
 	 * @returns {CbaScheduleGame|null} Parsed game, or null when the record is not an in-scope game
 	 */
-	parseScheduleGame(raw, seasonYear) {
+	parseScheduleGame(raw, seasonYear, options = {}) {
 		if (!raw || typeof raw !== 'object') {
 			return null;
 		}
 		const typeText = [raw.competitionName, raw.competition_name, raw.competition, raw.matchTypeName, raw.match_type_name, raw.matchType, raw.scheduleTypeName, raw.groupName, raw.gameTypeName, raw.game_type_name, raw.tournamentName, raw.tournament_name, raw.eventName, raw.event_name, raw.matchName, raw.match_name, raw.seriesName, raw.roundName, raw.round_name, raw.roundDesc, raw.round_desc, raw.title, raw.name]
 			.filter(value => value !== null && value !== undefined).join(' ');
 		const scheduleDate = String(raw.scheduleTime ?? '').slice(0, 10);
-		const isClubCup = Number(raw.matchTypeId) === 62 || /俱乐部杯|club\s*cup/i.test(typeText);
+		const isClubCup = options.sourceCompetition === 'cba_club_cup' || Number(raw.matchTypeId) === 62 || /俱乐部杯|club\s*cup/i.test(typeText);
 		if (!COLLECTED_MATCH_TYPES.has(Number(raw.matchTypeId)) && !isClubCup) {
 			return null;
 		}
@@ -188,6 +191,8 @@ export class CbaHarvester extends HTTPClient {
 
 		/** @type {Map<string, CbaScheduleGame>} */
 		const discovered = new Map();
+		const sourceResponses = [];
+		const sourceFailures = [];
 		let requestCount = 0;
 
 		for (const { year: calendarYear, month } of months) {
@@ -197,12 +202,14 @@ export class CbaHarvester extends HTTPClient {
 			try {
 				const monthRows = await this.request(this.buildMonthUrl(calendarYear, month), {}, 1, 500);
 				requestCount += 1;
+				sourceResponses.push({ provider: 'cbaleague', endpoint: 'month', year: calendarYear, month, sourceRows: Array.isArray(monthRows) ? monthRows.length : 0 });
 				days = (Array.isArray(monthRows) ? monthRows : [])
 					.filter(row => row && row.scheduleNum)
 					.map(row => String(row.scheduleTime ?? '').slice(0, 10))
 					.filter(day => /^\d{4}-\d{2}-\d{2}$/.test(day));
 			} catch (error) {
 				console.warn(`⚠️ [CbaHarvester] Month schedule fetch failed for ${month}/${calendarYear}: ${error.message}`);
+				sourceFailures.push({ provider: 'cbaleague', endpoint: 'month', year: calendarYear, month, error: error.message });
 			}
 			days = [...new Set(days)].sort();
 
@@ -210,6 +217,7 @@ export class CbaHarvester extends HTTPClient {
 				try {
 					const dayGames = await this.request(this.buildDayUrl(day), {}, 1, 500);
 					requestCount += 1;
+					sourceResponses.push({ provider: 'cbaleague', endpoint: 'day', date: day, sourceRows: Array.isArray(dayGames) ? dayGames.length : 0 });
 					for (const raw of Array.isArray(dayGames) ? dayGames : []) {
 						const game = this.parseScheduleGame(raw, seasonStart);
 						if (!game || discovered.has(game.scheduleId)) {
@@ -219,6 +227,7 @@ export class CbaHarvester extends HTTPClient {
 					}
 				} catch (error) {
 					console.warn(`⚠️ [CbaHarvester] Day schedule fetch failed for ${day}: ${error.message}`);
+					sourceFailures.push({ provider: 'cbaleague', endpoint: 'day', date: day, error: error.message });
 				}
 
 				// Gentle pacing keeps the official data-server unperturbed.
@@ -227,12 +236,14 @@ export class CbaHarvester extends HTTPClient {
 				}
 			}
 
-			// The Club Cup is served from a separate API host and uses matchTypeId 62.
+			// The Club Cup is served from a separate API host; its current feed uses matchTypeId 14,
+			// while the main schedule can identify Cup games with matchTypeId 62.
 			// Its month feed includes zero-game dates, so only days with a positive count
 			// need to be walked.
 			try {
 				const monthRows = await this.clubCupClient.request(this.buildMonthUrl(calendarYear, month), {}, 1, 500);
 				requestCount += 1;
+				sourceResponses.push({ provider: 'cbaleague-club-cup', endpoint: 'month', year: calendarYear, month, sourceRows: Array.isArray(monthRows) ? monthRows.length : 0 });
 				const cupDays = [...new Set((Array.isArray(monthRows) ? monthRows : [])
 					.filter(row => Number(row?.scheduleNum) > 0)
 					.map(row => String(row.scheduleTime ?? '').slice(0, 10))
@@ -241,19 +252,22 @@ export class CbaHarvester extends HTTPClient {
 					try {
 						const dayGames = await this.clubCupClient.request(this.buildDayUrl(day), {}, 1, 500);
 						requestCount += 1;
+						sourceResponses.push({ provider: 'cbaleague-club-cup', endpoint: 'day', date: day, sourceRows: Array.isArray(dayGames) ? dayGames.length : 0 });
 						for (const raw of Array.isArray(dayGames) ? dayGames : []) {
-							const game = this.parseScheduleGame(raw, seasonStart);
+							const game = this.parseScheduleGame(raw, seasonStart, { sourceCompetition: 'cba_club_cup' });
 							if (game && game.competitionId === 'cba_club_cup' && !discovered.has(game.scheduleId)) {
 								discovered.set(game.scheduleId, game);
 							}
 						}
 					} catch (error) {
 						console.warn(`⚠️ [CbaHarvester] Club Cup day schedule fetch failed for ${day}: ${error.message}`);
+						sourceFailures.push({ provider: 'cbaleague-club-cup', endpoint: 'day', date: day, error: error.message });
 					}
 					if (this.requestDelayMs > 0) await new Promise(resolve => setTimeout(resolve, this.requestDelayMs));
 				}
 			} catch (error) {
 				console.warn(`⚠️ [CbaHarvester] Club Cup month schedule fetch failed for ${month}/${calendarYear}: ${error.message}`);
+				sourceFailures.push({ provider: 'cbaleague-club-cup', endpoint: 'month', year: calendarYear, month, error: error.message });
 			}
 
 			console.log(`📅 [CbaHarvester] Scanned ${month}/${calendarYear}: ${discovered.size} unique CBA games discovered so far.`);
@@ -269,8 +283,12 @@ export class CbaHarvester extends HTTPClient {
 				this.unplayedGameIds.add(game.scheduleId);
 			}
 		}
+		if (sourceFailures.length > 0) {
+			throw new Error(`[CbaHarvester] Schedule snapshot is incomplete: ${sourceFailures.length} official source request(s) failed. ${JSON.stringify(sourceFailures)}`);
+		}
 
 		this.gameIndex = discovered;
+		await this.saveScheduleSnapshot([...discovered.values()], seasonStart, new Date().toISOString(), sourceResponses);
 		if (this.scraper) {
 			this.scraper.unplayedGameIds = this.unplayedGameIds;
 			this.scraper.gameIndex = discovered;
@@ -283,6 +301,23 @@ export class CbaHarvester extends HTTPClient {
 
 		console.log(`✅ [CbaHarvester] Harvested ${slugs.length} CBA game slugs for season ${seasonStart} (${this.unplayedGameIds.size} still unplayed, ${requestCount} schedule requests).`);
 		return slugs;
+	}
+
+	/** Persist a dated raw snapshot of official schedule metadata for reproducible transforms. */
+	async saveScheduleSnapshot(games, seasonStart, capturedAt = new Date().toISOString(), sourceResponses = []) {
+		const directory = path.resolve('data/raw/cba/schedule', String(seasonStart));
+		await fs.mkdir(directory, { recursive: true });
+		const safeTimestamp = capturedAt.replaceAll(':', '-').replaceAll('.', '-');
+		const filePath = path.join(directory, `official_${safeTimestamp}.json`);
+		const snapshot = {
+			provider: 'cbaleague.com',
+			seasonStart: Number(seasonStart),
+			capturedAt,
+			games,
+			sourceResponses,
+		};
+		await fs.writeFile(filePath, JSON.stringify(snapshot, null, 2), 'utf8');
+		return filePath;
 	}
 }
 

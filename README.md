@@ -51,9 +51,12 @@ node run.js --league=southamerica --competitions=all --years=2024
 | `--league` | `--league=nba,europe` | `wnba` | Comma-separated target leagues (`nba`, `wnba`, `europe`, `mexico`, `canada`, `puertorico`, `southamerica`, `nbl`, `asia`, `bleague`, `cba`). |
 | `--competitions` | `--competitions=easl,kbl` | `euroleague` (Europe), `bcla` (South America), `bcl_asia` (Asia) | Comma-separated list or `all` for sub-competitions within Europe, South America, or Asia. (`bleague` and `cba` are standalone leagues; use `--league=bleague` / `--league=cba`.) |
 | `--years` | `--years=2024,2025` | Current Year | Comma-separated list of target season years. |
-| `--step` | `--step=extract,transform` | `extract,transform,load,sync` | Comma-separated pipeline stages (`extract`, `transform`, `load`, `sync`, `audit`). |
-| `--database` | `--database=my_d1_db` | `likelyhigh_db` | Cloudflare D1 production database binding name for `sync`. |
-| `--dryRun` / `--dry-run` | `--dryRun=true` | `false` | Generates local SQL delta files without invoking Wrangler remote execution. |
+| `--step` | `--step=extract,transform` | `extract,transform,load,sync` | Comma-separated pipeline stages (`extract`, `transform`, `load`, `sync`, `audit`). Stage 4 is artifact-only unless a target mode is explicit. |
+| `--database` | `--database=my_d1_db` | Registry target | Optional D1 name override for Stage 4. Prefer the registered league target. |
+| `--local` | `--local=true` | `false` | Explicitly applies the generated SQL to the registered Worker config's local D1. Leaves ETL rows eligible for a later remote sync. |
+| `--remote` | `--remote=true` | `false` | Explicitly invokes Wrangler against the configured remote D1. Remote execution is never the default. |
+| `--config` | `--config=cloudflare/services/nba/wrangler.jsonc` | Registry Worker config | Optional Wrangler config override, relative to monorepo root. |
+| `--dryRun` / `--dry-run` | `--dry-run=true` | `true` | Backward-compatible artifact-only mode. Without `--local=true` or `--remote=true`, Stage 4 writes retained SQL and manifest files and does not apply them. |
 | `--boxscore-type` / `--type` | `--type=pbp` | `traditional` | Boxscore type (`traditional`, `advanced`, `pbp`). |
 | `--game` / `--games` | `--game=0022400123` | None | Filters extraction and processing to specific game IDs or slug substrings. |
 
@@ -63,7 +66,7 @@ node run.js --league=southamerica --competitions=all --years=2024
 
 To avoid native C++ compilation issues and GLIBC version mismatches, the project uses a custom, zero-dependency migrations engine powered by Node.js's built-in `node:sqlite` (`DatabaseSync`) module.
 
-SQLite database files are stored per league or continent in `data/SQL/` (e.g. `NBA.sqlite`, `WNBA.sqlite`, `EUROPE.sqlite`, `MEXICO.sqlite`, `CANADA.sqlite`, `PUERTORICO.sqlite`, `SOUTHAMERICA.sqlite`, `NBL.sqlite`, `ASIA.sqlite`, `BLEAGUE.sqlite`, `CBA.sqlite`).
+SQLite staging files are stored per service/league in `data/SQL/` (for example `NBA.sqlite`, `WNBA.sqlite`, `EUROLEAGUE.sqlite`, `EUROCUP.sqlite`, `MEXICO.sqlite`, `CANADA.sqlite`, `PUERTORICO.sqlite`, `SOUTHAMERICA.sqlite`, `NBL.sqlite`, `ASIA.sqlite`, `BLEAGUE.sqlite`, and `CBA.sqlite`). Europe shares an ETL runner and raw-data area, but each registered competition has its own SQLite database. `EUROPE.sqlite` is a legacy aggregate artifact only; do not use it for current ETL or API delivery.
 
 ### Running Migrations Manually via CLI
 
