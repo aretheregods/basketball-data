@@ -26,6 +26,17 @@ The ETL pipeline supports box scores, play-by-play (PBP) events, and advanced st
 
 All ETL operations are coordinated through the central CLI runner `run.js`.
 
+### Source Capture Integrity
+
+Raw source captures are intentionally excluded from Git. Before using a capture bundle for a reproducible ETL run, generate its deterministic SHA-256 manifest outside the capture directory and verify the bundle after acquisition:
+
+```bash
+node scripts/source_capture_manifest.mjs create --root data/raw --output /secure/capture-bundle/manifest.json
+node scripts/source_capture_manifest.mjs verify --root data/raw --manifest /secure/capture-bundle/manifest.json
+```
+
+The verifier checks the exact file set, byte sizes, and SHA-256 values; symlinks and unsupported filesystem entries are rejected. Keep the manifest and raw bundle in immutable, access-controlled artifact storage, and record the bundle ID and manifest digest with the ETL acceptance run. Do not place the manifest inside the directory it inventories.
+
 ### Running the Full Pipeline
 
 Execute all pipeline stages (`extract` -> `transform` -> `load` -> `sync`) for target leagues and season years:
