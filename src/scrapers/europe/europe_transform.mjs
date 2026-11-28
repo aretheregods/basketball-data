@@ -7,6 +7,27 @@ function normalizeScheduleTeamName(value) {
 	return String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
+/**
+ * @description Converts an official Korisliiga display name to a stable catalog slug.
+ * @param {unknown} value - Official English or Finnish team name.
+ * @returns {string} Canonical lowercase slug.
+ */
+function normalizeKorisliigaTeamId(value) {
+	return String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+		.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+
+/**
+ * @description Normalizes known basket.fi box-score name variants before schedule matching.
+ * @param {unknown} value - Raw box-score team name.
+ * @returns {string} Normalized canonical comparison key.
+ */
+function normalizeKorisliigaBoxScoreName(value) {
+	const key = normalizeScheduleTeamName(value);
+	const knownProviderVariants = { tampereenpyrint: 'tampereenpyrinto', kipinbasket: 'kipinabasket' };
+	return knownProviderVariants[key] || key;
+}
+
 /** @param {unknown} value @returns {string} */
 function helsinkiLocalDate(value) {
 	const date = new Date(String(value || ''));
@@ -27,6 +48,7 @@ function helsinkiLocalDate(value) {
  * @returns {Promise<Object>} Mapped collection containing players, teams, and referential data
  */
 export async function transformEurope(rawDir, year, options = {}) {
+	const verifiedFinalGameIds = new Set((options.verifiedFinalGameIds || []).map(String));
 	const requestedCompetitions = options.competitions
 		? new Set((Array.isArray(options.competitions) ? options.competitions : String(options.competitions).split(','))
 			.map(value => String(value).trim().toLowerCase()).filter(Boolean))
@@ -60,11 +82,21 @@ export async function transformEurope(rawDir, year, options = {}) {
 	const gamesMap = new Map();
 	const korisliigaScheduleByGameId = new Map();
 	const korisliigaTeamRegistryById = new Map();
+	const korisliigaTeamRegistryByCanonicalId = new Map();
+	const korisliigaCanonicalTeamIdByName = new Map();
 	for (const schedule of schedules) {
 		if (String(schedule?.competitionId || '').toLowerCase() !== 'korisliiga') continue;
 		for (const team of Array.isArray(schedule?.teams) ? schedule.teams : []) {
 			const publicId = String(team?.public_id || '').trim();
-			if (publicId) korisliigaTeamRegistryById.set(publicId, team);
+			if (!publicId) continue;
+			const canonicalName = String(team?.name_en || team?.name_fi || publicId).trim();
+			const canonicalId = normalizeKorisliigaTeamId(canonicalName) || publicId;
+			korisliigaTeamRegistryById.set(publicId, { ...team, canonical_name: canonicalName, canonical_id: canonicalId });
+			korisliigaTeamRegistryByCanonicalId.set(canonicalId, { ...team, canonical_name: canonicalName, canonical_id: canonicalId });
+			for (const name of [team?.name_en, team?.name_fi]) {
+				const key = normalizeScheduleTeamName(name);
+				if (key) korisliigaCanonicalTeamIdByName.set(key, canonicalId);
+			}
 		}
 		const rows = Array.isArray(schedule?.games) ? schedule.games : Array.isArray(schedule?.data) ? schedule.data : [];
 		for (const fixture of rows) {
@@ -84,20 +116,29 @@ export async function transformEurope(rawDir, year, options = {}) {
 			}
 
 			const { gameId, competitionId, seasonId, gameDate } = raw;
+			const isNullableStatLeague = ['bnxt', 'korisliiga', 'euroleague', 'eurocup'].includes(String(competitionId || '').toLowerCase());
 			let { homeTeam, awayTeam } = raw;
 			if (requestedCompetitions && !requestedCompetitions.has(String(competitionId || '').toLowerCase())) continue;
 
 			// Rebind cached Korisliiga box scores to official schedule team_a/team_b.
+			// FIBA scoresheet convention defines Team A as the home team, or the
+			// first team listed for neutral-court games (Official Basketball Rules,
+			// B.3.1: https://www.fiba.basketball/documents/official-basketball-rules/current.pdf).
+			// The venue-city audit independently corroborates Team A for 160/204
+			// fixtures; the remaining neutral/unknown-venue rows retain the official
+			// Team A/B designation rather than deriving sides from box-score order.
 			// The provider's boxscore.teams order flips; treating index 0 as home
 			// reversed 38 of the 71 cached 2026-27 games.
 			if (String(competitionId || '').toLowerCase() === 'korisliiga') {
 				const publicId = String(gameId).split('_').at(-1) || '';
 				const fixture = korisliigaScheduleByGameId.get(publicId);
 				if (fixture) {
-					const teamA = new Set([fixture.team_a_name_en, fixture.team_a_name_fi].map(normalizeScheduleTeamName).filter(Boolean));
-					const teamB = new Set([fixture.team_b_name_en, fixture.team_b_name_fi].map(normalizeScheduleTeamName).filter(Boolean));
-					const rawHomeKey = normalizeScheduleTeamName(homeTeam?.teamName);
-					const rawAwayKey = normalizeScheduleTeamName(awayTeam?.teamName);
+					const registryA = korisliigaTeamRegistryById.get(String(fixture.team_a_public_id || ''));
+					const registryB = korisliigaTeamRegistryById.get(String(fixture.team_b_public_id || ''));
+					const teamA = new Set([fixture.team_a_name_en, fixture.team_a_name_fi, registryA?.name_en, registryA?.name_fi].map(normalizeScheduleTeamName).filter(Boolean));
+					const teamB = new Set([fixture.team_b_name_en, fixture.team_b_name_fi, registryB?.name_en, registryB?.name_fi].map(normalizeScheduleTeamName).filter(Boolean));
+					const rawHomeKey = normalizeKorisliigaBoxScoreName(homeTeam?.teamName);
+					const rawAwayKey = normalizeKorisliigaBoxScoreName(awayTeam?.teamName);
 					const aSide = teamA.has(rawHomeKey) ? homeTeam : teamA.has(rawAwayKey) ? awayTeam : null;
 					const bSide = teamB.has(rawHomeKey) ? homeTeam : teamB.has(rawAwayKey) ? awayTeam : null;
 					if (!aSide || !bSide || aSide === bSide) {
@@ -105,6 +146,13 @@ export async function transformEurope(rawDir, year, options = {}) {
 					}
 					homeTeam = aSide;
 					awayTeam = bSide;
+					const homeCanonicalId = korisliigaTeamRegistryById.get(String(fixture.team_a_public_id || ''))?.canonical_id;
+					const awayCanonicalId = korisliigaTeamRegistryById.get(String(fixture.team_b_public_id || ''))?.canonical_id;
+					if (!homeCanonicalId || !awayCanonicalId) {
+						throw new Error(`Official schedule team IDs are missing from the Korisliiga registry for ${gameId}`);
+					}
+					korisliigaCanonicalTeamIdByName.set(normalizeScheduleTeamName(homeTeam.teamName), homeCanonicalId);
+					korisliigaCanonicalTeamIdByName.set(normalizeScheduleTeamName(awayTeam.teamName), awayCanonicalId);
 				}
 			}
 
@@ -170,14 +218,11 @@ export async function transformEurope(rawDir, year, options = {}) {
 				return players.reduce((sum, p) => sum + Number(p.statistics?.pts ?? 0), 0);
 			};
 
-			const homePlayerSum = calculatePlayerSum(homeTeam);
-			const awayPlayerSum = calculatePlayerSum(awayTeam);
-
-			if (Number(homeTeam.score ?? 0) === 0 && homePlayerSum > 0) {
-				homeTeam.score = homePlayerSum;
-			}
-			if (Number(awayTeam.score ?? 0) === 0 && awayPlayerSum > 0) {
-				awayTeam.score = awayPlayerSum;
+			if (!isNullableStatLeague) {
+				const homePlayerSum = calculatePlayerSum(homeTeam);
+				const awayPlayerSum = calculatePlayerSum(awayTeam);
+				if (Number(homeTeam.score ?? 0) === 0 && homePlayerSum > 0) homeTeam.score = homePlayerSum;
+				if (Number(awayTeam.score ?? 0) === 0 && awayPlayerSum > 0) awayTeam.score = awayPlayerSum;
 			}
 
 			// Define competition details and type
@@ -212,18 +257,21 @@ export async function transformEurope(rawDir, year, options = {}) {
 			const awayCode = String(awayTeam.teamId || '').trim().toUpperCase();
 			const homeKey = `${String(competitionId).toLowerCase()}|${homeCode}`;
 			const awayKey = `${String(competitionId).toLowerCase()}|${awayCode}`;
-			const resolvedHomeId = (homeCode && teamIdsByCompetitionAndCode.get(homeKey)) || resolver.resolveTeam(homeTeam.teamName);
-			const resolvedAwayId = (awayCode && teamIdsByCompetitionAndCode.get(awayKey)) || resolver.resolveTeam(awayTeam.teamName);
+			const isKorisliiga = String(competitionId || '').toLowerCase() === 'korisliiga';
+			const resolvedHomeId = (isKorisliiga ? korisliigaCanonicalTeamIdByName.get(normalizeScheduleTeamName(homeTeam.teamName)) : null)
+				|| (homeCode && teamIdsByCompetitionAndCode.get(homeKey)) || resolver.resolveTeam(homeTeam.teamName);
+			const resolvedAwayId = (isKorisliiga ? korisliigaCanonicalTeamIdByName.get(normalizeScheduleTeamName(awayTeam.teamName)) : null)
+				|| (awayCode && teamIdsByCompetitionAndCode.get(awayKey)) || resolver.resolveTeam(awayTeam.teamName);
 			if (homeCode && !teamIdsByCompetitionAndCode.has(homeKey)) teamIdsByCompetitionAndCode.set(homeKey, resolvedHomeId);
 			if (awayCode && !teamIdsByCompetitionAndCode.has(awayKey)) teamIdsByCompetitionAndCode.set(awayKey, resolvedAwayId);
 
 			// Populate Teams & Team Aliases Maps
 			teamsMap.set(resolvedHomeId, {
 				id: resolvedHomeId,
-				canonical_name: homeTeam.teamName,
+				canonical_name: korisliigaTeamRegistryByCanonicalId.get(resolvedHomeId)?.canonical_name || homeTeam.teamName,
 				country_code: 'EUR',
 				primary_domestic_league_id: null,
-				abbreviation: homeCode || null,
+				abbreviation: korisliigaTeamRegistryByCanonicalId.get(resolvedHomeId)?.code3_en || homeCode || null,
 			});
 			teamAliasesMap.set(homeTeam.teamName.toUpperCase(), {
 				alias: homeTeam.teamName,
@@ -232,10 +280,10 @@ export async function transformEurope(rawDir, year, options = {}) {
 
 			teamsMap.set(resolvedAwayId, {
 				id: resolvedAwayId,
-				canonical_name: awayTeam.teamName,
+				canonical_name: korisliigaTeamRegistryByCanonicalId.get(resolvedAwayId)?.canonical_name || awayTeam.teamName,
 				country_code: 'EUR',
 				primary_domestic_league_id: null,
-				abbreviation: awayCode || null,
+				abbreviation: korisliigaTeamRegistryByCanonicalId.get(resolvedAwayId)?.code3_en || awayCode || null,
 			});
 			teamAliasesMap.set(awayTeam.teamName.toUpperCase(), {
 				alias: awayTeam.teamName,
@@ -256,15 +304,17 @@ export async function transformEurope(rawDir, year, options = {}) {
 
 			// Helper to process team boxscore
 			const processTeam = (teamObj, resolvedTeamId, opponentId, isHome) => {
+				// BNXT and Korisliiga counts are nullable at the provider boundary; never let a partial roster sum look complete.
 				const teamName = teamObj.teamName;
+				const canonicalTeam = korisliigaTeamRegistryByCanonicalId.get(resolvedTeamId);
+				const outputTeamAbbreviation = canonicalTeam?.code3_en || canonicalTeam?.code3_fi || String(teamObj.teamId || resolvedTeamId).toUpperCase().substring(0, 4);
 				const players = teamObj.players || [];
 
-				let teamPts = Number(teamObj.score ?? 0);
-				let teamFgm = 0, teamFga = 0, teamFg3m = 0, teamFg3a = 0;
-				let teamFtm = 0, teamFta = 0, teamOreb = 0, teamDreb = 0, teamReb = 0;
-				let teamAst = 0, teamStl = 0, teamBlk = 0, teamTov = 0, teamPf = 0;
-
-				let sumPlayerPts = 0;
+				const teamPts = isNullableStatLeague ? BaseNormalizer.toNullableNumber(teamObj.score) : Number(teamObj.score ?? 0);
+				const teamStatFields = ['fgm', 'fga', 'fg3m', 'fg3a', 'ftm', 'fta', 'oreb', 'dreb', 'reb', 'ast', 'stl', 'blk', 'tov', 'pf'];
+				const teamStatValues = Object.fromEntries(teamStatFields.map(field => [field, []]));
+				const playerPointValues = [];
+				const readStat = value => isNullableStatLeague ? BaseNormalizer.toNullableNumber(value) : Number(value ?? 0);
 
 				for (const p of players) {
 					const resolvedPlayerId = resolver.resolvePlayer(p.playerName);
@@ -277,28 +327,30 @@ export async function transformEurope(rawDir, year, options = {}) {
 					});
 
 					const stats = p.statistics || {};
-					const pts = Number(stats.pts ?? 0);
-					sumPlayerPts += pts;
-					const fgm = Number(stats.fgm ?? 0);
-					const fga = Number(stats.fga ?? 0);
-					const fg3m = Number(stats.fg3m ?? 0);
-					const fg3a = Number(stats.fg3a ?? 0);
-					const ftm = Number(stats.ftm ?? 0);
-					const fta = Number(stats.fta ?? 0);
-					const oreb = Number(stats.oreb ?? 0);
-					const dreb = Number(stats.dreb ?? 0);
-					const reb = Number(stats.reb ?? (oreb + dreb));
-					const ast = Number(stats.ast ?? 0);
-					const stl = Number(stats.stl ?? 0);
-					const blk = Number(stats.blk ?? 0);
-					const tov = Number(stats.tov ?? 0);
-					const pf = Number(stats.pf ?? 0);
+					const pts = readStat(stats.pts);
+					playerPointValues.push(pts);
+					const fgm = readStat(stats.fgm);
+					const fga = readStat(stats.fga);
+					const fg3m = readStat(stats.fg3m);
+					const fg3a = readStat(stats.fg3a);
+					const ftm = readStat(stats.ftm);
+					const fta = readStat(stats.fta);
+					const oreb = readStat(stats.oreb);
+					const dreb = readStat(stats.dreb);
+					const rawReb = readStat(stats.reb);
+					const reb = isNullableStatLeague
+						? (rawReb ?? (oreb === null || dreb === null ? null : oreb + dreb))
+						: Number(stats.reb ?? (oreb + dreb));
+					const ast = readStat(stats.ast);
+					const stl = readStat(stats.stl);
+					const blk = readStat(stats.blk);
+					const tov = readStat(stats.tov);
+					const pf = readStat(stats.pf);
 					const minutesFloat = BaseNormalizer.parseMinutesToFloat(stats.min);
 
-					// Accumulate for team aggregate if empty
-					teamFgm += fgm; teamFga += fga; teamFg3m += fg3m; teamFg3a += fg3a;
-					teamFtm += ftm; teamFta += fta; teamOreb += oreb; teamDreb += dreb; teamReb += reb;
-					teamAst += ast; teamStl += stl; teamBlk += blk; teamTov += tov; teamPf += pf;
+					for (const [field, value] of Object.entries({ fgm, fga, fg3m, fg3a, ftm, fta, oreb, dreb, reb, ast, stl, blk, tov, pf })) {
+						teamStatValues[field].push(value);
+					}
 
 					allPlayers.push({
 						game_id: gameId,
@@ -306,20 +358,22 @@ export async function transformEurope(rawDir, year, options = {}) {
 						player_name: BaseNormalizer.cleanString(p.playerName),
 						normalized_name: normalizedPlayerName,
 						team_id: resolvedTeamId,
-						team_abbreviation: String(teamObj.teamId || resolvedTeamId).toUpperCase().substring(0, 4),
+						team_abbreviation: outputTeamAbbreviation,
 						team_city: 'Europe',
 						start_position: '',
 						comment: '',
-						min: String(minutesFloat),
+						min: isNullableStatLeague && (stats.min === null || stats.min === undefined || String(stats.min).trim() === '')
+							? null
+							: String(minutesFloat),
 						fgm,
 						fga,
-						fg_pct: fga > 0 ? Number((fgm / fga).toFixed(4)) : 0.0,
+						fg_pct: isNullableStatLeague ? BaseNormalizer.calculateNullableRate(fgm, fga, 4) : (fga > 0 ? Number((fgm / fga).toFixed(4)) : 0.0),
 						fg3m,
 						fg3a,
-						fg3_pct: fg3a > 0 ? Number((fg3m / fg3a).toFixed(4)) : 0.0,
+						fg3_pct: isNullableStatLeague ? BaseNormalizer.calculateNullableRate(fg3m, fg3a, 4) : (fg3a > 0 ? Number((fg3m / fg3a).toFixed(4)) : 0.0),
 						ftm,
 						fta,
-						ft_pct: fta > 0 ? Number((ftm / fta).toFixed(4)) : 0.0,
+						ft_pct: isNullableStatLeague ? BaseNormalizer.calculateNullableRate(ftm, fta, 4) : (fta > 0 ? Number((ftm / fta).toFixed(4)) : 0.0),
 						oreb,
 						dreb,
 						reb,
@@ -329,7 +383,7 @@ export async function transformEurope(rawDir, year, options = {}) {
 						tov,
 						pf,
 						pts,
-						plus_minus: Number(stats.plus_minus ?? 0.0),
+						plus_minus: readStat(stats.plus_minus),
 						ts_pct: BaseNormalizer.calculateTSPct(pts, fga, fta),
 						efg_pct: BaseNormalizer.calculateEFGPct(fgm, fg3m, fga),
 						game_score: BaseNormalizer.calculateGameScore(
@@ -341,8 +395,13 @@ export async function transformEurope(rawDir, year, options = {}) {
 					});
 				}
 
-				const pointsVariance = teamPts - sumPlayerPts;
-				if (teamPts > 0 && pointsVariance !== 0) {
+				const sumPlayerPts = isNullableStatLeague
+					? BaseNormalizer.sumNullableNumbers(playerPointValues)
+					: playerPointValues.reduce((sum, value) => sum + value, 0);
+				const pointsVariance = isNullableStatLeague && (teamPts === null || sumPlayerPts === null)
+					? null
+					: teamPts - sumPlayerPts;
+				if (pointsVariance !== null && teamPts > 0 && pointsVariance !== 0) {
 					const resolvedPlayerId = `${resolvedTeamId}_team`;
 					const teamPlayerName = 'Team/Bench';
 					const normalizedPlayerName = 'team bench';
@@ -363,29 +422,29 @@ export async function transformEurope(rawDir, year, options = {}) {
 						team_city: 'Europe',
 						start_position: '',
 						comment: 'Team/Bench stats variance adjustment',
-						min: '0.0',
-						fgm: 0,
-						fga: 0,
-						fg_pct: 0.0,
-						fg3m: 0,
-						fg3a: 0,
-						fg3_pct: 0.0,
-						ftm: 0,
-						fta: 0,
-						ft_pct: 0.0,
-						oreb: 0,
-						dreb: 0,
-						reb: 0,
-						ast: 0,
-						stl: 0,
-						blk: 0,
-						tov: 0,
-						pf: 0,
+						min: isNullableStatLeague ? null : '0.0',
+						fgm: isNullableStatLeague ? null : 0,
+						fga: isNullableStatLeague ? null : 0,
+						fg_pct: isNullableStatLeague ? null : 0.0,
+						fg3m: isNullableStatLeague ? null : 0,
+						fg3a: isNullableStatLeague ? null : 0,
+						fg3_pct: isNullableStatLeague ? null : 0.0,
+						ftm: isNullableStatLeague ? null : 0,
+						fta: isNullableStatLeague ? null : 0,
+						ft_pct: isNullableStatLeague ? null : 0.0,
+						oreb: isNullableStatLeague ? null : 0,
+						dreb: isNullableStatLeague ? null : 0,
+						reb: isNullableStatLeague ? null : 0,
+						ast: isNullableStatLeague ? null : 0,
+						stl: isNullableStatLeague ? null : 0,
+						blk: isNullableStatLeague ? null : 0,
+						tov: isNullableStatLeague ? null : 0,
+						pf: isNullableStatLeague ? null : 0,
 						pts: pointsVariance,
-						plus_minus: 0.0,
-						ts_pct: 0.0,
-						efg_pct: 0.0,
-						game_score: pointsVariance,
+						plus_minus: isNullableStatLeague ? null : 0.0,
+						ts_pct: isNullableStatLeague ? null : 0.0,
+						efg_pct: isNullableStatLeague ? null : 0.0,
+						game_score: isNullableStatLeague ? null : pointsVariance,
 						season: String(year),
 						league: competitionId,
 						synced: 0
@@ -394,37 +453,43 @@ export async function transformEurope(rawDir, year, options = {}) {
 
 				// If team stats are present in the raw data, use them, otherwise use aggregates
 				const rawTStats = teamObj.statistics || {};
-				const finalFgm = Number(rawTStats.fgm ?? teamFgm);
-				const finalFga = Number(rawTStats.fga ?? teamFga);
-				const finalFg3m = Number(rawTStats.fg3m ?? teamFg3m);
-				const finalFg3a = Number(rawTStats.fg3a ?? teamFg3a);
-				const finalFtm = Number(rawTStats.ftm ?? teamFtm);
-				const finalFta = Number(rawTStats.fta ?? teamFta);
-				const finalOreb = Number(rawTStats.oreb ?? teamOreb);
-				const finalDreb = Number(rawTStats.dreb ?? teamDreb);
-				const finalReb = Number(rawTStats.reb ?? teamReb);
-				const finalAst = Number(rawTStats.ast ?? teamAst);
-				const finalStl = Number(rawTStats.stl ?? teamStl);
-				const finalBlk = Number(rawTStats.blk ?? teamBlk);
-				const finalTov = Number(rawTStats.tov ?? teamTov);
-				const finalPf = Number(rawTStats.pf ?? teamPf);
+				const teamAggregate = field => isNullableStatLeague
+					? BaseNormalizer.sumNullableNumbers(teamStatValues[field])
+					: teamStatValues[field].reduce((sum, value) => sum + value, 0);
+				const finalStat = field => isNullableStatLeague
+					? (BaseNormalizer.toNullableNumber(rawTStats[field]) ?? teamAggregate(field))
+					: Number(rawTStats[field] ?? teamAggregate(field));
+				const finalFgm = finalStat('fgm');
+				const finalFga = finalStat('fga');
+				const finalFg3m = finalStat('fg3m');
+				const finalFg3a = finalStat('fg3a');
+				const finalFtm = finalStat('ftm');
+				const finalFta = finalStat('fta');
+				const finalOreb = finalStat('oreb');
+				const finalDreb = finalStat('dreb');
+				const finalReb = finalStat('reb');
+				const finalAst = finalStat('ast');
+				const finalStl = finalStat('stl');
+				const finalBlk = finalStat('blk');
+				const finalTov = finalStat('tov');
+				const finalPf = finalStat('pf');
 
 				allTeams.push({
 					game_id: gameId,
 					team_id: resolvedTeamId,
 					team_name: BaseNormalizer.cleanString(teamName),
-					team_abbreviation: String(teamObj.teamId || resolvedTeamId).toUpperCase().substring(0, 4),
+					team_abbreviation: outputTeamAbbreviation,
 					team_city: 'Europe',
 					min: '200',
 					fgm: finalFgm,
 					fga: finalFga,
-					fg_pct: finalFga > 0 ? Number((finalFgm / finalFga).toFixed(4)) : 0.0,
+					fg_pct: isNullableStatLeague ? BaseNormalizer.calculateNullableRate(finalFgm, finalFga, 4) : (finalFga > 0 ? Number((finalFgm / finalFga).toFixed(4)) : 0.0),
 					fg3m: finalFg3m,
 					fg3a: finalFg3a,
-					fg3_pct: finalFg3a > 0 ? Number((finalFg3m / finalFg3a).toFixed(4)) : 0.0,
+					fg3_pct: isNullableStatLeague ? BaseNormalizer.calculateNullableRate(finalFg3m, finalFg3a, 4) : (finalFg3a > 0 ? Number((finalFg3m / finalFg3a).toFixed(4)) : 0.0),
 					ftm: finalFtm,
 					fta: finalFta,
-					ft_pct: finalFta > 0 ? Number((finalFtm / finalFta).toFixed(4)) : 0.0,
+					ft_pct: isNullableStatLeague ? BaseNormalizer.calculateNullableRate(finalFtm, finalFta, 4) : (finalFta > 0 ? Number((finalFtm / finalFta).toFixed(4)) : 0.0),
 					oreb: finalOreb,
 					dreb: finalDreb,
 					reb: finalReb,
@@ -434,7 +499,11 @@ export async function transformEurope(rawDir, year, options = {}) {
 					tov: finalTov,
 					pf: finalPf,
 					pts: teamPts,
-					plus_minus: Number(isHome ? (teamPts - awayTeam.score) : (teamPts - homeTeam.score)),
+					plus_minus: isNullableStatLeague
+						? (teamPts === null || BaseNormalizer.toNullableNumber(isHome ? awayTeam.score : homeTeam.score) === null
+							? null
+							: teamPts - BaseNormalizer.toNullableNumber(isHome ? awayTeam.score : homeTeam.score))
+						: Number(isHome ? (teamPts - awayTeam.score) : (teamPts - homeTeam.score)),
 					ts_pct: BaseNormalizer.calculateTSPct(teamPts, finalFga, finalFta),
 					efg_pct: BaseNormalizer.calculateEFGPct(finalFgm, finalFg3m, finalFga),
 					season: String(year),
@@ -513,8 +582,12 @@ export async function transformEurope(rawDir, year, options = {}) {
 			const previous = gamesMap.get(gameId) || {};
 			const homeSourceId = competitionId === 'korisliiga' ? fixture?.team_a_public_id : fixture?.home_team_id;
 			const awaySourceId = competitionId === 'korisliiga' ? fixture?.team_b_public_id : fixture?.away_team_id;
-			const homeId = previous.home_team_id || teamIdsByCompetitionAndSourceId.get(`${competitionId}|${homeSourceId}`) || teamIdsByCompetitionAndCode.get(`${competitionId}|${homeCode}`) || resolver.resolveTeam(homeName);
-			const awayId = previous.away_team_id || teamIdsByCompetitionAndSourceId.get(`${competitionId}|${awaySourceId}`) || teamIdsByCompetitionAndCode.get(`${competitionId}|${awayCode}`) || resolver.resolveTeam(awayName);
+			const homeId = competitionId === 'korisliiga'
+				? homeRegistryTeam?.canonical_id || previous.home_team_id || resolver.resolveTeam(homeName)
+				: previous.home_team_id || teamIdsByCompetitionAndSourceId.get(`${competitionId}|${homeSourceId}`) || teamIdsByCompetitionAndCode.get(`${competitionId}|${homeCode}`) || resolver.resolveTeam(homeName);
+			const awayId = competitionId === 'korisliiga'
+				? awayRegistryTeam?.canonical_id || previous.away_team_id || resolver.resolveTeam(awayName)
+				: previous.away_team_id || teamIdsByCompetitionAndSourceId.get(`${competitionId}|${awaySourceId}`) || teamIdsByCompetitionAndCode.get(`${competitionId}|${awayCode}`) || resolver.resolveTeam(awayName);
 			for (const [id, name, code] of [[homeId, homeName, homeCode], [awayId, awayName, awayCode]]) {
 				const existing = teamsMap.get(id) || {};
 				teamsMap.set(id, {
@@ -534,7 +607,9 @@ export async function transformEurope(rawDir, year, options = {}) {
 			const portalTimestamp = Number(fixture?.played_at_ts);
 			const utcDate = String(fixture?.utcDate || (Number.isFinite(portalTimestamp) && portalTimestamp > 0 ? new Date(portalTimestamp).toISOString() : competitionId === 'korisliiga' ? fixture?.time : '')).trim();
 			const status = String(fixture?.gameStatus || fixture?.status || '').toLowerCase();
-			const isFinal = fixture?.played === true || ['result', 'final', 'completed', 'confirmed'].includes(status);
+			const hasOfficialScores = fixture?.score_a !== null && fixture?.score_a !== undefined && fixture?.score_b !== null && fixture?.score_b !== undefined;
+			const isFinal = fixture?.played === true || ['result', 'final', 'completed'].includes(status) ||
+				(competitionId === 'korisliiga' && hasOfficialScores && (status === 'confirmed' || (gameDate && verifiedFinalGameIds.has(gameId))));
 			const isPostponed = status.includes('postpon');
 			const isCancelled = status.includes('cancel');
 			const isLive = status === 'live' || status.includes('progress');
@@ -545,6 +620,13 @@ export async function transformEurope(rawDir, year, options = {}) {
 			const score = (value) => isFinal && value !== null && value !== undefined && Number.isFinite(Number(value)) ? Number(value) : null;
 			const homeScoreValue = competitionId === 'korisliiga' ? fixture?.score_a : fixture?.local?.score ?? fixture?.homeTeam?.score ?? fixture?.home_score;
 			const awayScoreValue = competitionId === 'korisliiga' ? fixture?.score_b : fixture?.road?.score ?? fixture?.awayTeam?.score ?? fixture?.away_score;
+			const hasBoxScoreResult = previous.home_score !== null && previous.home_score !== undefined &&
+				previous.away_score !== null && previous.away_score !== undefined &&
+				(Number(previous.home_score) !== 0 || Number(previous.away_score) !== 0);
+			const hasEmptyBnxtScheduleScore = competitionId === 'bnxt' && Number(homeScoreValue) === 0 && Number(awayScoreValue) === 0;
+			// BNXT portal schedule entries can be marked completed while retaining a 0–0
+			// placeholder. A matching official box score is the reliable result source.
+			const useBoxScoreResult = hasEmptyBnxtScheduleScore && hasBoxScoreResult;
 			gamesMap.set(gameId, {
 				...previous,
 				id: gameId,
@@ -553,8 +635,8 @@ export async function transformEurope(rawDir, year, options = {}) {
 				game_date: gameDate,
 				home_team_id: homeId,
 				away_team_id: awayId,
-				home_score: score(homeScoreValue) ?? previous.home_score ?? null,
-				away_score: score(awayScoreValue) ?? previous.away_score ?? null,
+				home_score: useBoxScoreResult ? Number(previous.home_score) : score(homeScoreValue) ?? previous.home_score ?? null,
+				away_score: useBoxScoreResult ? Number(previous.away_score) : score(awayScoreValue) ?? previous.away_score ?? null,
 				event_type: eventType,
 				event_name: eventName,
 				is_special_event: isSpecialEvent ? 1 : 0,

@@ -80,14 +80,14 @@ function buildCbaPayload() {
 		freeThrowsAttempted: null,
 		freeThrows: null,
 		freeThrowsPercentage: null,
-		reboundsOffensive: null,
-		reboundsDefensive: null,
-		rebounds: null,
+		reboundsOffensive: 4,
+		reboundsDefensive: 2,
+		rebounds: 6,
 		assists: null,
 		steals: null,
 		blocked: null,
 		fouls: null,
-		turnovers: null,
+		turnovers: 1,
 		plusMinus: null
 	};
 
@@ -97,13 +97,13 @@ function buildCbaPayload() {
 			player({ playerId: '80002', number: 11, cnAlias: '陈国豪', upTime: 1750, pts: 31, fgm: 12, fga: 18, fg3m: 1, fg3a: 3, ftm: 6, fta: 7, oreb: 2, dreb: 8, ast: 2, stl: 1, blk: 1, pf: 4, tov: 2, plusMinus: 8 }),
 			player({ playerId: '80003', number: 3, cnAlias: '廖三宁', upTime: 1620, pts: 28, fgm: 10, fga: 17, fg3m: 3, fg3a: 6, ftm: 5, fta: 6, oreb: 0, dreb: 3, ast: 9, stl: 2, blk: 0, pf: 2, tov: 3, plusMinus: 6 }),
 			player({ playerId: '80004', number: 21, cnAlias: '俞长栋', upTime: 1499, pts: 24, fgm: 9, fga: 15, fg3m: 2, fg3a: 4, ftm: 4, fta: 4, oreb: 3, dreb: 4, ast: 1, stl: 0, blk: 1, pf: 3, tov: 1, plusMinus: -2 }),
-			summaryRow
+			{ ...summaryRow }
 		],
 		visitingCounts: [
 			player({ playerId: '81001', number: 5, cnAlias: '林葳', upTime: 2010, pts: 38, fgm: 13, fga: 23, fg3m: 5, fg3a: 12, ftm: 7, fta: 8, oreb: 1, dreb: 3, ast: 6, stl: 2, blk: 0, pf: 3, tov: 4, plusMinus: -7 }),
 			player({ playerId: '81002', number: 1, cnAlias: '王岚钦', upTime: 1855, pts: 33, fgm: 11, fga: 19, fg3m: 3, fg3a: 7, ftm: 8, fta: 9, oreb: 1, dreb: 4, ast: 7, stl: 2, blk: 0, pf: 3, tov: 3, plusMinus: -4 }),
 			player({ playerId: '81003', number: 9, cnAlias: '曾繁日', upTime: 1710, pts: 29, fgm: 12, fga: 17, fg3m: 0, fg3a: 1, ftm: 5, fta: 6, oreb: 5, dreb: 6, ast: 2, stl: 1, blk: 3, pf: 4, tov: 2, plusMinus: -6 }),
-			summaryRow
+			{ ...summaryRow, reboundsOffensive: 0, reboundsDefensive: 3, rebounds: 3 }
 		]
 	};
 }
@@ -521,9 +521,9 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 		assert.equal(formatUpTime(59), '00:59');
 		assert.equal(formatUpTime(0), '00:00');
 		assert.equal(formatUpTime(-10), '00:00');
-		assert.equal(formatUpTime(null), '00:00');
-		assert.equal(formatUpTime(undefined), '00:00');
-		assert.equal(formatUpTime('garbage'), '00:00');
+		assert.equal(formatUpTime(null), null);
+		assert.equal(formatUpTime(undefined), null);
+		assert.equal(formatUpTime('garbage'), null);
 	});
 
 	test('CbaParser.parseCbaGame should filter the summary row and map unified statistics', () => {
@@ -566,6 +566,10 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 		assert.equal(zou.statistics.tov, 3);
 		assert.equal(zou.statistics.pf, 3);
 		assert.equal(zou.statistics.plus_minus, 11);
+		assert.equal(boxscore.homeTeam.statistics.oreb, 13, 'Team rebound summary rows must be retained');
+		assert.equal(boxscore.homeTeam.statistics.dreb, 23);
+		assert.equal(boxscore.homeTeam.statistics.reb, 36, 'The provider row carries OREB/DREB residuals; its REB field is not additive');
+		assert.equal(boxscore.homeTeam.statistics.tov, 10, 'Team turnover summary rows must be retained');
 
 		// Player points sum exactly to the official final scores.
 		const homeSum = boxscore.homeTeam.players.reduce((acc, p) => acc + p.statistics.pts, 0);
@@ -580,6 +584,19 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 		assert.equal(linwei.statistics.min, '33:30');
 		assert.equal(linwei.statistics.plus_minus, -7);
 
+		assert.equal(validateSchema('cba/boxscore.json', boxscore), true);
+	});
+
+	test('CbaParser preserves absent counts as null and observed zero as zero', () => {
+		const payload = buildCbaPayload();
+		delete payload.homeCounts[0].fieldGoals;
+		payload.homeCounts[0].reboundsOffensive = 0;
+		const boxscore = parseCbaGame(payload, 'CBA2024_100098190', '2024', buildCbaMeta());
+		const player = boxscore.homeTeam.players.find(item => item.playerId === '80001');
+		assert.equal(player.statistics.fgm, null);
+		assert.equal(player.statistics.oreb, 0);
+		assert.equal(boxscore.homeTeam.statistics.fgm, null);
+		assert.equal(boxscore.homeTeam.statistics.oreb, 9, 'Observed player zero plus summary residual is a known team total');
 		assert.equal(validateSchema('cba/boxscore.json', boxscore), true);
 	});
 
@@ -811,7 +828,7 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 	test('2-transform should only dispatch CBA to its league-owned transform file', async () => {
 		const stageSource = await fs.readFile(path.resolve('src/stages/2-transform.mjs'), 'utf8');
 		assert.ok(stageSource.includes('../scrapers/cba/cba_transform.mjs'), 'Stage must import the league-owned transform');
-		assert.ok(stageSource.includes('transformCBA(rawDir, year)'), 'Stage must dispatch to transformCBA');
+		assert.ok(stageSource.includes('transformCBA(rawDir, year, { schedule })'), 'Stage must dispatch with the official schedule snapshot');
 		assert.ok(!stageSource.includes('cbaMappings'), 'No league-specific mapping loader may live in the general stage');
 		assert.ok(!stageSource.includes('config/cba_team_mappings.json'), 'League config must be owned by the league transform');
 	});

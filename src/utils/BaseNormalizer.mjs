@@ -3,6 +3,50 @@
  */
 export class BaseNormalizer {
 	/**
+	 * Convert a provider count/rate without turning missing values into zero.
+	 * Zero remains a valid observed value; blank, null, undefined, and non-numeric inputs stay unavailable.
+	 * @param {unknown} value - Provider value
+	 * @returns {number|null} Finite numeric value or null when unavailable
+	 */
+	static toNullableNumber(value) {
+		if (value === null || value === undefined || (typeof value === 'string' && value.trim() === '')) return null;
+		const number = Number(value);
+		return Number.isFinite(number) ? number : null;
+	}
+
+	/**
+	 * Sum provider values only when every input is present and finite. An empty or
+	 * incomplete collection is unknown, while observed zeroes remain valid.
+	 * @param {unknown[]} values - Values contributing to the aggregate
+	 * @returns {number|null} Complete sum, or null when any input is unavailable
+	 */
+	static sumNullableNumbers(values) {
+		if (values.length === 0) return null;
+		const numbers = values.map(value => BaseNormalizer.toNullableNumber(value));
+		if (numbers.some(value => value === null)) return null;
+		return /** @type {number[]} */ (numbers).reduce((sum, value) => sum + value, 0);
+	}
+
+	/**
+	 * Calculate a ratio only when the numerator and positive denominator are known.
+	 * @param {unknown} numerator - Observed numerator
+	 * @param {unknown} denominator - Observed denominator
+	 * @param {number} [digits=3] - Decimal places in the returned rate
+	 * @returns {number|null} Rounded rate, or null when inputs are unavailable
+	 */
+	static calculateNullableRate(numerator, denominator, digits = 3) {
+		const knownNumerator = BaseNormalizer.toNullableNumber(numerator);
+		const knownDenominator = BaseNormalizer.toNullableNumber(denominator);
+		if (knownNumerator === null || knownDenominator === null || knownDenominator <= 0) return null;
+		return Number((knownNumerator / knownDenominator).toFixed(digits));
+	}
+
+	/** @param {unknown} value - Provider value @returns {number|null} */
+	toNullableNumber(value) {
+		return BaseNormalizer.toNullableNumber(value);
+	}
+
+	/**
 	 * @description Cleans a string by trimming leading/trailing whitespace and collapsing multiple spaces.
 	 * @param {any} str - The value to clean
 	 * @returns {string} The cleaned string
@@ -97,13 +141,12 @@ export class BaseNormalizer {
 	 * @param {number} pts - Points scored
 	 * @param {number} fga - Field goal attempts
 	 * @param {number} fta - Free throw attempts
-	 * @returns {number} The TS% as a decimal, rounded to 4 decimal places
+	 * @returns {number|null} The TS% as a decimal, or null when unavailable
 	 */
 	static calculateTSPct(pts, fga, fta) {
+		if (![pts, fga, fta].every(value => Number.isFinite(value))) return null;
 		const denominator = 2 * (fga + 0.44 * fta);
-		if (denominator === 0) {
-			return 0.0;
-		}
+		if (denominator <= 0) return null;
 		return parseFloat((pts / denominator).toFixed(4));
 	}
 
@@ -112,7 +155,7 @@ export class BaseNormalizer {
 	 * @param {number} pts - Points scored
 	 * @param {number} fga - Field goal attempts
 	 * @param {number} fta - Free throw attempts
-	 * @returns {number} The TS% as a decimal, rounded to 4 decimal places
+	 * @returns {number|null} The TS% as a decimal, or null when unavailable
 	 */
 	calculateTSPct(pts, fga, fta) {
 		return BaseNormalizer.calculateTSPct(pts, fga, fta);
@@ -124,12 +167,10 @@ export class BaseNormalizer {
 	 * @param {number} fgm - Field goals made
 	 * @param {number} fg3m - Three-point field goals made
 	 * @param {number} fga - Field goal attempts
-	 * @returns {number} The eFG% as a decimal, rounded to 4 decimal places
+	 * @returns {number|null} The eFG% as a decimal, or null when unavailable
 	 */
 	static calculateEFGPct(fgm, fg3m, fga) {
-		if (fga === 0) {
-			return 0.0;
-		}
+		if (![fgm, fg3m, fga].every(value => Number.isFinite(value)) || fga <= 0) return null;
 		return parseFloat(((fgm + 0.5 * fg3m) / fga).toFixed(4));
 	}
 
@@ -138,7 +179,7 @@ export class BaseNormalizer {
 	 * @param {number} fgm - Field goals made
 	 * @param {number} fg3m - Three-point field goals made
 	 * @param {number} fga - Field goal attempts
-	 * @returns {number} The eFG% as a decimal, rounded to 4 decimal places
+	 * @returns {number|null} The eFG% as a decimal, or null when unavailable
 	 */
 	calculateEFGPct(fgm, fg3m, fga) {
 		return BaseNormalizer.calculateEFGPct(fgm, fg3m, fga);
@@ -162,6 +203,7 @@ export class BaseNormalizer {
 	 * @returns {number} The Game Score, rounded to 1 decimal place
 	 */
 	static calculateGameScore(pts, fgm, fga, fta, ftm, oreb, dreb, stl, ast, blk, pf, to) {
+		if (![pts, fgm, fga, fta, ftm, oreb, dreb, stl, ast, blk, pf, to].every(value => Number.isFinite(value))) return null;
 		const score = pts +
 			0.4 * fgm -
 			0.7 * fga -

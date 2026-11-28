@@ -211,9 +211,10 @@ function buildSubType(row) {
  * @param {string} gameId - Unified game identifier (e.g. `BLEAGUE2026_506379`)
  * @param {Object} rawJson - Raw `v2_genius_contexts` payload containing `PlayByPlays`
  * @param {string|null} [competitionId=null] - Competition identifier stamped onto every row
+ * @param {{homeTeamId?: string|null, awayTeamId?: string|null}} [canonicalTeams] - Canonical game sides from the transformed schedule catalog
  * @returns {{events: Record<string, any>[], stints: Record<string, any>[]}} Event and stint rows
  */
-export function transformBLeaguePbp(gameId, rawJson, competitionId = null) {
+export function transformBLeaguePbp(gameId, rawJson, competitionId = null, canonicalTeams = null) {
 	if (!rawJson || typeof rawJson !== 'object') {
 		return { events: [], stints: [] };
 	}
@@ -394,7 +395,7 @@ export function transformBLeaguePbp(gameId, rawJson, competitionId = null) {
 			game_seconds_remaining: gameSecs,
 			event_type: eventType,
 			sub_type: buildSubType(row),
-			team_id: teamId,
+			team_id: side === 'home' ? canonicalTeams?.homeTeamId ?? teamId : side === 'away' ? canonicalTeams?.awayTeamId ?? teamId : teamId,
 			player_id: playerId,
 			secondary_player_id: secondaryPlayerId,
 			description: String(row.PlayText ?? '').trim(),

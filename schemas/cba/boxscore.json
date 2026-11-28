@@ -16,7 +16,20 @@
       "properties": {
         "teamId": { "type": "string" },
         "teamName": { "type": "string" },
-        "score": { "type": "integer" },
+        "score": { "type": ["integer", "null"] },
+        "statistics": {
+          "type": "object",
+          "properties": {
+            "pts": { "type": ["integer", "null"] }, "fgm": { "type": ["integer", "null"] },
+            "fga": { "type": ["integer", "null"] }, "fg3m": { "type": ["integer", "null"] },
+            "fg3a": { "type": ["integer", "null"] }, "ftm": { "type": ["integer", "null"] },
+            "fta": { "type": ["integer", "null"] }, "oreb": { "type": ["integer", "null"] },
+            "dreb": { "type": ["integer", "null"] }, "reb": { "type": ["integer", "null"] },
+            "ast": { "type": ["integer", "null"] }, "stl": { "type": ["integer", "null"] },
+            "blk": { "type": ["integer", "null"] }, "tov": { "type": ["integer", "null"] },
+            "pf": { "type": ["integer", "null"] }, "plus_minus": { "type": ["integer", "null"] }
+          }
+        },
         "players": {
           "type": "array",
           "items": {
@@ -27,23 +40,23 @@
               "statistics": {
                 "type": "object",
                 "properties": {
-                  "min": { "type": "string" },
-                  "pts": { "type": "integer" },
-                  "fgm": { "type": "integer" },
-                  "fga": { "type": "integer" },
-                  "fg3m": { "type": "integer" },
-                  "fg3a": { "type": "integer" },
-                  "ftm": { "type": "integer" },
-                  "fta": { "type": "integer" },
-                  "oreb": { "type": "integer" },
-                  "dreb": { "type": "integer" },
-                  "reb": { "type": "integer" },
-                  "ast": { "type": "integer" },
-                  "stl": { "type": "integer" },
-                  "blk": { "type": "integer" },
-                  "tov": { "type": "integer" },
-                  "pf": { "type": "integer" },
-                  "plus_minus": { "type": "integer" }
+                  "min": { "type": ["string", "null"] },
+                  "pts": { "type": ["integer", "null"] },
+                  "fgm": { "type": ["integer", "null"] },
+                  "fga": { "type": ["integer", "null"] },
+                  "fg3m": { "type": ["integer", "null"] },
+                  "fg3a": { "type": ["integer", "null"] },
+                  "ftm": { "type": ["integer", "null"] },
+                  "fta": { "type": ["integer", "null"] },
+                  "oreb": { "type": ["integer", "null"] },
+                  "dreb": { "type": ["integer", "null"] },
+                  "reb": { "type": ["integer", "null"] },
+                  "ast": { "type": ["integer", "null"] },
+                  "stl": { "type": ["integer", "null"] },
+                  "blk": { "type": ["integer", "null"] },
+                  "tov": { "type": ["integer", "null"] },
+                  "pf": { "type": ["integer", "null"] },
+                  "plus_minus": { "type": ["integer", "null"] }
                 },
                 "required": ["min", "pts", "fgm", "fga", "fg3m", "fg3a", "ftm", "fta", "oreb", "dreb", "reb", "ast", "stl", "blk", "tov", "pf"]
               }
@@ -59,7 +72,20 @@
       "properties": {
         "teamId": { "type": "string" },
         "teamName": { "type": "string" },
-        "score": { "type": "integer" },
+        "score": { "type": ["integer", "null"] },
+        "statistics": {
+          "type": "object",
+          "properties": {
+            "pts": { "type": ["integer", "null"] }, "fgm": { "type": ["integer", "null"] },
+            "fga": { "type": ["integer", "null"] }, "fg3m": { "type": ["integer", "null"] },
+            "fg3a": { "type": ["integer", "null"] }, "ftm": { "type": ["integer", "null"] },
+            "fta": { "type": ["integer", "null"] }, "oreb": { "type": ["integer", "null"] },
+            "dreb": { "type": ["integer", "null"] }, "reb": { "type": ["integer", "null"] },
+            "ast": { "type": ["integer", "null"] }, "stl": { "type": ["integer", "null"] },
+            "blk": { "type": ["integer", "null"] }, "tov": { "type": ["integer", "null"] },
+            "pf": { "type": ["integer", "null"] }, "plus_minus": { "type": ["integer", "null"] }
+          }
+        },
         "players": {
           "type": "array",
           "items": {
@@ -70,23 +96,23 @@
               "statistics": {
                 "type": "object",
                 "properties": {
-                  "min": { "type": "string" },
-                  "pts": { "type": "integer" },
-                  "fgm": { "type": "integer" },
-                  "fga": { "type": "integer" },
-                  "fg3m": { "type": "integer" },
-                  "fg3a": { "type": "integer" },
-                  "ftm": { "type": "integer" },
-                  "fta": { "type": "integer" },
-                  "oreb": { "type": "integer" },
-                  "dreb": { "type": "integer" },
-                  "reb": { "type": "integer" },
-                  "ast": { "type": "integer" },
-                  "stl": { "type": "integer" },
-                  "blk": { "type": "integer" },
-                  "tov": { "type": "integer" },
-                  "pf": { "type": "integer" },
-                  "plus_minus": { "type": "integer" }
+                  "min": { "type": ["string", "null"] },
+                  "pts": { "type": ["integer", "null"] },
+                  "fgm": { "type": ["integer", "null"] },
+                  "fga": { "type": ["integer", "null"] },
+                  "fg3m": { "type": ["integer", "null"] },
+                  "fg3a": { "type": ["integer", "null"] },
+                  "ftm": { "type": ["integer", "null"] },
+                  "fta": { "type": ["integer", "null"] },
+                  "oreb": { "type": ["integer", "null"] },
+                  "dreb": { "type": ["integer", "null"] },
+                  "reb": { "type": ["integer", "null"] },
+                  "ast": { "type": ["integer", "null"] },
+                  "stl": { "type": ["integer", "null"] },
+                  "blk": { "type": ["integer", "null"] },
+                  "tov": { "type": ["integer", "null"] },
+                  "pf": { "type": ["integer", "null"] },
+                  "plus_minus": { "type": ["integer", "null"] }
                 },
                 "required": ["min", "pts", "fgm", "fga", "fg3m", "fg3a", "ftm", "fta", "oreb", "dreb", "reb", "ast", "stl", "blk", "tov", "pf"]
               }

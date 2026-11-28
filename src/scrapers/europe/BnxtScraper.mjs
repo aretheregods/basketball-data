@@ -1,6 +1,6 @@
 import fs from 'fs/promises';
 import path from 'path';
-import { HTTPClient } from '#utils';
+import { BaseNormalizer, HTTPClient } from '#utils';
 import { BnxtHarvester } from './harvesters/BnxtHarvester.mjs';
 import { fetchBnxtFibaLiveStats, mapBnxtFibaBoxScore } from './harvesters/BnxtFibaLiveStats.mjs';
 
@@ -258,28 +258,30 @@ export class BnxtScraper extends HTTPClient {
 			return (rawPlayers || []).map(p => {
 				const playerObj = p.player || {};
 				const fullName = `${playerObj.first_name || ''} ${playerObj.last_name || ''}`.trim() || 'Unknown Player';
-				const rawMin = p.minute !== undefined && p.minute !== null ? `${p.minute}:00` : '0:00';
+				const rawMin = p.minute !== undefined && p.minute !== null && p.minute !== '' ? `${p.minute}:00` : null;
 
-				const fg2m = Number(p.two_point_made ?? 0);
-				const fg2a = Number(p.two_point_all ?? 0);
-				const fg3m = Number(p.three_point_made ?? 0);
-				const fg3a = Number(p.three_point_all ?? 0);
-				const ftm = Number(p.free_throw_made ?? 0);
-				const fta = Number(p.free_throw_all ?? 0);
+				// Keep provider omissions distinct from observed zero counts in the canonical cache.
+				const fg2m = BaseNormalizer.toNullableNumber(p.two_point_made);
+				const fg2a = BaseNormalizer.toNullableNumber(p.two_point_all);
+				const fg3m = BaseNormalizer.toNullableNumber(p.three_point_made);
+				const fg3a = BaseNormalizer.toNullableNumber(p.three_point_all);
+				const ftm = BaseNormalizer.toNullableNumber(p.free_throw_made);
+				const fta = BaseNormalizer.toNullableNumber(p.free_throw_all);
 
-				const fgm = fg2m + fg3m;
-				const fga = fg2a + fg3a;
+				const fgm = BaseNormalizer.sumNullableNumbers([fg2m, fg3m]);
+				const fga = BaseNormalizer.sumNullableNumbers([fg2a, fg3a]);
 
-				const oreb = Number(p.offensive_rebound ?? 0);
-				const dreb = Number(p.defensive_rebound ?? 0);
-				const reb = Number(p.total_rebound ?? (oreb + dreb));
-				const ast = Number(p.assist ?? 0);
-				const stl = Number(p.steal ?? 0);
-				const blk = Number(p.block ?? 0);
-				const tov = Number(p.turnover ?? 0);
-				const pf = Number(p.foul ?? 0);
-				const pts = Number(p.points ?? 0);
-				const plus_minus = Number(p.plusminus ?? 0);
+				const oreb = BaseNormalizer.toNullableNumber(p.offensive_rebound);
+				const dreb = BaseNormalizer.toNullableNumber(p.defensive_rebound);
+				const rawReb = BaseNormalizer.toNullableNumber(p.total_rebound);
+				const reb = rawReb ?? (oreb === null || dreb === null ? null : oreb + dreb);
+				const ast = BaseNormalizer.toNullableNumber(p.assist);
+				const stl = BaseNormalizer.toNullableNumber(p.steal);
+				const blk = BaseNormalizer.toNullableNumber(p.block);
+				const tov = BaseNormalizer.toNullableNumber(p.turnover);
+				const pf = BaseNormalizer.toNullableNumber(p.foul);
+				const pts = BaseNormalizer.toNullableNumber(p.points);
+				const plus_minus = BaseNormalizer.toNullableNumber(p.plusminus);
 
 				return {
 					playerId: playerObj.id ? `p-${playerObj.id}` : slugify(fullName),
@@ -318,16 +320,16 @@ export class BnxtScraper extends HTTPClient {
 		const awayTeamName = cleanTeamName(awayBlock.team?.name || 'Away Team');
 
 		// Resolve score from scheduleItem competitors or player sums
-		let homeScore = 0;
-		let awayScore = 0;
+		let homeScore = null;
+		let awayScore = null;
 		if (scheduleItem?.competitors?.length >= 2) {
 			for (const c of scheduleItem.competitors) {
-				if (c.side === 1) homeScore = Number(c.finalScore ?? 0);
-				if (c.side === 2) awayScore = Number(c.finalScore ?? 0);
+				if (c.side === 1) homeScore = BaseNormalizer.toNullableNumber(c.finalScore);
+				if (c.side === 2) awayScore = BaseNormalizer.toNullableNumber(c.finalScore);
 			}
 		}
-		if (homeScore === 0) homeScore = homePlayers.reduce((sum, p) => sum + p.statistics.pts, 0);
-		if (awayScore === 0) awayScore = awayPlayers.reduce((sum, p) => sum + p.statistics.pts, 0);
+		if (homeScore === null) homeScore = BaseNormalizer.sumNullableNumbers(homePlayers.map(p => p.statistics.pts));
+		if (awayScore === null) awayScore = BaseNormalizer.sumNullableNumbers(awayPlayers.map(p => p.statistics.pts));
 
 		// Resolve game date
 		let gameDate = '';
@@ -339,15 +341,11 @@ export class BnxtScraper extends HTTPClient {
 		}
 
 		const mapTotals = (playersList, score) => {
-			let fgm = 0, fga = 0, fg3m = 0, fg3a = 0, ftm = 0, fta = 0;
-			let oreb = 0, dreb = 0, reb = 0, ast = 0, stl = 0, blk = 0, tov = 0, pf = 0;
-			for (const p of playersList) {
-				const s = p.statistics;
-				fgm += s.fgm; fga += s.fga; fg3m += s.fg3m; fg3a += s.fg3a;
-				ftm += s.ftm; fta += s.fta; oreb += s.oreb; dreb += s.dreb;
-				reb += s.reb; ast += s.ast; stl += s.stl; blk += s.blk;
-				tov += s.tov; pf += s.pf;
-			}
+			const sumStat = (field) => BaseNormalizer.sumNullableNumbers(playersList.map(p => p.statistics[field]));
+			const fgm = sumStat('fgm'), fga = sumStat('fga'), fg3m = sumStat('fg3m'), fg3a = sumStat('fg3a');
+			const ftm = sumStat('ftm'), fta = sumStat('fta'), oreb = sumStat('oreb'), dreb = sumStat('dreb');
+			const reb = sumStat('reb'), ast = sumStat('ast'), stl = sumStat('stl'), blk = sumStat('blk');
+			const tov = sumStat('tov'), pf = sumStat('pf');
 			return {
 				pts: score,
 				fgm, fga, fg3m, fg3a, ftm, fta,

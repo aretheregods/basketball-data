@@ -8,6 +8,7 @@ const input = {
 	leagueId: 'nba',
 	season: '2026',
 	sourceVersion: 'source-revision-1',
+	transformVersion: 'stage2-v1',
 	target: { service: 'nba', databaseName: 'sports-data-nba' },
 	maxRows: 2,
 	groups: {
@@ -28,10 +29,13 @@ test('chunks ETL rows deterministically and validates identities, hashes, row co
 	const replay = buildImportBatch(input);
 	assert.equal(first.manifest.idempotencyKey, replay.manifest.idempotencyKey);
 	assert.equal(first.manifest.importId, replay.manifest.importId);
+	assert.equal(first.manifest.transformVersion, 'stage2-v1');
 	assert.deepEqual(first.manifest.chunks.map((chunk) => chunk.sha256), replay.manifest.chunks.map((chunk) => chunk.sha256));
 	const localSyncFlag = buildImportBatch({ ...input, groups: { teams: input.groups.teams.map((team) => ({ ...team, synced: 0 })) } });
 	const noSyncFlag = buildImportBatch({ ...input, groups: { teams: input.groups.teams } });
 	assert.equal(localSyncFlag.manifest.idempotencyKey, noSyncFlag.manifest.idempotencyKey);
+	const changedTransform = buildImportBatch({ ...input, transformVersion: 'stage2-v2' });
+	assert.notEqual(first.manifest.idempotencyKey, changedTransform.manifest.idempotencyKey);
 	assert.deepEqual(validateImportManifestV1(first.manifest), []);
 	assert.ok(first.manifest.chunks.length > 3);
 	for (const file of first.chunks) {
@@ -46,6 +50,20 @@ test('chunks ETL rows deterministically and validates identities, hashes, row co
 	assert.equal(first.manifest.counts.teams, 3);
 	assert.equal(first.manifest.counts.games, 1);
 	assert.deepEqual(first.manifest.chunkPolicy, { maxRows: 2, maxBytes: 1_000_000 });
+});
+
+test('full snapshots are explicit in manifest identity and require team and player stat chunks', () => {
+	const groups = {
+		...input.groups,
+		player_game_stats: [{ game_id: '0022600055', player_id: 200, player_name: 'Fixture Player', normalized_name: 'fixtureplayer', team_id: 1610612755 }],
+	};
+	const snapshot = buildImportBatch({ ...input, groups, snapshotMode: 'complete' });
+	assert.deepEqual(snapshot.manifest.snapshot, { mode: 'complete' });
+	assert.notEqual(snapshot.manifest.idempotencyKey, buildImportBatch({ ...input, groups }).manifest.idempotencyKey);
+	assert.deepEqual(validateImportManifestV1(snapshot.manifest), []);
+	const incomplete = structuredClone(snapshot.manifest);
+	incomplete.chunks = incomplete.chunks.filter((chunk) => chunk.recordType !== 'player_game_stats');
+	assert.ok(validateImportManifestV1(incomplete).some((issue) => issue.path === 'snapshot'));
 });
 
 test('rejects duplicate stable ETL row identities before writing chunks', () => {

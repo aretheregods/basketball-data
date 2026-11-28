@@ -118,8 +118,8 @@ export async function transformBLeague(rawDir, year, options = {}) {
 			const gameId = String(rawData.gameId || '').trim();
 			if (!gameId) continue;
 
-			const homeScore = Number(rawData.homeTeam?.score ?? 0);
-			const awayScore = Number(rawData.awayTeam?.score ?? 0);
+			const homeScore = BaseNormalizer.toNullableNumber(rawData.homeTeam?.score);
+			const awayScore = BaseNormalizer.toNullableNumber(rawData.awayTeam?.score);
 			const homeTeamId = resolveBLeagueTeam(rawData.homeTeam?.teamName || '', mappings);
 			const awayTeamId = resolveBLeagueTeam(rawData.awayTeam?.teamName || '', mappings);
 			for (const [teamId, teamObj] of [[homeTeamId, rawData.homeTeam], [awayTeamId, rawData.awayTeam]]) {
@@ -135,7 +135,7 @@ export async function transformBLeague(rawDir, year, options = {}) {
 			if (homeTeamId && awayTeamId && rawData.gameDate) gamesById.set(gameId, {
 				id: gameId, competition_id: 'bleague', season_id: String(rawData.season || year), game_date: String(rawData.gameDate).slice(0, 10),
 				home_team_id: homeTeamId, away_team_id: awayTeamId,
-				home_score: Number.isFinite(homeScore) ? homeScore : null, away_score: Number.isFinite(awayScore) ? awayScore : null,
+				home_score: homeScore, away_score: awayScore,
 				game_state: 'final', scheduled_start: null
 			});
 
@@ -145,27 +145,22 @@ export async function transformBLeague(rawDir, year, options = {}) {
 				const canonicalTeamId = resolveBLeagueTeam(rawTeamName, mappings);
 
 				const players = teamObj.players || [];
-				let fgm = 0, fga = 0, fg3m = 0, fg3a = 0, ftm = 0, fta = 0;
-				let oreb = 0, dreb = 0, reb = 0, ast = 0, stl = 0, blk = 0, tov = 0, pf = 0;
-				const pts = teamObj.score || 0;
-
-				for (const p of players) {
-					const pStats = p.statistics || {};
-					fgm += Number(pStats.fgm ?? 0);
-					fga += Number(pStats.fga ?? 0);
-					fg3m += Number(pStats.fg3m ?? 0);
-					fg3a += Number(pStats.fg3a ?? 0);
-					ftm += Number(pStats.ftm ?? 0);
-					fta += Number(pStats.fta ?? 0);
-					oreb += Number(pStats.oreb ?? 0);
-					dreb += Number(pStats.dreb ?? 0);
-					reb += Number(pStats.reb ?? 0);
-					ast += Number(pStats.ast ?? 0);
-					stl += Number(pStats.stl ?? 0);
-					blk += Number(pStats.blk ?? 0);
-					tov += Number(pStats.tov ?? 0);
-					pf += Number(pStats.pf ?? 0);
-				}
+				const teamStat = (field) => BaseNormalizer.sumNullableNumbers(players.map((player) => player.statistics?.[field]));
+				const fgm = teamStat('fgm');
+				const fga = teamStat('fga');
+				const fg3m = teamStat('fg3m');
+				const fg3a = teamStat('fg3a');
+				const ftm = teamStat('ftm');
+				const fta = teamStat('fta');
+				const oreb = teamStat('oreb');
+				const dreb = teamStat('dreb');
+				const reb = teamStat('reb');
+				const ast = teamStat('ast');
+				const stl = teamStat('stl');
+				const blk = teamStat('blk');
+				const tov = teamStat('tov');
+				const pf = teamStat('pf');
+				const pts = BaseNormalizer.toNullableNumber(teamObj.score);
 
 				allTeams.push({
 					game_id: gameId,
@@ -176,13 +171,13 @@ export async function transformBLeague(rawDir, year, options = {}) {
 					min: '200:00',
 					fgm,
 					fga,
-					fg_pct: fga > 0 ? Number((fgm / fga).toFixed(3)) : 0.0,
+					fg_pct: BaseNormalizer.calculateNullableRate(fgm, fga),
 					fg3m,
 					fg3a,
-					fg3_pct: fg3a > 0 ? Number((fg3m / fg3a).toFixed(3)) : 0.0,
+					fg3_pct: BaseNormalizer.calculateNullableRate(fg3m, fg3a),
 					ftm,
 					fta,
-					ft_pct: fta > 0 ? Number((ftm / fta).toFixed(3)) : 0.0,
+					ft_pct: BaseNormalizer.calculateNullableRate(ftm, fta),
 					oreb,
 					dreb,
 					reb,
@@ -192,7 +187,7 @@ export async function transformBLeague(rawDir, year, options = {}) {
 					tov,
 					pf,
 					pts,
-					plus_minus: pts - otherScore,
+					plus_minus: pts === null || otherScore === null ? null : pts - otherScore,
 					ts_pct: BaseNormalizer.calculateTSPct(pts, fga, fta),
 					efg_pct: BaseNormalizer.calculateEFGPct(fgm, fg3m, fga),
 					season: String(year),
@@ -200,13 +195,13 @@ export async function transformBLeague(rawDir, year, options = {}) {
 					synced: 0
 				});
 
-				let playerPtsSum = 0;
+				const playerPts = [];
 				const seenPlayerIds = new Map();
 				for (const p of players) {
 					const pStats = p.statistics || {};
 					const rawPlayerName = p.playerName || '';
-					const pPts = Number(pStats.pts ?? 0);
-					playerPtsSum += pPts;
+					const pPts = BaseNormalizer.toNullableNumber(pStats.pts);
+					playerPts.push(pPts);
 
 					let basePlayerId = p.playerId || BaseNormalizer.normalizeName(rawPlayerName).toLowerCase().replace(/\s+/g, '-');
 					if (!basePlayerId) basePlayerId = 'unknown-player';
@@ -218,20 +213,20 @@ export async function transformBLeague(rawDir, year, options = {}) {
 					}
 					seenPlayerIds.set(basePlayerId, count + 1);
 
-					const pFgm = Number(pStats.fgm ?? 0);
-					const pFga = Number(pStats.fga ?? 0);
-					const pFg3m = Number(pStats.fg3m ?? 0);
-					const pFg3a = Number(pStats.fg3a ?? 0);
-					const pFtm = Number(pStats.ftm ?? 0);
-					const pFta = Number(pStats.fta ?? 0);
-					const pOreb = Number(pStats.oreb ?? 0);
-					const pDreb = Number(pStats.dreb ?? 0);
-					const pReb = Number(pStats.reb ?? 0);
-					const pAst = Number(pStats.ast ?? 0);
-					const pStl = Number(pStats.stl ?? 0);
-					const pBlk = Number(pStats.blk ?? 0);
-					const pTov = Number(pStats.tov ?? 0);
-					const pPf = Number(pStats.pf ?? 0);
+					const pFgm = BaseNormalizer.toNullableNumber(pStats.fgm);
+					const pFga = BaseNormalizer.toNullableNumber(pStats.fga);
+					const pFg3m = BaseNormalizer.toNullableNumber(pStats.fg3m);
+					const pFg3a = BaseNormalizer.toNullableNumber(pStats.fg3a);
+					const pFtm = BaseNormalizer.toNullableNumber(pStats.ftm);
+					const pFta = BaseNormalizer.toNullableNumber(pStats.fta);
+					const pOreb = BaseNormalizer.toNullableNumber(pStats.oreb);
+					const pDreb = BaseNormalizer.toNullableNumber(pStats.dreb);
+					const pReb = BaseNormalizer.toNullableNumber(pStats.reb);
+					const pAst = BaseNormalizer.toNullableNumber(pStats.ast);
+					const pStl = BaseNormalizer.toNullableNumber(pStats.stl);
+					const pBlk = BaseNormalizer.toNullableNumber(pStats.blk);
+					const pTov = BaseNormalizer.toNullableNumber(pStats.tov);
+					const pPf = BaseNormalizer.toNullableNumber(pStats.pf);
 
 					allPlayers.push({
 						game_id: gameId,
@@ -246,13 +241,13 @@ export async function transformBLeague(rawDir, year, options = {}) {
 						min: pStats.min ? String(BaseNormalizer.parseMinutesToFloat(pStats.min)) : null,
 						fgm: pFgm,
 						fga: pFga,
-						fg_pct: pFga > 0 ? Number((pFgm / pFga).toFixed(3)) : 0.0,
+						fg_pct: BaseNormalizer.calculateNullableRate(pFgm, pFga),
 						fg3m: pFg3m,
 						fg3a: pFg3a,
-						fg3_pct: pFg3a > 0 ? Number((pFg3m / pFg3a).toFixed(3)) : 0.0,
+						fg3_pct: BaseNormalizer.calculateNullableRate(pFg3m, pFg3a),
 						ftm: pFtm,
 						fta: pFta,
-						ft_pct: pFta > 0 ? Number((pFtm / pFta).toFixed(3)) : 0.0,
+						ft_pct: BaseNormalizer.calculateNullableRate(pFtm, pFta),
 						oreb: pOreb,
 						dreb: pDreb,
 						reb: pReb,
@@ -262,7 +257,7 @@ export async function transformBLeague(rawDir, year, options = {}) {
 						tov: pTov,
 						pf: pPf,
 						pts: pPts,
-						plus_minus: Number(pStats.plus_minus ?? 0.0),
+						plus_minus: BaseNormalizer.toNullableNumber(pStats.plus_minus),
 						ts_pct: BaseNormalizer.calculateTSPct(pPts, pFga, pFta),
 						efg_pct: BaseNormalizer.calculateEFGPct(pFgm, pFg3m, pFga),
 						game_score: BaseNormalizer.calculateGameScore(
@@ -277,8 +272,9 @@ export async function transformBLeague(rawDir, year, options = {}) {
 				// Points Reconciliation: Check for variance between team total score and player point sums.
 				// B.League box scores occasionally carry shot-chart inconsistencies, so the official
 				// team score stays authoritative and the difference lands on a Team/Bench row.
-				const variance = pts - playerPtsSum;
-				if (variance !== 0 && pts > 0) {
+				const playerPtsSum = BaseNormalizer.sumNullableNumbers(playerPts);
+				const variance = pts === null || playerPtsSum === null ? null : pts - playerPtsSum;
+				if (variance !== null && variance !== 0 && pts > 0) {
 					allPlayers.push({
 						game_id: gameId,
 						player_id: `${canonicalTeamId}_team`,
@@ -290,28 +286,28 @@ export async function transformBLeague(rawDir, year, options = {}) {
 						start_position: '',
 						comment: 'Points Variance Reconciliation',
 						min: '0.0',
-						fgm: 0,
-						fga: 0,
-						fg_pct: 0.0,
-						fg3m: 0,
-						fg3a: 0,
-						fg3_pct: 0.0,
-						ftm: 0,
-						fta: 0,
-						ft_pct: 0.0,
-						oreb: 0,
-						dreb: 0,
-						reb: 0,
-						ast: 0,
-						stl: 0,
-						blk: 0,
-						tov: 0,
-						pf: 0,
+						fgm: null,
+						fga: null,
+						fg_pct: null,
+						fg3m: null,
+						fg3a: null,
+						fg3_pct: null,
+						ftm: null,
+						fta: null,
+						ft_pct: null,
+						oreb: null,
+						dreb: null,
+						reb: null,
+						ast: null,
+						stl: null,
+						blk: null,
+						tov: null,
+						pf: null,
 						pts: variance,
-						plus_minus: 0.0,
-						ts_pct: 0.0,
-						efg_pct: 0.0,
-						game_score: variance,
+						plus_minus: null,
+						ts_pct: null,
+						efg_pct: null,
+						game_score: null,
 						season: String(year),
 						league: 'bleague',
 						synced: 0

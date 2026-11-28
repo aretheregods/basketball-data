@@ -1,4 +1,6 @@
 import fs from 'fs/promises';
+import fsSync from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import path from 'path';
 import { BaseNormalizer } from '#utils';
 import { transformEurope } from '../scrapers/europe/europe_transform.mjs';
@@ -25,6 +27,100 @@ function mapResultSet(resultSet) {
 		});
 		return obj;
 	});
+}
+
+/** @param {number|null} made @param {number|null} attempts @returns {number|null} */
+function nullableRate(made, attempts) {
+	return BaseNormalizer.calculateNullableRate(made, attempts);
+}
+
+/** @param {Record<string, any>[]} players @param {string} field @param {string} [fallbackField] @returns {number|null} */
+function sumNullablePlayerStat(players, field, fallbackField) {
+	if (players.length === 0) return null;
+	const values = players.map((player) => {
+		const stats = player.statistics || {};
+		return BaseNormalizer.toNullableNumber(stats[field]) ??
+			(fallbackField ? BaseNormalizer.toNullableNumber(stats[fallbackField]) : null);
+	});
+	return BaseNormalizer.sumNullableNumbers(values);
+}
+
+function addPbpTeamAlias(aliasMap, sourceId, canonicalId) {
+	if (sourceId === null || sourceId === undefined || canonicalId === null || canonicalId === undefined) return;
+	const alias = String(sourceId).trim();
+	const canonical = String(canonicalId).trim();
+	if (!alias || !canonical) return;
+	aliasMap.set(alias, canonical);
+	aliasMap.set(alias.toUpperCase(), canonical);
+}
+
+function sourcePbpTeamAliases(league, rawData, canonicalTeams) {
+	const aliases = new Map();
+	const root = rawData?.data && typeof rawData.data === 'object' ? rawData.data : rawData;
+	const addTeam = (team, canonicalId) => {
+		if (!team || typeof team !== 'object') return;
+		for (const key of ['id', 'external_id', 'externalId', 'teamId', 'team_id', 'team_code', 'teamCode', 'code', 'name', 'teamName']) {
+			addPbpTeamAlias(aliases, team[key], canonicalId);
+		}
+	};
+	addTeam(root?.home_team || root?.homeTeam, canonicalTeams?.homeTeamId);
+	addTeam(root?.away_team || root?.awayTeam, canonicalTeams?.awayTeamId);
+	addPbpTeamAlias(aliases, root?.homeTeamId, canonicalTeams?.homeTeamId);
+	addPbpTeamAlias(aliases, root?.awayTeamId, canonicalTeams?.awayTeamId);
+	if (String(league).toLowerCase().startsWith('nbl')) {
+		const pbp = Array.isArray(root?.play_by_play) ? root.play_by_play : [];
+		for (const event of pbp) {
+			const side = event?.team_id === root?.home_team?.id || event?.team_id === root?.home_team?.external_id ? 'home'
+				: event?.team_id === root?.away_team?.id || event?.team_id === root?.away_team?.external_id ? 'away' : null;
+			if (side) addPbpTeamAlias(aliases, event.team_id, side === 'home' ? canonicalTeams?.homeTeamId : canonicalTeams?.awayTeamId);
+		}
+	}
+	if (String(league).toLowerCase().startsWith('europe')) {
+		const pbp = rawData?.pbp && typeof rawData.pbp === 'object' ? rawData.pbp : rawData;
+		for (const key of ['TeamA', 'CodeTeamA', 'teamA', 'codeTeamA']) addPbpTeamAlias(aliases, pbp?.[key], canonicalTeams?.homeTeamId);
+		for (const key of ['TeamB', 'CodeTeamB', 'teamB', 'codeTeamB']) addPbpTeamAlias(aliases, pbp?.[key], canonicalTeams?.awayTeamId);
+	}
+	return aliases;
+}
+
+/** Normalize provider-specific PBP team identifiers to the schedule's canonical IDs. */
+export function normalizePbpTeamIdentities(league, rawData, canonicalTeams, events) {
+	if (!canonicalTeams || !Array.isArray(events)) return { unmappedCount: 0 };
+	const participantIds = new Set([String(canonicalTeams.homeTeamId), String(canonicalTeams.awayTeamId)]);
+	const aliases = sourcePbpTeamAliases(league, rawData, canonicalTeams);
+	let unmappedCount = 0;
+	for (const event of events) {
+		if (event.team_id === null || event.team_id === undefined || event.team_id === '') continue;
+		const sourceId = String(event.team_id).trim();
+		// Providers commonly encode period/clock events with teamId 0. That is a
+		// deliberate no-team marker, not an unresolved participant identity.
+		if (sourceId === '0') {
+			event.team_id = null;
+			continue;
+		}
+		const mappedId = aliases.get(sourceId) || aliases.get(sourceId.toUpperCase());
+		if (mappedId) event.team_id = mappedId;
+		else if (!participantIds.has(sourceId)) {
+			if (String(league).toLowerCase().startsWith('nba')) event.team_id = null;
+			else unmappedCount++;
+		}
+	}
+	return { unmappedCount };
+}
+
+/** Classifies what the normalized PBP archive can honestly provide for one source payload. */
+export function classifyPbpArchive(gameId, rawData, eventCount, updatedAt = new Date().toISOString(), competitionId = null) {
+	const completeness = rawData?.source === 'period_scores' ? 'summary_only' : eventCount > 0 ? 'detailed' : 'unavailable';
+	return {
+		game_id: String(gameId),
+		...(competitionId ? { competition_id: String(competitionId) } : {}),
+		source: rawData?.source || 'basketball-data normalized archive',
+		transform_version: 'stage2-v1',
+		completeness,
+		event_count: eventCount,
+		event_sha256: null,
+		updated_at: updatedAt,
+	};
 }
 
 /**
@@ -112,6 +208,45 @@ export async function transformStage(league, year, options = {}) {
 
 		const allEvents = [];
 		const allStints = [];
+		const allArchives = [];
+		const canonicalTeamsByGame = new Map();
+		const catalogGamesById = new Map();
+		let canonicalCatalogAvailable = false;
+		try {
+			const catalogPath = path.resolve('data/transformed', league.toLowerCase(), String(year), 'transformed.json');
+			const catalog = JSON.parse(await fs.readFile(catalogPath, 'utf8'));
+			canonicalCatalogAvailable = true;
+			for (const game of (catalog.games?.length ? catalog.games : catalog.europe_games || [])) {
+				catalogGamesById.set(String(game.id), game);
+				canonicalTeamsByGame.set(String(game.id), { homeTeamId: game.home_team_id, awayTeamId: game.away_team_id });
+			}
+		} catch {
+			console.warn(`⚠️ Canonical ${league.toUpperCase()} schedule catalog unavailable; PBP team IDs will retain provider identifiers.`);
+		}
+		if (league.toLowerCase() === 'europe') {
+			// European schedules are stored in one SQLite file per competition; the shared
+			// transformed catalog can represent only the last league transformed. Read each
+			// league's authoritative schedule directly so PBP validation has complete coverage.
+			for (const [leagueId, config] of Object.entries(EUROPE_LEAGUE_REGISTRY)) {
+				const databasePath = path.resolve('data/SQL', `${config.dbFile.replace(/\.sqlite$/i, '').toUpperCase()}.sqlite`);
+				if (!fsSync.existsSync(databasePath)) continue;
+				let database;
+				try {
+					database = new DatabaseSync(databasePath, { readOnly: true });
+					const games = database.prepare('SELECT id, competition_id, home_team_id, away_team_id, home_score, away_score, game_state FROM games WHERE season_id = ?').all(String(year));
+					canonicalCatalogAvailable = true;
+					for (const game of games) {
+						const catalogGame = { ...game, competition_id: game.competition_id || leagueId };
+						catalogGamesById.set(String(game.id), catalogGame);
+						canonicalTeamsByGame.set(String(game.id), { homeTeamId: game.home_team_id, awayTeamId: game.away_team_id });
+					}
+				} catch (error) {
+					console.warn(`⚠️ Could not read canonical schedule from ${databasePath}: ${error.message}`);
+				} finally {
+					database?.close();
+				}
+			}
+		}
 
 		let transformFn;
 		if (league.toLowerCase().startsWith('wnba')) {
@@ -125,7 +260,7 @@ export async function transformStage(league, year, options = {}) {
 			transformFn = (gameId, rawData) => transformNblPbp(gameId, rawData, `NBL${year}`);
 		} else if (league.toLowerCase().startsWith('bleague')) {
 			const { transformBLeaguePbp } = await import('../scrapers/bleague/pbp/BLeaguePbpTransformer.mjs');
-			transformFn = (gameId, rawData) => transformBLeaguePbp(gameId, rawData, `BLEAGUE${year}`);
+			transformFn = (gameId, rawData) => transformBLeaguePbp(gameId, rawData, `BLEAGUE${year}`, canonicalTeamsByGame.get(String(gameId)) || null);
 		} else if (league.toLowerCase().startsWith('cba')) {
 			const { transformCbaPbp } = await import('../scrapers/cba/pbp/CbaPbpTransformer.mjs');
 			transformFn = (gameId, rawData) => transformCbaPbp(gameId, rawData, rawData?.competitionId === 'cba_club_cup' ? 'cba_club_cup' : `CBA${year}`);
@@ -175,7 +310,7 @@ export async function transformStage(league, year, options = {}) {
 				if (prefix === 'F' || clean.includes('_korisliiga_') || compId.includes('korisliiga') || compId.includes('finnish_korsiliiga')) {
 					return transformKorisliigaPbp(gameId, rawData);
 				}
-				return transformEuroleaguePbp(gameId, rawData);
+				return transformEuroleaguePbp(gameId, rawData, canonicalTeamsByGame.get(String(gameId)) || null);
 			};
 		} else {
 			throw new Error(`PBP transformation not implemented for league: ${league}`);
@@ -189,19 +324,70 @@ export async function transformStage(league, year, options = {}) {
 				if (!rawData) continue;
 				const gameId = fileName.replace('.json', '');
 				const result = transformFn(gameId, rawData);
+				if (league.toLowerCase().startsWith('europe') && rawData.source === 'fiba_livestats') {
+					const canonicalTeams = canonicalTeamsByGame.get(String(gameId));
+					if (canonicalTeams) {
+						for (const event of result?.events || []) {
+							if (event.team_id === '1') event.team_id = canonicalTeams.homeTeamId;
+							else if (event.team_id === '2') event.team_id = canonicalTeams.awayTeamId;
+						}
+					}
+				}
+				let events = result && Array.isArray(result.events) ? result.events : [];
+				let stints = result && Array.isArray(result.stints) ? result.stints : [];
+				let archiveSource = rawData;
+				const catalogGame = catalogGamesById.get(String(gameId));
+				let unmappedPbpTeamCount = 0;
+				if (!catalogGame && canonicalCatalogAvailable && !league.toLowerCase().startsWith('nba')) {
+					events = [];
+					stints = [];
+					archiveSource = { source: `source_unavailable:missing_canonical_schedule:${rawData?.source || 'provider'}` };
+				}
+				if (catalogGame) {
+					({ unmappedCount: unmappedPbpTeamCount } = normalizePbpTeamIdentities(league, rawData, canonicalTeamsByGame.get(String(gameId)), events));
+				}
+				if (unmappedPbpTeamCount > 0) {
+					events = [];
+					stints = [];
+					archiveSource = { source: `source_unavailable:unmapped_team_identity:${rawData?.source || 'provider'}:${unmappedPbpTeamCount}` };
+				}
+				if (events.length && catalogGame?.game_state === 'final') {
+					const orderedEvents = [...events].sort((left, right) => left.period - right.period || right.seconds_remaining - left.seconds_remaining || String(left.event_id).localeCompare(String(right.event_id)));
+					const terminal = orderedEvents.at(-1);
+					if (Number(terminal?.home_score) !== Number(catalogGame.home_score) || Number(terminal?.away_score) !== Number(catalogGame.away_score)) {
+						events = [];
+						stints = [];
+						archiveSource = { source: `source_unavailable:partial_or_score_mismatch:${rawData?.source || 'provider'}` };
+					}
+				}
+				const competitionByPrefix = { E: 'euroleague', U: 'eurocup', B: 'bcl', A: 'acb', L: 'lnb', I: 'lba', G: 'gbl', D: 'bbl', K: 'lkl', V: 'aba', N: 'bnxt', F: 'korisliiga' };
+				const archiveCompetition = catalogGame?.competition_id || (league.toLowerCase().startsWith('europe') ? competitionByPrefix[getEuropeGamePrefix(gameId)] : league.toLowerCase());
+				allArchives.push(classifyPbpArchive(gameId, archiveSource, events.length, new Date().toISOString(), archiveCompetition || null));
 				if (result && Array.isArray(result.events)) {
-					allEvents.push(...result.events);
+					allEvents.push(...events);
 				}
 				if (result && Array.isArray(result.stints)) {
-					allStints.push(...result.stints);
+					allStints.push(...stints);
 				}
 			} catch (err) {
 				console.error(`❌ Failed to transform PBP file ${filePath}:`, err);
 				throw err;
 			}
 		}
+		try {
+			const catalogPath = path.resolve('data/transformed', league, String(year), 'transformed.json');
+			const catalog = JSON.parse(await fs.readFile(catalogPath, 'utf8'));
+			const archiveByGame = new Map(allArchives.map((archive) => [archive.game_id, archive]));
+			for (const game of (catalog.games?.length ? catalog.games : catalog.europe_games?.length ? catalog.europe_games : catalog.catalog_games || [])) {
+				if (game.game_state !== 'final' || archiveByGame.has(String(game.id))) continue;
+				const unavailable = classifyPbpArchive(game.id, { source: 'source_unavailable:no cached PBP payload' }, 0, new Date().toISOString(), game.competition_id || null);
+				allArchives.push(unavailable);
+			}
+		} catch (error) {
+			if (error.code !== 'ENOENT') throw error;
+		}
 
-		const pbpResult = { events: allEvents, stints: allStints };
+		const pbpResult = { events: allEvents, stints: allStints, archives: allArchives };
 		const cacheKey = requestedComps && requestedComps !== 'all' ? requestedComps.replaceAll(',', '_') : 'all';
 		const cacheDir = path.resolve(outputDirectory, league, 'pbp', cacheKey, String(year));
 		await fs.mkdir(cacheDir, { recursive: true });
@@ -227,9 +413,28 @@ export async function transformStage(league, year, options = {}) {
 				}
 			}
 		}
+		const verifiedFinalGameIds = [];
+		if (europeCompetitionFilter?.includes('korisliiga')) {
+			const pbpDir = path.resolve('data/raw/europe/pbp/korisliiga', String(year));
+			const schedule = europeSchedules.find((entry) => String(entry?.competitionId || '').toLowerCase() === 'korisliiga');
+			const fixtures = new Map((schedule?.games || []).map((fixture) => [String(fixture.game_public_id), fixture]));
+			for (const file of await fs.readdir(pbpDir).catch(() => [])) {
+				if (!file.endsWith('.json')) continue;
+				const rawPbp = JSON.parse(await fs.readFile(path.join(pbpDir, file), 'utf8'));
+				const gameId = String(rawPbp.gameId || '');
+				const fixture = fixtures.get(gameId.slice(gameId.indexOf('_') + 1));
+				const actions = Array.isArray(rawPbp.actions) ? rawPbp.actions : [];
+				const terminal = actions.at(-1);
+				if (fixture?.localDate && fixture.score_a !== null && fixture.score_a !== undefined && fixture.score_b !== null && fixture.score_b !== undefined
+					&& Number(terminal?.homeScore) === Number(fixture.score_a) && Number(terminal?.awayScore) === Number(fixture.score_b)) {
+					verifiedFinalGameIds.push(gameId);
+				}
+			}
+		}
 		const result = await transformEurope(rawDir, year, {
 			...(europeCompetitionFilter ? { competitions: europeCompetitionFilter } : {}),
 			...(europeSchedules.length ? { schedules: europeSchedules } : {}),
+			verifiedFinalGameIds,
 		});
 
 		// Apply supplemental overrides if present
@@ -261,7 +466,27 @@ export async function transformStage(league, year, options = {}) {
 	}
 
 	if (league.toLowerCase() === 'cba' || league.toLowerCase().startsWith('cba')) {
-		const result = await transformCBA(rawDir, year);
+		let schedule = [];
+		const scheduleDir = path.resolve('data/raw/cba/schedule', String(year));
+		try {
+			const snapshots = (await fs.readdir(scheduleDir))
+				.filter((file) => file.startsWith('official_') && file.endsWith('.json'))
+				.sort()
+				.reverse();
+			const byScheduleId = new Map();
+			for (const file of snapshots) {
+				const snapshot = JSON.parse(await fs.readFile(path.join(scheduleDir, file), 'utf8'));
+				for (const game of Array.isArray(snapshot.games) ? snapshot.games : []) {
+					const scheduleId = String(game.scheduleId || '').trim();
+					if (scheduleId && !byScheduleId.has(scheduleId)) byScheduleId.set(scheduleId, game);
+				}
+			}
+			schedule = [...byScheduleId.values()];
+		} catch (error) {
+			// Older CBA archives may have no official schedule snapshot. The transformer
+			// will quarantine rows without enough metadata rather than invent identity.
+		}
+		const result = await transformCBA(rawDir, year, { schedule });
 
 		// Apply generic system game score overrides if present
 		try {
@@ -467,6 +692,10 @@ export async function transformStage(league, year, options = {}) {
 			}
 
 			const wnbaGameId = String(rawData.parameters?.GameID || rawData.gameId || '').trim();
+			if (league.toLowerCase() === 'nba' && Number(rawData.gameStatus) !== 3) {
+				console.log(`⏭️ [Transform] Skipping NBA box-score snapshot that is not final: ${fileName} (status ${rawData.gameStatus ?? 'unknown'})`);
+				continue;
+			}
 			if (BaseNormalizer.isGameUnplayed(rawData, league)) {
 				console.log(`⏭️ [Transform] Skipping unplayed/future game: ${fileName}`);
 				continue;
@@ -488,25 +717,25 @@ export async function transformStage(league, year, options = {}) {
 							game_id: gameId, team_id: Number(team.TEAM_ID), team_name: teamName,
 							team_abbreviation: BaseNormalizer.cleanString(team.TEAM_ABBREVIATION || ''),
 							team_city: BaseNormalizer.cleanString(team.TEAM_CITY || ''), min: team.MIN ? String(team.MIN) : null,
-							fgm: Number(team.FGM || 0), fga: Number(team.FGA || 0), fg_pct: Number(team.FG_PCT || 0),
-							fg3m: Number(team.FG3M || 0), fg3a: Number(team.FG3A || 0), fg3_pct: Number(team.FG3_PCT || 0),
-							ftm: Number(team.FTM || 0), fta: Number(team.FTA || 0), ft_pct: Number(team.FT_PCT || 0),
-							oreb: Number(team.OREB || 0), dreb: Number(team.DREB || 0), reb: Number(team.REB || 0),
-							ast: Number(team.AST || 0), stl: Number(team.STL || 0), blk: Number(team.BLK || 0),
-							tov: Number(team.TO || 0), pf: Number(team.PF || 0), pts: Number(team.PTS || 0),
-							plus_minus: Number(team.PLUS_MINUS || 0),
-							ts_pct: BaseNormalizer.calculateTSPct(Number(team.PTS || 0), Number(team.FGA || 0), Number(team.FTA || 0)),
-							efg_pct: BaseNormalizer.calculateEFGPct(Number(team.FGM || 0), Number(team.FG3M || 0), Number(team.FGA || 0)),
+							fgm: BaseNormalizer.toNullableNumber(team.FGM), fga: BaseNormalizer.toNullableNumber(team.FGA), fg_pct: BaseNormalizer.toNullableNumber(team.FG_PCT),
+							fg3m: BaseNormalizer.toNullableNumber(team.FG3M), fg3a: BaseNormalizer.toNullableNumber(team.FG3A), fg3_pct: BaseNormalizer.toNullableNumber(team.FG3_PCT),
+							ftm: BaseNormalizer.toNullableNumber(team.FTM), fta: BaseNormalizer.toNullableNumber(team.FTA), ft_pct: BaseNormalizer.toNullableNumber(team.FT_PCT),
+							oreb: BaseNormalizer.toNullableNumber(team.OREB), dreb: BaseNormalizer.toNullableNumber(team.DREB), reb: BaseNormalizer.toNullableNumber(team.REB),
+							ast: BaseNormalizer.toNullableNumber(team.AST), stl: BaseNormalizer.toNullableNumber(team.STL), blk: BaseNormalizer.toNullableNumber(team.BLK),
+							tov: BaseNormalizer.toNullableNumber(team.TO), pf: BaseNormalizer.toNullableNumber(team.PF), pts: BaseNormalizer.toNullableNumber(team.PTS),
+							plus_minus: BaseNormalizer.toNullableNumber(team.PLUS_MINUS),
+							ts_pct: BaseNormalizer.calculateTSPct(BaseNormalizer.toNullableNumber(team.PTS), BaseNormalizer.toNullableNumber(team.FGA), BaseNormalizer.toNullableNumber(team.FTA)),
+							efg_pct: BaseNormalizer.calculateEFGPct(BaseNormalizer.toNullableNumber(team.FGM), BaseNormalizer.toNullableNumber(team.FG3M), BaseNormalizer.toNullableNumber(team.FGA)),
 							season: String(year), league: 'wnba', synced: 0,
 						});
 					}
 					for (const player of rawPlayers) {
 						if (!player.PLAYER_ID) continue;
-						const pts = Number(player.PTS || 0), fgm = Number(player.FGM || 0), fga = Number(player.FGA || 0);
-						const fg3m = Number(player.FG3M || 0), fg3a = Number(player.FG3A || 0), fta = Number(player.FTA || 0);
-						const ftm = Number(player.FTM || 0), oreb = Number(player.OREB || 0), dreb = Number(player.DREB || 0);
-						const ast = Number(player.AST || 0), stl = Number(player.STL || 0), blk = Number(player.BLK || 0);
-						const pf = Number(player.PF || 0), tov = Number(player.TO || 0);
+						const pts = BaseNormalizer.toNullableNumber(player.PTS), fgm = BaseNormalizer.toNullableNumber(player.FGM), fga = BaseNormalizer.toNullableNumber(player.FGA);
+						const fg3m = BaseNormalizer.toNullableNumber(player.FG3M), fg3a = BaseNormalizer.toNullableNumber(player.FG3A), fta = BaseNormalizer.toNullableNumber(player.FTA);
+						const ftm = BaseNormalizer.toNullableNumber(player.FTM), oreb = BaseNormalizer.toNullableNumber(player.OREB), dreb = BaseNormalizer.toNullableNumber(player.DREB);
+						const ast = BaseNormalizer.toNullableNumber(player.AST), stl = BaseNormalizer.toNullableNumber(player.STL), blk = BaseNormalizer.toNullableNumber(player.BLK);
+						const pf = BaseNormalizer.toNullableNumber(player.PF), tov = BaseNormalizer.toNullableNumber(player.TO);
 						const name = BaseNormalizer.cleanString(player.PLAYER_NAME || '');
 						allPlayers.push({
 							game_id: gameId, player_id: Number(player.PLAYER_ID), player_name: name,
@@ -516,10 +745,10 @@ export async function transformStage(league, year, options = {}) {
 							start_position: BaseNormalizer.cleanString(player.START_POSITION || ''),
 							comment: BaseNormalizer.cleanString(player.COMMENT || ''),
 							min: player.MIN ? String(player.MIN) : null, fgm, fga,
-							fg_pct: Number(player.FG_PCT || 0), fg3m, fg3a, fg3_pct: Number(player.FG3_PCT || 0),
-							ftm, fta, ft_pct: Number(player.FT_PCT || 0), oreb, dreb,
-							reb: Number(player.REB || 0), ast, stl, blk, tov, pf, pts,
-							plus_minus: Number(player.PLUS_MINUS || 0),
+							fg_pct: BaseNormalizer.toNullableNumber(player.FG_PCT), fg3m, fg3a, fg3_pct: BaseNormalizer.toNullableNumber(player.FG3_PCT),
+							ftm, fta, ft_pct: BaseNormalizer.toNullableNumber(player.FT_PCT), oreb, dreb,
+							reb: BaseNormalizer.toNullableNumber(player.REB), ast, stl, blk, tov, pf, pts,
+							plus_minus: BaseNormalizer.toNullableNumber(player.PLUS_MINUS),
 							ts_pct: BaseNormalizer.calculateTSPct(pts, fga, fta),
 							efg_pct: BaseNormalizer.calculateEFGPct(fgm, fg3m, fga),
 							game_score: BaseNormalizer.calculateGameScore(pts, fgm, fga, fta, ftm, oreb, dreb, stl, ast, blk, pf, tov),
@@ -1299,8 +1528,8 @@ export async function transformStage(league, year, options = {}) {
 					return clean.toLowerCase().replace(/[^a-z0-9\s-]/g, '').trim().replace(/\s+/g, '-');
 				};
 
-				const homeScore = Number(rawData.homeTeam?.score ?? 0);
-				const awayScore = Number(rawData.awayTeam?.score ?? 0);
+				const homeScore = BaseNormalizer.toNullableNumber(rawData.homeTeam?.score);
+				const awayScore = BaseNormalizer.toNullableNumber(rawData.awayTeam?.score);
 
 				const processNblTeam = (teamObj, isHome, otherScore) => {
 					if (!teamObj) return;
@@ -1310,27 +1539,21 @@ export async function transformStage(league, year, options = {}) {
 					const teamAbbreviation = officialTeam?.team_code || '';
 
 					const players = teamObj.players || [];
-					let fgm = 0, fga = 0, fg3m = 0, fg3a = 0, ftm = 0, fta = 0;
-					let oreb = 0, dreb = 0, reb = 0, ast = 0, stl = 0, blk = 0, tov = 0, pf = 0;
-					const pts = teamObj.score || 0;
-
-					for (const p of players) {
-						const pStats = p.statistics || {};
-						fgm += Number(pStats.fgm ?? 0);
-						fga += Number(pStats.fga ?? 0);
-						fg3m += Number(pStats.fg3m ?? 0);
-						fg3a += Number(pStats.fg3a ?? 0);
-						ftm += Number(pStats.ftm ?? 0);
-						fta += Number(pStats.fta ?? 0);
-						oreb += Number(pStats.oreb ?? 0);
-						dreb += Number(pStats.dreb ?? 0);
-						reb += Number(pStats.reb ?? 0);
-						ast += Number(pStats.ast ?? 0);
-						stl += Number(pStats.stl ?? 0);
-						blk += Number(pStats.blk ?? 0);
-						tov += Number(pStats.tov ?? 0);
-						pf += Number(pStats.pf ?? 0);
-					}
+					const fgm = sumNullablePlayerStat(players, 'fgm');
+					const fga = sumNullablePlayerStat(players, 'fga');
+					const fg3m = sumNullablePlayerStat(players, 'fg3m');
+					const fg3a = sumNullablePlayerStat(players, 'fg3a', 'threePointersAttempted');
+					const ftm = sumNullablePlayerStat(players, 'ftm');
+					const fta = sumNullablePlayerStat(players, 'fta');
+					const oreb = sumNullablePlayerStat(players, 'oreb');
+					const dreb = sumNullablePlayerStat(players, 'dreb');
+					const reb = sumNullablePlayerStat(players, 'reb');
+					const ast = sumNullablePlayerStat(players, 'ast');
+					const stl = sumNullablePlayerStat(players, 'stl');
+					const blk = sumNullablePlayerStat(players, 'blk');
+					const tov = sumNullablePlayerStat(players, 'tov');
+					const pf = sumNullablePlayerStat(players, 'pf');
+					const pts = BaseNormalizer.toNullableNumber(teamObj.score);
 
 					allTeams.push({
 						game_id: gameId,
@@ -1341,13 +1564,13 @@ export async function transformStage(league, year, options = {}) {
 						min: '200:00',
 						fgm,
 						fga,
-						fg_pct: fga > 0 ? Number((fgm / fga).toFixed(3)) : 0.0,
+						fg_pct: nullableRate(fgm, fga),
 						fg3m,
 						fg3a,
-						fg3_pct: fg3a > 0 ? Number((fg3m / fg3a).toFixed(3)) : 0.0,
+						fg3_pct: nullableRate(fg3m, fg3a),
 						ftm,
 						fta,
-						ft_pct: fta > 0 ? Number((ftm / fta).toFixed(3)) : 0.0,
+						ft_pct: nullableRate(ftm, fta),
 						oreb,
 						dreb,
 						reb,
@@ -1357,7 +1580,7 @@ export async function transformStage(league, year, options = {}) {
 						tov,
 						pf,
 						pts,
-						plus_minus: pts - otherScore,
+						plus_minus: pts === null || otherScore === null ? null : pts - otherScore,
 						ts_pct: BaseNormalizer.calculateTSPct(pts, fga, fta),
 						efg_pct: BaseNormalizer.calculateEFGPct(fgm, fg3m, fga),
 						season: String(year),
@@ -1368,21 +1591,21 @@ export async function transformStage(league, year, options = {}) {
 					for (const p of players) {
 						const pStats = p.statistics || {};
 						const rawPlayerName = p.playerName || '';
-						const pPts = Number(pStats.pts ?? 0);
-						const pFgm = Number(pStats.fgm ?? 0);
-						const pFga = Number(pStats.fga ?? 0);
-						const pFg3m = Number(pStats.fg3m ?? 0);
-						const pFg3a = Number(pStats.fg3a ?? pStats.threePointersAttempted ?? 0);
-						const pFtm = Number(pStats.ftm ?? 0);
-						const pFta = Number(pStats.fta ?? 0);
-						const pOreb = Number(pStats.oreb ?? 0);
-						const pDreb = Number(pStats.dreb ?? 0);
-						const pReb = Number(pStats.reb ?? 0);
-						const pAst = Number(pStats.ast ?? 0);
-						const pStl = Number(pStats.stl ?? 0);
-						const pBlk = Number(pStats.blk ?? 0);
-						const pTov = Number(pStats.tov ?? 0);
-						const pPf = Number(pStats.pf ?? 0);
+						const pPts = BaseNormalizer.toNullableNumber(pStats.pts);
+						const pFgm = BaseNormalizer.toNullableNumber(pStats.fgm);
+						const pFga = BaseNormalizer.toNullableNumber(pStats.fga);
+						const pFg3m = BaseNormalizer.toNullableNumber(pStats.fg3m);
+						const pFg3a = BaseNormalizer.toNullableNumber(pStats.fg3a) ?? BaseNormalizer.toNullableNumber(pStats.threePointersAttempted);
+						const pFtm = BaseNormalizer.toNullableNumber(pStats.ftm);
+						const pFta = BaseNormalizer.toNullableNumber(pStats.fta);
+						const pOreb = BaseNormalizer.toNullableNumber(pStats.oreb);
+						const pDreb = BaseNormalizer.toNullableNumber(pStats.dreb);
+						const pReb = BaseNormalizer.toNullableNumber(pStats.reb);
+						const pAst = BaseNormalizer.toNullableNumber(pStats.ast);
+						const pStl = BaseNormalizer.toNullableNumber(pStats.stl);
+						const pBlk = BaseNormalizer.toNullableNumber(pStats.blk);
+						const pTov = BaseNormalizer.toNullableNumber(pStats.tov);
+						const pPf = BaseNormalizer.toNullableNumber(pStats.pf);
 
 						allPlayers.push({
 							game_id: gameId,
@@ -1397,13 +1620,13 @@ export async function transformStage(league, year, options = {}) {
 							min: pStats.min ? String(BaseNormalizer.parseMinutesToFloat(pStats.min)) : null,
 							fgm: pFgm,
 							fga: pFga,
-							fg_pct: pFga > 0 ? Number((pFgm / pFga).toFixed(3)) : 0.0,
+							fg_pct: nullableRate(pFgm, pFga),
 							fg3m: pFg3m,
 							fg3a: pFg3a,
-							fg3_pct: pFg3a > 0 ? Number((pFg3m / pFg3a).toFixed(3)) : 0.0,
+							fg3_pct: nullableRate(pFg3m, pFg3a),
 							ftm: pFtm,
 							fta: pFta,
-							ft_pct: pFta > 0 ? Number((pFtm / pFta).toFixed(3)) : 0.0,
+							ft_pct: nullableRate(pFtm, pFta),
 							oreb: pOreb,
 							dreb: pDreb,
 							reb: pReb,
@@ -1413,7 +1636,7 @@ export async function transformStage(league, year, options = {}) {
 							tov: pTov,
 							pf: pPf,
 							pts: pPts,
-							plus_minus: Number(pStats.plus_minus ?? 0.0),
+							plus_minus: BaseNormalizer.toNullableNumber(pStats.plus_minus),
 							ts_pct: BaseNormalizer.calculateTSPct(pPts, pFga, pFta),
 							efg_pct: BaseNormalizer.calculateEFGPct(pFgm, pFg3m, pFga),
 							game_score: BaseNormalizer.calculateGameScore(
@@ -1443,20 +1666,20 @@ export async function transformStage(league, year, options = {}) {
 					const teamAbbrev = teamObj.teamTricode ? BaseNormalizer.cleanString(teamObj.teamTricode) : '';
 
 					const tStats = teamObj.statistics || {};
-					const pts = Number(tStats.points ?? 0);
-					const fgm = Number(tStats.fieldGoalsMade ?? 0);
-					const fga = Number(tStats.fieldGoalsAttempted ?? 0);
-					const fg3m = Number(tStats.threePointersMade ?? 0);
-					const fg3a = Number(tStats.threePointersAttempted ?? 0);
-					const ftm = Number(tStats.freeThrowsMade ?? 0);
-					const fta = Number(tStats.freeThrowsAttempted ?? 0);
-					const oreb = Number(tStats.reboundsOffensive ?? 0);
-					const dreb = Number(tStats.reboundsDefensive ?? 0);
-					const stl = Number(tStats.steals ?? 0);
-					const ast = Number(tStats.assists ?? 0);
-					const blk = Number(tStats.blocks ?? 0);
-					const pf = Number(tStats.foulsPersonal ?? 0);
-					const tov = Number(tStats.turnovers ?? 0);
+					const pts = BaseNormalizer.toNullableNumber(tStats.points);
+					const fgm = BaseNormalizer.toNullableNumber(tStats.fieldGoalsMade);
+					const fga = BaseNormalizer.toNullableNumber(tStats.fieldGoalsAttempted);
+					const fg3m = BaseNormalizer.toNullableNumber(tStats.threePointersMade);
+					const fg3a = BaseNormalizer.toNullableNumber(tStats.threePointersAttempted);
+					const ftm = BaseNormalizer.toNullableNumber(tStats.freeThrowsMade);
+					const fta = BaseNormalizer.toNullableNumber(tStats.freeThrowsAttempted);
+					const oreb = BaseNormalizer.toNullableNumber(tStats.reboundsOffensive);
+					const dreb = BaseNormalizer.toNullableNumber(tStats.reboundsDefensive);
+					const stl = BaseNormalizer.toNullableNumber(tStats.steals);
+					const ast = BaseNormalizer.toNullableNumber(tStats.assists);
+					const blk = BaseNormalizer.toNullableNumber(tStats.blocks);
+					const pf = BaseNormalizer.toNullableNumber(tStats.foulsPersonal);
+					const tov = BaseNormalizer.toNullableNumber(tStats.turnovers);
 
 					const fullTeamName = `${teamCity} ${teamName}`.trim();
 
@@ -1469,23 +1692,23 @@ export async function transformStage(league, year, options = {}) {
 						min: tStats.minutes ? String(BaseNormalizer.parseMinutesToFloat(tStats.minutes)) : null,
 						fgm,
 						fga,
-						fg_pct: Number(tStats.fieldGoalsPercentage ?? 0.0),
+						fg_pct: BaseNormalizer.toNullableNumber(tStats.fieldGoalsPercentage),
 						fg3m,
 						fg3a,
-						fg3_pct: Number(tStats.threePointersPercentage ?? 0.0),
+						fg3_pct: BaseNormalizer.toNullableNumber(tStats.threePointersPercentage),
 						ftm,
 						fta,
-						ft_pct: Number(tStats.freeThrowsPercentage ?? 0.0),
+						ft_pct: BaseNormalizer.toNullableNumber(tStats.freeThrowsPercentage),
 						oreb,
 						dreb,
-						reb: Number(tStats.reboundsTotal ?? 0),
+						reb: BaseNormalizer.toNullableNumber(tStats.reboundsTotal),
 						ast,
 						stl,
 						blk,
 						tov,
 						pf,
 						pts,
-						plus_minus: Number(tStats.plusMinusPoints ?? 0.0),
+						plus_minus: BaseNormalizer.toNullableNumber(tStats.plusMinusPoints),
 						ts_pct: BaseNormalizer.calculateTSPct(pts, fga, fta),
 						efg_pct: BaseNormalizer.calculateEFGPct(fgm, fg3m, fga),
 						season: String(year),
@@ -1532,20 +1755,20 @@ export async function transformStage(league, year, options = {}) {
 						const rawPlayerName = `${firstName} ${familyName}`.trim();
 
 						const pStats = p.statistics || {};
-						const pPts = Number(pStats.points ?? 0);
-						const pFgm = Number(pStats.fieldGoalsMade ?? 0);
-						const pFga = Number(pStats.fieldGoalsAttempted ?? 0);
-						const pFg3m = Number(pStats.threePointersMade ?? 0);
-						const pFg3a = Number(pStats.threePointersAttempted ?? 0);
-						const pFtm = Number(pStats.freeThrowsMade ?? 0);
-						const pFta = Number(pStats.freeThrowsAttempted ?? 0);
-						const pOreb = Number(pStats.reboundsOffensive ?? 0);
-						const pDreb = Number(pStats.reboundsDefensive ?? 0);
-						const pStl = Number(pStats.steals ?? 0);
-						const pAst = Number(pStats.assists ?? 0);
-						const pBlk = Number(pStats.blocks ?? 0);
-						const pPf = Number(pStats.foulsPersonal ?? 0);
-						const pTov = Number(pStats.turnovers ?? 0);
+						const pPts = BaseNormalizer.toNullableNumber(pStats.points);
+						const pFgm = BaseNormalizer.toNullableNumber(pStats.fieldGoalsMade);
+						const pFga = BaseNormalizer.toNullableNumber(pStats.fieldGoalsAttempted);
+						const pFg3m = BaseNormalizer.toNullableNumber(pStats.threePointersMade);
+						const pFg3a = BaseNormalizer.toNullableNumber(pStats.threePointersAttempted);
+						const pFtm = BaseNormalizer.toNullableNumber(pStats.freeThrowsMade);
+						const pFta = BaseNormalizer.toNullableNumber(pStats.freeThrowsAttempted);
+						const pOreb = BaseNormalizer.toNullableNumber(pStats.reboundsOffensive);
+						const pDreb = BaseNormalizer.toNullableNumber(pStats.reboundsDefensive);
+						const pStl = BaseNormalizer.toNullableNumber(pStats.steals);
+						const pAst = BaseNormalizer.toNullableNumber(pStats.assists);
+						const pBlk = BaseNormalizer.toNullableNumber(pStats.blocks);
+						const pPf = BaseNormalizer.toNullableNumber(pStats.foulsPersonal);
+						const pTov = BaseNormalizer.toNullableNumber(pStats.turnovers);
 
 						allPlayers.push({
 							game_id: gameId,
@@ -1560,23 +1783,23 @@ export async function transformStage(league, year, options = {}) {
 							min: pStats.minutes ? String(BaseNormalizer.parseMinutesToFloat(pStats.minutes)) : null,
 							fgm: pFgm,
 							fga: pFga,
-							fg_pct: Number(pStats.fieldGoalsPercentage ?? 0.0),
+						fg_pct: BaseNormalizer.toNullableNumber(pStats.fieldGoalsPercentage),
 							fg3m: pFg3m,
 							fg3a: pFg3a,
-							fg3_pct: Number(pStats.threePointersPercentage ?? 0.0),
+						fg3_pct: BaseNormalizer.toNullableNumber(pStats.threePointersPercentage),
 							ftm: pFtm,
 							fta: pFta,
-							ft_pct: Number(pStats.freeThrowsPercentage ?? 0.0),
+						ft_pct: BaseNormalizer.toNullableNumber(pStats.freeThrowsPercentage),
 							oreb: pOreb,
 							dreb: pDreb,
-							reb: Number(pStats.reboundsTotal ?? 0),
+							reb: BaseNormalizer.toNullableNumber(pStats.reboundsTotal),
 							ast: pAst,
 							stl: pStl,
 							blk: pBlk,
 							tov: pTov,
 							pf: pPf,
 							pts: pPts,
-							plus_minus: Number(pStats.plusMinusPoints ?? 0.0),
+							plus_minus: BaseNormalizer.toNullableNumber(pStats.plusMinusPoints),
 							ts_pct: BaseNormalizer.calculateTSPct(pPts, pFga, pFta),
 							efg_pct: BaseNormalizer.calculateEFGPct(pFgm, pFg3m, pFga),
 							game_score: BaseNormalizer.calculateGameScore(
@@ -1737,11 +1960,25 @@ export async function transformStage(league, year, options = {}) {
 		}
 		const addGame = (game, id, date, home, away) => {
 			if (!id || !date || !home?.tid || !away?.tid) return;
+			const statusCode = Number(game.gameStatus ?? game.st);
+			const statusText = String(game.gameStatusText ?? game.stt ?? '').toLowerCase();
+			const isFinal = statusCode === 3 || /final/.test(statusText);
+			const postponed = String(game.postponedStatus ?? '').toUpperCase() === 'Y' || String(game.ppdst ?? '').toUpperCase() === 'P';
+			const gameState = isFinal ? 'final' : postponed ? 'postponed' : /cancel/.test(statusText) ? 'cancelled' : statusCode === 2 || /progress|live/.test(statusText) ? 'live' : 'scheduled';
+			let boxScore = null;
+			if (isFinal) {
+				try { boxScore = JSON.parse(fsSync.readFileSync(path.resolve(options.sourceDirectory || 'data/raw/nba', String(year), `${id}.json`), 'utf8')); } catch { boxScore = null; }
+			}
+			const boxHome = Number(boxScore?.homeTeam?.statistics?.points ?? boxScore?.homeTeam?.score);
+			const boxAway = Number(boxScore?.awayTeam?.statistics?.points ?? boxScore?.awayTeam?.score);
+			const hasBoxScore = boxScore?.gameStatus === 3 && Number.isFinite(boxHome) && Number.isFinite(boxAway);
 			scheduleGames.set(String(id), {
 				id: String(id), competition_id: 'nba', season_id: String(year), game_date: String(date).slice(0, 10),
 				home_team_id: String(home.tid), away_team_id: String(away.tid),
-				home_score: Number.isFinite(Number(home.s)) && home.s !== '' ? Number(home.s) : null,
-				away_score: Number.isFinite(Number(away.s)) && away.s !== '' ? Number(away.s) : null
+				home_score: isFinal && hasBoxScore ? boxHome : isFinal && Number.isFinite(Number(home.s)) && home.s !== '' ? Number(home.s) : null,
+				away_score: isFinal && hasBoxScore ? boxAway : isFinal && Number.isFinite(Number(away.s)) && away.s !== '' ? Number(away.s) : null,
+				game_state: gameState,
+				scheduled_start: game.gameDateTimeUTC || game.gameDateUTC || null,
 			});
 		};
 		if (Array.isArray(schedule?.lscd)) {
@@ -1880,6 +2117,10 @@ export async function transformStage(league, year, options = {}) {
 			});
 		}
 		if (includedMatches.size > 0) {
+			// This filtered official season schedule is authoritative for the competition/season.
+			// Stage 3 uses this scope to prune legacy catalog rows (for example old preseason
+			// records) that an upsert-only load would otherwise preserve forever.
+			result.authoritative_catalog_scopes = [{ competition_id: 'nbl', season_id: String(year) }];
 			catalogCompetitions.push({ id: 'nbl', name: 'National Basketball League', type: 'league' });
 			const includedGameIds = new Set(includedMatches.keys());
 			for (let index = allTeams.length - 1; index >= 0; index--) {

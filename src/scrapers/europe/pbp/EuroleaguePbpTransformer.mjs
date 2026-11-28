@@ -41,12 +41,12 @@ export function parseEuroClock(minuteStr, rawClock) {
  * @param {Object[]} events
  * @returns {Object[]}
  */
-function buildStintsFromEvents(gameId, seasonCode, events) {
+function buildStintsFromEvents(gameId, seasonCode, events, expectedHomeId = null, expectedAwayId = null) {
 	const stints = [];
 
-	// Determine home and away team IDs from event streams
-	let homeTeamId = null;
-	let awayTeamId = null;
+	// Canonical game participants take precedence over provider first-seen event order.
+	let homeTeamId = expectedHomeId;
+	let awayTeamId = expectedAwayId;
 
 	for (const evt of events) {
 		if (evt.team_id) {
@@ -183,7 +183,7 @@ function buildStintsFromEvents(gameId, seasonCode, events) {
  * @param {Object} rawJson
  * @returns {{ events: Object[], stints: Object[] }}
  */
-export function transformEuroleaguePbp(gameCode, rawJson) {
+export function transformEuroleaguePbp(gameCode, rawJson, canonicalTeams = null) {
 	if (!rawJson) return { events: [], stints: [] };
 
 	let rawEvents = [];
@@ -268,7 +268,14 @@ export function transformEuroleaguePbp(gameCode, rawJson) {
 
 		const isScoring = ['2FGM', '3FGM', 'FTM', 'O2FGM', 'O3FGM', 'D2FGM', 'D3FGM'].includes(String(playType).toUpperCase()) || Number(action.POINTS || action.points || 0) > 0;
 
-		const teamId = (action.TEAM && String(action.TEAM).trim()) || (action.CODETEAM && String(action.CODETEAM).trim()) || null;
+		const sourceTeamId = (action.TEAM && String(action.TEAM).trim()) || (action.CODETEAM && String(action.CODETEAM).trim()) || null;
+		const pbpMeta = rawJson.pbp && typeof rawJson.pbp === 'object' ? rawJson.pbp : rawJson;
+		const homeAliases = new Set([pbpMeta.TeamA, pbpMeta.CodeTeamA].filter(Boolean).map(String));
+		const awayAliases = new Set([pbpMeta.TeamB, pbpMeta.CodeTeamB].filter(Boolean).map(String));
+		const teamId = canonicalTeams && sourceTeamId
+			? homeAliases.has(sourceTeamId) ? canonicalTeams.homeTeamId
+				: awayAliases.has(sourceTeamId) ? canonicalTeams.awayTeamId : sourceTeamId
+			: sourceTeamId;
 		const playerId = (action.PLAYER_ID && String(action.PLAYER_ID).trim()) || null;
 
 		events.push({
@@ -294,7 +301,7 @@ export function transformEuroleaguePbp(gameCode, rawJson) {
 		});
 	}
 
-	const stints = buildStintsFromEvents(gameCode, seasonCode, events);
+	const stints = buildStintsFromEvents(gameCode, seasonCode, events, canonicalTeams?.homeTeamId || null, canonicalTeams?.awayTeamId || null);
 
 	return { events, stints };
 }

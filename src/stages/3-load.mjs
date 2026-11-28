@@ -5,6 +5,35 @@ import { runMigrations } from '../db/migrations-runner.mjs';
 import { EUROPE_LEAGUE_REGISTRY, getLeagueDbPath, isEuropeanLeague, resolveLeagueForCompetition } from '../db/europe_league_registry.mjs';
 
 /**
+ * Reconciles a complete authoritative catalog snapshot by deleting games absent from it.
+ * Dependent rows are removed first so no orphan box-score or play-by-play data remains.
+ * @param {import('node:sqlite').DatabaseSync} db - Target league SQLite database.
+ * @param {{competition_id:string, season_id:string, game_ids:string[]}} scope - Complete catalog scope.
+ * @returns {number} Number of stale games removed.
+ */
+export function pruneMissingCatalogGames(db, scope) {
+	if (!scope.competition_id || !scope.season_id || !Array.isArray(scope.game_ids)) {
+		throw new Error('Authoritative catalog scope requires competition_id, season_id, and game_ids');
+	}
+	const retainedIds = new Set(scope.game_ids.map(String));
+	const existing = db.prepare('SELECT id FROM games WHERE competition_id=? AND season_id=?').all(scope.competition_id, scope.season_id);
+	const staleIds = existing.map(row => String(row.id)).filter(id => !retainedIds.has(id));
+	if (staleIds.length === 0) return 0;
+	const childTables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all()
+		.map(row => String(row.name))
+		.filter(table => db.prepare(`PRAGMA table_info(\"${table.replaceAll('"', '""')}\")`).all().some(column => column.name === 'game_id'));
+	for (const table of childTables) {
+		if (table === 'games') continue;
+		const quotedTable = `\"${table.replaceAll('"', '""')}\"`;
+		const statement = db.prepare(`DELETE FROM ${quotedTable} WHERE game_id=?`);
+		for (const id of staleIds) statement.run(id);
+	}
+	const deleteGame = db.prepare('DELETE FROM games WHERE id=? AND competition_id=? AND season_id=?');
+	for (const id of staleIds) deleteGame.run(id, scope.competition_id, scope.season_id);
+	return staleIds.length;
+}
+
+/**
  * @description Initializes the SQLite connection for a specific league and ensures schema tables exist.
  * Saves the SQLite file to `data/SQL/<LEAGUE>.sqlite` (e.g., `data/SQL/WNBA.sqlite`).
  * For European leagues, the database file is determined by the league registry
@@ -65,8 +94,8 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 	let hasDirectData = false;
 
 	if (isPbp) {
-		if (data && (Array.isArray(data.events) || Array.isArray(data.stints))) {
-			if ((data.events && data.events.length > 0) || (data.stints && data.stints.length > 0)) {
+		if (data && (Array.isArray(data.events) || Array.isArray(data.stints) || Array.isArray(data.archives))) {
+			if ((data.events && data.events.length > 0) || (data.stints && data.stints.length > 0) || (data.archives && data.archives.length > 0)) {
 				hasDirectData = true;
 			}
 		}
@@ -90,7 +119,8 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 		const events = (data && data.events) || [];
 		const stints = (data && data.stints) || [];
 
-		if (events.length === 0 && stints.length === 0) {
+		const archives = (data && data.archives) || [];
+		if (events.length === 0 && stints.length === 0 && archives.length === 0) {
 			const msg = `❌ No PBP event or stint records to load for ${league.toUpperCase()} - ${year}. Raw data was not extracted or transformed yet. Please run Stage 1 [EXTRACT] first (e.g., node run.js --league=${league} --years=${year} --type=pbp --step=extract,transform,load).`;
 			console.error(msg);
 			throw new Error(msg);
@@ -106,13 +136,14 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 				const competition = isEuropeanLeague(resolvedValue) ? competitionValue : gamePrefixCompetition(record.game_id);
 				const leagueId = resolveLeagueForCompetition(competition);
 				if (!isEuropeanLeague(leagueId)) throw new Error(`Cannot route European PBP record for competition "${competition}" and game "${record.game_id}".`);
-				if (!leagueBuckets.has(leagueId)) leagueBuckets.set(leagueId, { events: [], stints: [] });
+				if (!leagueBuckets.has(leagueId)) leagueBuckets.set(leagueId, { events: [], stints: [], archives: [] });
 				return leagueBuckets.get(leagueId);
 			};
 			for (const event of events) bucketFor(event).events.push(event);
 			for (const stint of stints) bucketFor(stint).stints.push(stint);
+			for (const archive of data.archives || []) bucketFor(archive).archives.push(archive);
 		} else {
-			leagueBuckets.set('', { events, stints });
+			leagueBuckets.set('', { events, stints, archives: data.archives || [] });
 		}
 
 		for (const [europeLeagueId, records] of leagueBuckets) {
@@ -124,6 +155,18 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 			const db = await initDatabase(league, europeLeagueId, databaseDirectory);
 			try {
 				db.exec('BEGIN TRANSACTION');
+				// Replace the per-game source snapshot. Upserting new event IDs alone leaves
+				// withdrawn or corrected provider actions in SQLite after a re-transform.
+				const affectedGameIds = [...new Set([
+					...records.archives.map((row) => String(row.game_id)),
+					...records.events.map((row) => String(row.game_id)),
+					...records.stints.map((row) => String(row.game_id)),
+				])];
+				if (affectedGameIds.length) {
+					const placeholders = affectedGameIds.map(() => '?').join(', ');
+					db.prepare(`DELETE FROM game_play_by_play WHERE game_id IN (${placeholders})`).run(...affectedGameIds);
+					db.prepare(`DELETE FROM game_stints WHERE game_id IN (${placeholders})`).run(...affectedGameIds);
+				}
 				for (const [table, rows] of [['game_play_by_play', records.events], ['game_stints', records.stints]]) {
 					if (rows.length === 0) continue;
 					console.log(`📥 Inserting ${rows.length} ${table === 'game_stints' ? 'PBP stint' : 'PBP event'} rows into '${table}'...`);
@@ -493,6 +536,18 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 
 	try {
 		db.exec('BEGIN TRANSACTION');
+
+		if (catalogLeagueId === 'nbl' && Array.isArray(data.authoritative_catalog_scopes)) {
+			for (const scope of data.authoritative_catalog_scopes) {
+				if (scope.competition_id !== catalogLeagueId || String(scope.season_id) !== String(year)) continue;
+				const removed = pruneMissingCatalogGames(db, {
+					competition_id: scope.competition_id,
+					season_id: String(scope.season_id),
+					game_ids: (data.games || []).filter(game => game.competition_id === scope.competition_id && String(game.season_id) === String(scope.season_id)).map(game => game.id),
+				});
+				if (removed > 0) console.log(`🧹 Reconciled ${removed} stale catalog games from ${scope.competition_id}/${scope.season_id}.`);
+			}
+		}
 
 		// Clear existing records for this league/year to keep stage runs idempotent
 		console.log(`🗑️ Clearing old database records for ${league.toUpperCase()} - ${year}...`);

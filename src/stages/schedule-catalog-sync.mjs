@@ -136,13 +136,28 @@ export function readScheduleCatalog(db, season, leagueId = '', root = process.cw
 	if (required.some((column) => !columns.has(column))) return { available: false, games: [], teams: [], competitions: [] };
 	const gameColumn = (name, fallback) => columns.has(name) ? `\`${name}\`` : fallback;
 	const querySeason = String(leagueId).toLowerCase() === 'wnba' ? `WNBA${season}` : String(season);
+	const finalEvidence = [];
+	if (hasTable('team_game_stats')) {
+		finalEvidence.push("(SELECT COUNT(DISTINCT s.team_id) FROM team_game_stats s WHERE s.game_id=games.id)>=2");
+	}
+	if (hasTable('game_play_by_play')) {
+		finalEvidence.push('EXISTS (SELECT 1 FROM game_play_by_play e WHERE e.game_id=games.id)');
+	}
+	if (hasTable('game_stints')) {
+		finalEvidence.push('EXISTS (SELECT 1 FROM game_stints s WHERE s.game_id=games.id)');
+	}
+	const stateValue = `COALESCE(${gameColumn('game_state', "'scheduled'")},'scheduled')`;
+	const hasScores = `${gameColumn('home_score', 'NULL')} IS NOT NULL AND ${gameColumn('away_score', 'NULL')} IS NOT NULL`;
+	const stateExpression = finalEvidence.length
+		? `CASE WHEN ${stateValue}='scheduled' AND ${hasScores} AND (${finalEvidence.join(' OR ')}) THEN 'final' ELSE ${stateValue} END`
+		: stateValue;
 	const databaseGames = db.prepare(
 		 `SELECT id,competition_id,season_id,game_date,home_team_id,away_team_id,
 		 ${gameColumn('home_score', 'NULL')} AS home_score,${gameColumn('away_score', 'NULL')} AS away_score,
 		 COALESCE(${gameColumn('event_type', "'league_game'")},'league_game') AS event_type,
 		 ${gameColumn('event_name', 'NULL')} AS event_name,
 		 COALESCE(${gameColumn('is_special_event', '0')},0) AS is_special_event,
-		 COALESCE(${gameColumn('game_state', "'scheduled'")},'scheduled') AS game_state,
+		 ${stateExpression} AS game_state,
 		 ${gameColumn('scheduled_start', 'NULL')} AS scheduled_start
 		 FROM games WHERE season_id=? ORDER BY game_date,id`,
 	).all(querySeason);

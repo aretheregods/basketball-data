@@ -52,6 +52,7 @@ node run.js --league=southamerica --competitions=all --years=2024
 | `--competitions` | `--competitions=easl,kbl` | `euroleague` (Europe), `bcla` (South America), `bcl_asia` (Asia) | Comma-separated list or `all` for sub-competitions within Europe, South America, or Asia. (`bleague` and `cba` are standalone leagues; use `--league=bleague` / `--league=cba`.) |
 | `--years` | `--years=2024,2025` | Current Year | Comma-separated list of target season years. |
 | `--step` | `--step=extract,transform` | `extract,transform,load,sync` | Comma-separated pipeline stages (`extract`, `transform`, `load`, `sync`, `audit`). Stage 4 is artifact-only unless a target mode is explicit. |
+| `--refresh` | `--refresh=true` | `false` | Refetches cached Stage 1 source records instead of skipping valid cache files; use for corrected mapper/source audits. |
 | `--database` | `--database=my_d1_db` | Registry target | Optional D1 name override for Stage 4. Prefer the registered league target. |
 | `--local` | `--local=true` | `false` | Explicitly applies the generated SQL to the registered Worker config's local D1. Leaves ETL rows eligible for a later remote sync. |
 | `--remote` | `--remote=true` | `false` | Explicitly invokes Wrangler against the configured remote D1. Remote execution is never the default. |

@@ -4,7 +4,7 @@ import path from 'path';
 import child_process from 'child_process';
 import { createHash } from 'node:crypto';
 import { initDatabase } from './3-load.mjs';
-import { isEuropeanLeague } from '../db/europe_league_registry.mjs';
+import { isEuropeanLeague, resolveLeagueForCompetition } from '../db/europe_league_registry.mjs';
 import { buildImportBatch } from './import-batch.mjs';
 import { validateImportChunkV1, validateImportManifestV1 } from '../../../cloudflare/packages/contracts/src/import.ts';
 import { buildScheduleCatalogSync, readScheduleCatalog, readScheduleSourceMetadata, resolveD1DatabaseName } from './schedule-catalog-sync.mjs';
@@ -45,71 +45,55 @@ function generateInsertStatements(tableName, rows) {
 	return sqlLines;
 }
 
-/**
- * @description Programmatically executes wrangler CLI to sync the local SQL file to Cloudflare D1.
- * @param {string} dbName - The name of the Cloudflare D1 database
- * @param {string} sqlFilePath - The path to the retained SQL artifact
- * @param {'--local'|'--remote'} target - Wrangler environment
- * @param {string|undefined} configPath - Worker config path relative to the monorepo root
- * @param {string} workspaceRoot - Monorepo root used to resolve the installed Wrangler binary
- * @returns {Promise<void>}
- */
-function runWranglerSync(dbName, sqlFilePath, target, configPath, workspaceRoot) {
+/** Apply a checked Stage 4 manifest through the shared observation-aware importer. */
+function runImportBatch(manifestPath, workspaceRoot, { remote = false, configPath, persistTo } = {}) {
 	return new Promise((resolve, reject) => {
-		const args = ['d1', 'execute', dbName, target];
+		const importer = path.join(workspaceRoot, 'cloudflare/scripts/apply_import_batch.mjs');
+		const args = [importer, manifestPath];
+		if (remote) args.push('--remote');
 		if (configPath) args.push('--config', configPath);
-		args.push(`--file=${sqlFilePath}`);
-		const wranglerBin = path.join(workspaceRoot, 'node_modules', '.bin', 'wrangler');
+		if (!remote && persistTo) args.push('--persist-to', path.resolve(persistTo));
 		const childPath = [path.dirname(process.execPath), path.join(workspaceRoot, 'node_modules', '.bin'), process.env.PATH]
 			.filter(Boolean).join(path.delimiter);
-		console.log(`📡 Spawning Wrangler: ${wranglerBin} ${args.join(' ')}`);
-
-		// Resolve the workspace-installed binary directly; ETL may be launched with Node's absolute path and no pnpm on PATH.
-		const child = child_process.spawn(wranglerBin, args, {
+		console.log(`📦 Applying checked import bundle ${remote ? 'to remote' : 'locally'}: ${path.relative(workspaceRoot, manifestPath)}`);
+		const child = child_process.spawn(process.execPath, args, {
 			cwd: workspaceRoot,
 			shell: false,
 			env: { ...process.env, PATH: childPath },
-			stdio: 'pipe'
+			stdio: 'pipe',
 		});
-
 		let stdout = '';
 		let stderr = '';
-
-		child.stdout.on('data', (data) => {
-			stdout += data.toString();
-		});
-
-		child.stderr.on('data', (data) => {
-			stderr += data.toString();
-		});
-
+		child.stdout.on('data', (data) => { stdout += data.toString(); });
+		child.stderr.on('data', (data) => { stderr += data.toString(); });
 		child.on('close', (code) => {
 			if (code !== 0) {
-				const errMsg = (stderr.trim() || stdout.trim() || `Exit code ${code}`).slice(-4000);
-				reject(new Error(`Wrangler execution failed: ${errMsg}`));
-			} else {
-				// Wrangler emits one result per SQL statement. Keep routine ETL logs useful
-				// without printing thousands of successful D1 command results.
-				const commandCount = stdout.match(/([\d,]+) commands executed successfully/i)?.[1];
-				console.log(commandCount
-					? `✅ Wrangler applied ${commandCount} D1 commands.`
-					: `✅ Wrangler completed successfully (${stdout.length} output characters).`);
+				const detail = (stderr.trim() || stdout.trim() || `Exit code ${code}`).slice(-4000);
+				reject(new Error(`${remote ? 'Remote' : 'Local'} import-batch application failed: ${detail}`));
+				return;
+			}
+			try {
+				const summary = JSON.parse(stdout.trim().split('\n').at(-1));
+				if (summary.status !== 'complete' || summary.rejectedRows !== 0 || summary.remainingChunks !== 0) {
+					reject(new Error(`Import is not complete: ${JSON.stringify(summary)}`));
+					return;
+				}
+				console.log(`✅ Import ${summary.importId} ${summary.status} (${summary.targetMode ?? (remote ? 'remote' : 'local')}): ${summary.acceptedRows} rows accepted, ${summary.rejectedRows} rejected.`);
 				if (stderr.trim()) console.warn(stderr.trim().slice(-2000));
 				resolve();
+			} catch (error) {
+				reject(new Error(`Local importer returned an invalid summary: ${String(error)}\n${stdout.slice(-2000)}`));
 			}
 		});
-
-		child.on('error', (err) => {
-			reject(err);
-		});
+		child.on('error', reject);
 	});
 }
 
 /**
- * @description Exports unsynced rows to a checksummed artifact, then optionally applies it to one explicit D1 target.
+ * @description Exports unsynced rows (or all season stats for a backfill) to a checksummed artifact, then optionally applies it to one explicit D1 target.
  * @param {string} leagueId - The league identifier
  * @param {string|number} year - The season year
- * @param {{databaseName?: string, remote?: boolean, local?: boolean, workerConfig?: string, workspaceRoot?: string, databaseDirectory?: string, tempDirectory?: string}} options - Target and staging options
+ * @param {{databaseName?: string, remote?: boolean, local?: boolean, fullRefresh?: boolean, workerConfig?: string, workspaceRoot?: string, databaseDirectory?: string, tempDirectory?: string}} options - Target and staging options
  * @returns {Promise<{players: number, teams: number, catalog?: number, artifactPath?: string, manifestPath?: string}>} Export/apply summary
  * @throws {Error} - If sync fails
  */
@@ -126,21 +110,82 @@ async function syncSingleLeague(leagueId, year, options) {
 	console.log(`🚀 Starting Stage 4 [SYNC] for ${leagueId.toUpperCase()} - ${year}`);
 
 	const databasePath = path.resolve(options.databaseDirectory || 'data/SQL', `${leagueId.toUpperCase()}.sqlite`);
-	console.log(`💾 Querying local staging database [${databasePath}] for unsynced rows...`);
+	console.log(`💾 Querying local staging database [${databasePath}] for ${options.fullRefresh ? 'full season rows' : 'unsynced rows'}...`);
 	const catalogDbLeague = isEuropeanLeague(leagueId) || leagueId.toLowerCase() === 'wnba' ? leagueId : '';
 	const db = await initDatabase(leagueId, catalogDbLeague, options.databaseDirectory);
 
 	let playersToSync = [];
 	let teamsToSync = [];
+	let pbpArchives = [];
+	let pbpEvents = [];
+	let pbpStints = [];
 
 	try {
-		playersToSync = db.prepare(`SELECT * FROM player_game_stats WHERE league = ? AND season = ? AND synced = 0`)
+		const syncStateFilter = options.fullRefresh ? '' : ' AND synced = 0';
+		playersToSync = db.prepare(`SELECT * FROM player_game_stats WHERE league = ? AND season = ?${syncStateFilter}`)
 			.all(leagueId, String(year));
 
-		teamsToSync = db.prepare(`SELECT * FROM team_game_stats WHERE league = ? AND season = ? AND synced = 0`)
+		teamsToSync = db.prepare(`SELECT * FROM team_game_stats WHERE league = ? AND season = ?${syncStateFilter}`)
 			.all(leagueId, String(year));
+		// Each accepted league is synchronized from its own SQLite database, so the
+		// season key is the safe scope even when competition IDs use provider aliases.
+		const seasonKeys = [...new Set([String(year), `${leagueId.toUpperCase()}${year}`])];
+		const gameIds = db.prepare(`SELECT id FROM games WHERE season_id IN (${seasonKeys.map(() => '?').join(',')})`)
+			.all(...seasonKeys).map((row) => String(row.id));
+		const canonicalGameIds = new Set(gameIds);
+		if (gameIds.length) {
+			const placeholders = gameIds.map(() => '?').join(',');
+			pbpEvents = db.prepare(`SELECT e.event_id,e.game_id,ROW_NUMBER() OVER (PARTITION BY e.game_id ORDER BY e.period,e.seconds_remaining DESC,e.event_id) AS sequence,
+				e.period,e.clock,e.seconds_remaining,e.game_seconds_remaining,e.event_type,e.sub_type,e.team_id,e.player_id,e.secondary_player_id,e.description,
+				e.home_score,e.away_score,e.loc_x,e.loc_y,e.shot_distance,e.is_scoring_play
+				FROM game_play_by_play e WHERE e.game_id IN (${placeholders}) ORDER BY e.game_id,e.period,e.seconds_remaining DESC,e.event_id`).all(...gameIds);
+			pbpStints = db.prepare(`SELECT stint_id,game_id,period,start_clock,end_clock,duration_seconds,home_lineup_hash,away_lineup_hash,home_pts,away_pts,possessions
+				FROM game_stints WHERE game_id IN (${placeholders}) ORDER BY game_id,period,stint_id`).all(...gameIds);
+			const eventsByGame = new Map();
+			for (const event of pbpEvents) {
+				if (!eventsByGame.has(event.game_id)) eventsByGame.set(event.game_id, []);
+				eventsByGame.get(event.game_id).push(event);
+			}
+			pbpArchives = [...eventsByGame.entries()].map(([gameId, events]) => ({
+				game_id: gameId, source: 'basketball-data normalized archive', transform_version: 'stage2-v1',
+				completeness: 'detailed', event_count: events.length,
+				event_sha256: createHash('sha256').update(JSON.stringify(events)).digest('hex'),
+			}));
+			const transformLeague = options.transformLeague || leagueId;
+			const requestedComps = String(options.competitions || options.competition || 'all').toLowerCase();
+			const cacheKey = requestedComps && requestedComps !== 'all' ? requestedComps.replaceAll(',', '_') : 'all';
+			const pbpCachePath = path.resolve('data/transformed', transformLeague, 'pbp', cacheKey, String(year), 'transformed.json');
+			try {
+				const transformedArchive = JSON.parse(await fs.readFile(pbpCachePath, 'utf8'));
+				const archiveBelongsToLeague = (archive) => {
+					const competition = String(archive.competition_id || '').toLowerCase();
+					if (competition) return resolveLeagueForCompetition(competition) === leagueId;
+					// Backward compatibility for pre-scope archives without competition_id.
+					const prefix = String(archive.game_id || '').trim()[0]?.toUpperCase();
+					return ({ E: 'euroleague', U: 'eurocup', B: 'bcl', A: 'acb', L: 'lnb', I: 'lba', G: 'gbl', D: 'bbl', K: 'lkl', V: 'aba', N: 'bnxt', F: 'korisliiga' })[prefix] === leagueId;
+				};
+				const scopedArchives = (transformedArchive.archives || []).filter((archive) => canonicalGameIds.has(String(archive.game_id)) && archiveBelongsToLeague(archive));
+				const metadataByGame = new Map(scopedArchives.map((archive) => [archive.game_id, archive]));
+				const byGame = new Map(pbpArchives.map((archive) => {
+					const metadata = metadataByGame.get(archive.game_id);
+					if (!metadata) return [archive.game_id, archive];
+					// competition_id scopes ETL routing but is not a persisted D1 archive column.
+					const { competition_id: _competitionId, ...apiMetadata } = metadata;
+					return [archive.game_id, { ...apiMetadata, event_count: archive.event_count, event_sha256: archive.event_sha256 }];
+				}));
+				for (const archive of scopedArchives) {
+					if (!byGame.has(archive.game_id)) {
+						const { competition_id: _competitionId, ...apiArchive } = archive;
+						byGame.set(archive.game_id, apiArchive);
+					}
+				}
+				pbpArchives = [...byGame.values()];
+			} catch (error) {
+				if (error.code !== 'ENOENT') throw error;
+			}
+		}
 	} catch (error) {
-		console.warn(`⚠️ Failed to query local database. Have you run the load stage first?`);
+		console.warn(`⚠️ Failed to query local database. Have you run the load stage first? ${error.message}`);
 		db.destroy();
 		return { players: 0, teams: 0 };
 	}
@@ -148,13 +193,13 @@ async function syncSingleLeague(leagueId, year, options) {
 	const localCatalog = readScheduleCatalog(db, year, leagueId, options.scheduleRoot || process.cwd());
 	const catalogSync = localCatalog.available ? buildScheduleCatalogSync(localCatalog) : null;
 	const catalogRows = catalogSync?.counts.games ?? 0;
-	if (playersToSync.length === 0 && teamsToSync.length === 0 && catalogRows === 0) {
+	if (playersToSync.length === 0 && teamsToSync.length === 0 && catalogRows === 0 && pbpArchives.length === 0 && pbpEvents.length === 0 && pbpStints.length === 0) {
 		console.log(`✅ No unsynced stats or schedule catalog rows found for ${leagueId.toUpperCase()} - ${year}.\n`);
 		db.destroy();
 		return { players: 0, teams: 0 };
 	}
 
-	console.log(`📦 Found ${playersToSync.length} unsynced players, ${teamsToSync.length} unsynced team stats, and ${catalogRows} schedule games.`);
+	console.log(`📦 Found ${playersToSync.length} unsynced players, ${teamsToSync.length} unsynced team stats, ${catalogRows} schedule games, ${pbpArchives.length} PBP archive dispositions, ${pbpEvents.length} PBP events, and ${pbpStints.length} stints.`);
 	if (catalogSync) {
 		console.log(`🗂️ Schedule catalog ${catalogSync.sourceVersion.slice(0, 12)}: ${catalogSync.counts.competitions} competitions, ${catalogSync.counts.teams} teams, ${catalogSync.counts.games} games, ${catalogSync.counts.skippedGames} skipped for unresolved team IDs.`);
 		const sourceMetadata = readScheduleSourceMetadata(leagueId, year);
@@ -182,6 +227,8 @@ async function syncSingleLeague(leagueId, year, options) {
 		leagueId,
 		season: year,
 		sourceVersion: catalogSync?.sourceVersion ?? null,
+		transformVersion: 'stage2-v1',
+		snapshotMode: options.fullRefresh ? 'complete' : 'delta',
 		target: { service: await resolveWorkerService(leagueId, workspaceRoot), databaseName: dbName },
 		filePrefix: importDirectoryName,
 		groups: {
@@ -190,6 +237,9 @@ async function syncSingleLeague(leagueId, year, options) {
 			games: catalogSync?.records?.games ?? [],
 			team_game_stats: teamsToSync,
 			player_game_stats: playersToSync,
+			historical_pbp_archives: pbpArchives,
+			historical_pbp_events: pbpEvents,
+			historical_pbp_stints: pbpStints,
 		},
 	});
 	const importIssues = validateImportManifestV1(importBatch.manifest);
@@ -238,11 +288,12 @@ async function syncSingleLeague(leagueId, year, options) {
 
 	try {
 		const configPath = options.workerConfig || await resolveWorkerConfig(leagueId, workspaceRoot);
-		await runWranglerSync(dbName, tempFilePath, local ? '--local' : '--remote', configPath, workspaceRoot);
 		if (local) {
+			await runImportBatch(manifestPath, workspaceRoot, { persistTo: options.persistTo });
 			console.log(`✅ Local D1 import complete. Source rows remain eligible for later remote sync.`);
 			return { players: playersToSync.length, teams: teamsToSync.length, catalog: catalogRows, artifactPath: tempFilePath, manifestPath };
 		}
+		await runImportBatch(manifestPath, workspaceRoot, { remote: true, configPath });
 
 		// If successful, update synced flag to 1 locally
 		console.log(`📝 Updating 'synced' flag to 1 in local staging database...`);
@@ -378,7 +429,7 @@ export async function syncStage(league, year, options = {}) {
 
 		for (const leagueId of leagueIds) {
 			try {
-				const result = await syncSingleLeague(leagueId, year, { ...options, remote, local });
+				const result = await syncSingleLeague(leagueId, year, { ...options, transformLeague: league, remote, local });
 				totalPlayers += result.players;
 				totalTeams += result.teams;
 			} catch (error) {

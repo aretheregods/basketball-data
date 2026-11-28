@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 
-const RECORD_TYPES = ['competitions', 'teams', 'games', 'players', 'team_game_stats', 'player_game_stats'];
+const RECORD_TYPES = ['competitions', 'teams', 'games', 'players', 'team_game_stats', 'player_game_stats', 'historical_pbp_archives', 'historical_pbp_events', 'historical_pbp_stints'];
 
 /**
  * Build deterministic, independently checksummed JSON chunks for a shared D1 import.
- * @param {{leagueId: string, season: string|number, sourceVersion: string|null, target: {service: string, databaseName: string}, groups: Partial<Record<string, Record<string, unknown>[]>>, maxRows?: number, maxBytes?: number, filePrefix?: string}} input - ETL rows and target metadata.
+ * @param {{leagueId: string, season: string|number, sourceVersion: string|null, transformVersion?: string|null, snapshotMode?: 'delta'|'complete', target: {service: string, databaseName: string}, groups: Partial<Record<string, Record<string, unknown>[]>>, maxRows?: number, maxBytes?: number, filePrefix?: string}} input - ETL rows and target metadata.
  * @returns {{manifest: object, chunks: Array<{file: string, content: string}>}} Versioned manifest and serialized chunk files.
  */
 export function buildImportBatch(input) {
@@ -23,6 +23,8 @@ export function buildImportBatch(input) {
 		leagueId: input.leagueId,
 		season: String(input.season),
 		sourceVersion: input.sourceVersion,
+		transformVersion: input.transformVersion ?? null,
+		snapshot: { mode: input.snapshotMode ?? 'delta' },
 		target: input.target,
 		groups,
 	}));
@@ -39,17 +41,20 @@ export function buildImportBatch(input) {
 		let part = 0;
 		while (offset < rows.length) {
 			const selected = [];
+			const emptyBody = stableStringify({ schemaVersion: '1.0', importId, chunkId: `${recordType}-${String(part).padStart(4, '0')}`, ordinal, recordType, rows: [] });
+			let selectedRowsBytes = 0;
 			while (offset < rows.length && selected.length < maxRows) {
 				const normalized = normalizeRow(recordType, rows[offset], input.leagueId);
 				if (rowKeys.has(normalized.rowKey)) throw new Error(`Duplicate stable row key in import: ${normalized.rowKey}`);
-				const candidate = [...selected, normalized];
-				const chunkId = `${recordType}-${String(part).padStart(4, '0')}`;
-				const body = { schemaVersion: '1.0', importId, chunkId, ordinal, recordType, rows: candidate };
-				const candidateBytes = Buffer.byteLength(stableStringify(body)) + 1;
+				const normalizedJson = stableStringify(normalized);
+				// Measure the stable JSON envelope plus cached row lengths instead of
+				// serializing every growing candidate array (quadratic on large PBP sets).
+				const candidateBytes = Buffer.byteLength(emptyBody) - 2 + selectedRowsBytes + (selected.length ? 1 : 0) + Buffer.byteLength(normalizedJson) + 1;
 				if (candidateBytes > maxBytes && selected.length > 0) break;
 				if (candidateBytes > maxBytes) throw new Error(`${recordType} row ${normalized.rowKey} exceeds the ${maxBytes}-byte chunk limit`);
 				rowKeys.add(normalized.rowKey);
 				selected.push(normalized);
+				selectedRowsBytes += Buffer.byteLength(normalizedJson);
 				for (const identity of normalized.identities) identityMappings.set(identityKey(identity), identity);
 				offset++;
 			}
@@ -82,6 +87,8 @@ export function buildImportBatch(input) {
 		season: String(input.season),
 		generatedAt: new Date().toISOString(),
 		sourceVersion: input.sourceVersion,
+		transformVersion: input.transformVersion ?? null,
+		snapshot: { mode: input.snapshotMode ?? 'delta' },
 		target: input.target,
 		counts,
 		chunkPolicy: { maxRows, maxBytes },
@@ -120,6 +127,12 @@ function normalizeRow(recordType, record, leagueId) {
 			addIdentity('game', field('game_id'));
 			addIdentity('team', field('team_id'));
 			addIdentity('player', field('player_id'));
+			break;
+		case 'historical_pbp_archives':
+		case 'historical_pbp_events':
+		case 'historical_pbp_stints':
+			rowKey = `${recordType}:${field(recordType === 'historical_pbp_archives' ? 'game_id' : recordType === 'historical_pbp_events' ? 'event_id' : 'stint_id')}`;
+			addIdentity('game', field('game_id'));
 			break;
 		default: throw new Error(`Unsupported import record type: ${recordType}`);
 	}

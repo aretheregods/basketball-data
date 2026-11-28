@@ -170,7 +170,7 @@ export async function extractStage(scraper, league, year, options = {}) {
 		// Cache check: skip if the file already exists, is non-empty, and contains valid played data
 		try {
 			const stats = await fs.stat(filePath);
-			if (stats.size > 0) {
+			if (!options.refresh && stats.size > 0) {
 				const content = await fs.readFile(filePath, 'utf8');
 				const parsed = JSON.parse(content);
 				if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {

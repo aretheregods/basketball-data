@@ -108,7 +108,17 @@ export async function transformCBA(rawDir, year, options = {}) {
 	const catalogPlayers = new Map();
 	const games = [];
 	const quarantinedGames = [];
-	const teamNamesByRawId = new Map();
+	const payloadCache = new Map();
+	try {
+		const payloadDir = path.resolve(path.dirname(rawDir), String(year), 'payloads');
+		for (const payloadFile of await fs.readdir(payloadDir)) {
+			if (!payloadFile.endsWith('.json')) continue;
+			const payload = JSON.parse(await fs.readFile(path.join(payloadDir, payloadFile), 'utf8'));
+			payloadCache.set(path.basename(payloadFile, '.json'), payload);
+		}
+	} catch (error) {
+		// Older archives may not preserve the official per-game payload side cache.
+	}
 	let scheduleGames = Array.isArray(options.schedule) ? options.schedule : [];
 	if (scheduleGames.length === 0) {
 		const scheduleDir = path.resolve(path.dirname(rawDir), 'schedule', String(year));
@@ -133,21 +143,6 @@ export async function transformCBA(rawDir, year, options = {}) {
 		}
 	}
 	const scheduleById = new Map(scheduleGames.map((game) => [String(game.scheduleId || '').trim(), game]));
-	try {
-		const statsDbPath = path.resolve('data/SQL/CBA.sqlite');
-		const { DatabaseSync } = await import('node:sqlite');
-		const statsDb = new DatabaseSync(statsDbPath, { readOnly: true });
-		try {
-			const hasStatsTable = statsDb.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='team_game_stats'").get();
-			if (hasStatsTable) for (const row of statsDb.prepare("SELECT team_id, team_name, team_abbreviation FROM team_game_stats WHERE league = 'cba' AND team_id != '' GROUP BY team_id, team_name, team_abbreviation").all()) {
-				teamNamesByRawId.set(String(row.team_abbreviation), { id: String(row.team_id), name: String(row.team_name) });
-			}
-		} finally {
-			statsDb.close();
-		}
-	} catch (error) {
-		// Existing stats are an optional source for names missing from some archived CBA payloads.
-	}
 	const pbpDir = path.resolve(path.dirname(rawDir), 'pbp', String(year));
 	let pbpTeamIds = new Map();
 	try {
@@ -179,6 +174,7 @@ export async function transformCBA(rawDir, year, options = {}) {
 			if (!gameId) continue;
 
 			const scheduleId = gameId.split('_').at(-1) || '';
+			const providerPayload = payloadCache.get(scheduleId) || null;
 			const scheduleGame = scheduleById.get(scheduleId);
 			const pbpMetadata = pbpTeamIds.get(scheduleId);
 			const homeRawId = String(rawData.homeTeam?.teamId || pbpMetadata?.homeTeamId || scheduleGame?.homeTeamId || '');
@@ -186,17 +182,15 @@ export async function transformCBA(rawDir, year, options = {}) {
 			const homeTeamName = BaseNormalizer.cleanString(rawData.homeTeam?.teamName || scheduleGame?.homeTeamName || '');
 			const awayTeamName = BaseNormalizer.cleanString(rawData.awayTeam?.teamName || scheduleGame?.visitingTeamName || '');
 			const gameDate = rawData.gameDate || scheduleGame?.gameDate || '';
-			const homeScore = Number(rawData.homeTeam?.score ?? scheduleGame?.homeScore ?? 0);
-			const awayScore = Number(rawData.awayTeam?.score ?? scheduleGame?.visitingScore ?? 0);
+			const homeScore = BaseNormalizer.toNullableNumber(rawData.homeTeam?.score ?? scheduleGame?.homeScore);
+			const awayScore = BaseNormalizer.toNullableNumber(rawData.awayTeam?.score ?? scheduleGame?.visitingScore);
 			const homeTeamId = homeTeamName ? resolveCBATeam(homeTeamName, mappings) : '';
 			const awayTeamId = awayTeamName ? resolveCBATeam(awayTeamName, mappings) : '';
 			const mappedSlugByName = new Map(Object.entries(mappings).map(([name, id]) => [name, id]));
-			const cachedHome = teamNamesByRawId.get(homeRawId);
-			const cachedAway = teamNamesByRawId.get(awayRawId);
-			const mappedHomeId = homeTeamId || cachedHome?.id || mappedSlugByName.get(homeTeamName.toUpperCase()) || '';
-			const mappedAwayId = awayTeamId || cachedAway?.id || mappedSlugByName.get(awayTeamName.toUpperCase()) || '';
-			const resolvedHomeName = homeTeamName || BaseNormalizer.cleanString(cachedHome?.name || '');
-			const resolvedAwayName = awayTeamName || BaseNormalizer.cleanString(cachedAway?.name || '');
+			const mappedHomeId = homeTeamId || mappedSlugByName.get(homeTeamName.toUpperCase()) || '';
+			const mappedAwayId = awayTeamId || mappedSlugByName.get(awayTeamName.toUpperCase()) || '';
+			const resolvedHomeName = homeTeamName;
+			const resolvedAwayName = awayTeamName;
 			if (!mappedHomeId || !mappedAwayId || !resolvedHomeName || !resolvedAwayName || !gameDate) {
 				quarantinedGames.push({
 					game_id: gameId,
@@ -209,8 +203,8 @@ export async function transformCBA(rawDir, year, options = {}) {
 				});
 				continue;
 			}
-			for (const [teamId, rawId, teamObj, cachedTeam, resolvedName] of [[mappedHomeId, homeRawId, rawData.homeTeam, cachedHome, resolvedHomeName], [mappedAwayId, awayRawId, rawData.awayTeam, cachedAway, resolvedAwayName]]) {
-				const mappedName = resolvedName || teamObj?.teamName || cachedTeam?.name || '';
+			for (const [teamId, rawId, teamObj, resolvedName] of [[mappedHomeId, homeRawId, rawData.homeTeam, resolvedHomeName], [mappedAwayId, awayRawId, rawData.awayTeam, resolvedAwayName]]) {
+				const mappedName = resolvedName || teamObj?.teamName || '';
 				const canonicalName = BaseNormalizer.cleanString(mappedName);
 				catalogTeams.set(teamId, { id: teamId, canonical_name: canonicalName, country_code: 'CN', primary_domestic_league_id: 'cba' });
 				teamAliases.set(canonicalName.toUpperCase(), { alias: canonicalName, team_id: teamId });
@@ -224,39 +218,39 @@ export async function transformCBA(rawDir, year, options = {}) {
 			games.push({
 				id: gameId, competition_id: scheduleGame?.competitionId || (rawData.competitionId === 'cba_club_cup' ? 'cba_club_cup' : 'cba'), season_id: String(rawData.season || year), game_date: String(gameDate).slice(0, 10),
 				home_team_id: mappedHomeId, away_team_id: mappedAwayId,
-				home_score: Number.isFinite(homeScore) ? homeScore : null, away_score: Number.isFinite(awayScore) ? awayScore : null,
-				game_state: scheduleGame?.isFinal || (rawData.homeTeam?.score != null && rawData.awayTeam?.score != null) ? 'final' : 'scheduled',
+				home_score: homeScore, away_score: awayScore,
+				game_state: scheduleGame?.isFinal || (homeScore !== null && awayScore !== null) ? 'final' : 'scheduled',
 				event_type: scheduleGame?.isSpecialEvent || rawData.isSpecialEvent ? 'special_event' : 'league_game',
 				event_name: scheduleGame?.eventName || (rawData.isSpecialEvent ? (rawData.eventName || 'CBA Club Cup') : null),
 				is_special_event: scheduleGame?.isSpecialEvent || rawData.isSpecialEvent ? 1 : 0
 			});
 
-			const processCbaTeam = (teamObj, otherScore, canonicalTeamId, resolvedName, rawTeamId) => {
+			const processCbaTeam = (teamObj, otherScore, canonicalTeamId, resolvedName, rawTeamId, rawTeamKey) => {
 				if (!teamObj) return;
 				const rawTeamName = resolvedName;
 
 				const players = teamObj.players || [];
-				let fgm = 0, fga = 0, fg3m = 0, fg3a = 0, ftm = 0, fta = 0;
-				let oreb = 0, dreb = 0, reb = 0, ast = 0, stl = 0, blk = 0, tov = 0, pf = 0;
-				const pts = teamObj.score || 0;
-
-				for (const p of players) {
-					const pStats = p.statistics || {};
-					fgm += Number(pStats.fgm ?? 0);
-					fga += Number(pStats.fga ?? 0);
-					fg3m += Number(pStats.fg3m ?? 0);
-					fg3a += Number(pStats.fg3a ?? 0);
-					ftm += Number(pStats.ftm ?? 0);
-					fta += Number(pStats.fta ?? 0);
-					oreb += Number(pStats.oreb ?? 0);
-					dreb += Number(pStats.dreb ?? 0);
-					reb += Number(pStats.reb ?? 0);
-					ast += Number(pStats.ast ?? 0);
-					stl += Number(pStats.stl ?? 0);
-					blk += Number(pStats.blk ?? 0);
-					tov += Number(pStats.tov ?? 0);
-					pf += Number(pStats.pf ?? 0);
-				}
+				const teamStat = (field) => {
+					if (teamObj.statistics && Object.hasOwn(teamObj.statistics, field)) {
+						return BaseNormalizer.toNullableNumber(teamObj.statistics[field]);
+					}
+					return BaseNormalizer.sumNullableNumbers(players.map(player => player.statistics?.[field]));
+				};
+				const sourceRows = providerPayload?.[rawTeamKey] || [];
+				const teamOnlySummary = sourceRows.find((row) => row?.playerId === null || row?.playerId === undefined) || null;
+				const withTeamResidual = (field, sourceField) => {
+					const playerTotal = teamStat(field);
+					if (playerTotal === null) return null;
+					const residual = BaseNormalizer.toNullableNumber(teamOnlySummary?.[sourceField]);
+					return residual === null ? playerTotal : playerTotal + residual;
+				};
+				const fgm = teamStat('fgm'), fga = teamStat('fga'), fg3m = teamStat('fg3m'), fg3a = teamStat('fg3a');
+				const ftm = teamStat('ftm'), fta = teamStat('fta');
+				const oreb = withTeamResidual('oreb', 'reboundsOffensive'), dreb = withTeamResidual('dreb', 'reboundsDefensive');
+				const reb = withTeamResidual('reb', 'rebounds'), ast = teamStat('ast'), stl = teamStat('stl'), blk = teamStat('blk');
+				const tov = withTeamResidual('tov', 'turnovers'), pf = teamStat('pf');
+				const pts = BaseNormalizer.toNullableNumber(teamObj.score);
+				const knownOtherScore = BaseNormalizer.toNullableNumber(otherScore);
 
 				allTeams.push({
 					game_id: gameId,
@@ -267,13 +261,13 @@ export async function transformCBA(rawDir, year, options = {}) {
 					min: '200:00',
 					fgm,
 					fga,
-					fg_pct: fga > 0 ? Number((fgm / fga).toFixed(3)) : 0.0,
+					fg_pct: BaseNormalizer.calculateNullableRate(fgm, fga, 3),
 					fg3m,
 					fg3a,
-					fg3_pct: fg3a > 0 ? Number((fg3m / fg3a).toFixed(3)) : 0.0,
+					fg3_pct: BaseNormalizer.calculateNullableRate(fg3m, fg3a, 3),
 					ftm,
 					fta,
-					ft_pct: fta > 0 ? Number((ftm / fta).toFixed(3)) : 0.0,
+					ft_pct: BaseNormalizer.calculateNullableRate(ftm, fta, 3),
 					oreb,
 					dreb,
 					reb,
@@ -283,7 +277,7 @@ export async function transformCBA(rawDir, year, options = {}) {
 					tov,
 					pf,
 					pts,
-					plus_minus: pts - otherScore,
+					plus_minus: pts === null || knownOtherScore === null ? null : pts - knownOtherScore,
 					ts_pct: BaseNormalizer.calculateTSPct(pts, fga, fta),
 					efg_pct: BaseNormalizer.calculateEFGPct(fgm, fg3m, fga),
 					season: String(year),
@@ -291,13 +285,12 @@ export async function transformCBA(rawDir, year, options = {}) {
 					synced: 0
 				});
 
-				let playerPtsSum = 0;
+				const playerPtsSum = BaseNormalizer.sumNullableNumbers(players.map(player => player.statistics?.pts));
 				const seenPlayerIds = new Map();
 				for (const p of players) {
 					const pStats = p.statistics || {};
 					const rawPlayerName = p.playerName || '';
-					const pPts = Number(pStats.pts ?? 0);
-					playerPtsSum += pPts;
+					const pPts = BaseNormalizer.toNullableNumber(pStats.pts);
 
 					let basePlayerId = p.playerId || BaseNormalizer.normalizeName(rawPlayerName).toLowerCase().replace(/\s+/g, '-');
 					if (!basePlayerId) basePlayerId = 'unknown-player';
@@ -309,20 +302,20 @@ export async function transformCBA(rawDir, year, options = {}) {
 					}
 					seenPlayerIds.set(basePlayerId, count + 1);
 
-					const pFgm = Number(pStats.fgm ?? 0);
-					const pFga = Number(pStats.fga ?? 0);
-					const pFg3m = Number(pStats.fg3m ?? 0);
-					const pFg3a = Number(pStats.fg3a ?? 0);
-					const pFtm = Number(pStats.ftm ?? 0);
-					const pFta = Number(pStats.fta ?? 0);
-					const pOreb = Number(pStats.oreb ?? 0);
-					const pDreb = Number(pStats.dreb ?? 0);
-					const pReb = Number(pStats.reb ?? 0);
-					const pAst = Number(pStats.ast ?? 0);
-					const pStl = Number(pStats.stl ?? 0);
-					const pBlk = Number(pStats.blk ?? 0);
-					const pTov = Number(pStats.tov ?? 0);
-					const pPf = Number(pStats.pf ?? 0);
+					const pFgm = BaseNormalizer.toNullableNumber(pStats.fgm);
+					const pFga = BaseNormalizer.toNullableNumber(pStats.fga);
+					const pFg3m = BaseNormalizer.toNullableNumber(pStats.fg3m);
+					const pFg3a = BaseNormalizer.toNullableNumber(pStats.fg3a);
+					const pFtm = BaseNormalizer.toNullableNumber(pStats.ftm);
+					const pFta = BaseNormalizer.toNullableNumber(pStats.fta);
+					const pOreb = BaseNormalizer.toNullableNumber(pStats.oreb);
+					const pDreb = BaseNormalizer.toNullableNumber(pStats.dreb);
+					const pReb = BaseNormalizer.toNullableNumber(pStats.reb);
+					const pAst = BaseNormalizer.toNullableNumber(pStats.ast);
+					const pStl = BaseNormalizer.toNullableNumber(pStats.stl);
+					const pBlk = BaseNormalizer.toNullableNumber(pStats.blk);
+					const pTov = BaseNormalizer.toNullableNumber(pStats.tov);
+					const pPf = BaseNormalizer.toNullableNumber(pStats.pf);
 
 					allPlayers.push({
 						game_id: gameId,
@@ -337,13 +330,13 @@ export async function transformCBA(rawDir, year, options = {}) {
 						min: pStats.min ? String(BaseNormalizer.parseMinutesToFloat(pStats.min)) : null,
 						fgm: pFgm,
 						fga: pFga,
-						fg_pct: pFga > 0 ? Number((pFgm / pFga).toFixed(3)) : 0.0,
+						fg_pct: BaseNormalizer.calculateNullableRate(pFgm, pFga, 3),
 						fg3m: pFg3m,
 						fg3a: pFg3a,
-						fg3_pct: pFg3a > 0 ? Number((pFg3m / pFg3a).toFixed(3)) : 0.0,
+						fg3_pct: BaseNormalizer.calculateNullableRate(pFg3m, pFg3a, 3),
 						ftm: pFtm,
 						fta: pFta,
-						ft_pct: pFta > 0 ? Number((pFtm / pFta).toFixed(3)) : 0.0,
+						ft_pct: BaseNormalizer.calculateNullableRate(pFtm, pFta, 3),
 						oreb: pOreb,
 						dreb: pDreb,
 						reb: pReb,
@@ -353,7 +346,7 @@ export async function transformCBA(rawDir, year, options = {}) {
 						tov: pTov,
 						pf: pPf,
 						pts: pPts,
-						plus_minus: Number(pStats.plus_minus ?? 0.0),
+						plus_minus: BaseNormalizer.toNullableNumber(pStats.plus_minus),
 						ts_pct: BaseNormalizer.calculateTSPct(pPts, pFga, pFta),
 						efg_pct: BaseNormalizer.calculateEFGPct(pFgm, pFg3m, pFga),
 						game_score: BaseNormalizer.calculateGameScore(
@@ -367,8 +360,8 @@ export async function transformCBA(rawDir, year, options = {}) {
 
 				// Points Reconciliation: Check for variance between team total score and player point sums.
 				// CBA official scores stay authoritative and the difference lands on a Team/Bench row.
-				const variance = pts - playerPtsSum;
-				if (variance !== 0 && pts > 0) {
+				const variance = pts === null || playerPtsSum === null ? null : pts - playerPtsSum;
+				if (variance !== null && variance !== 0 && pts > 0) {
 					allPlayers.push({
 						game_id: gameId,
 						player_id: `${canonicalTeamId}_team`,
@@ -379,28 +372,28 @@ export async function transformCBA(rawDir, year, options = {}) {
 						team_city: BaseNormalizer.cleanString(rawTeamName).split(' ')[0] || '',
 						start_position: '',
 						comment: 'Points Variance Reconciliation',
-						min: '0.0',
-						fgm: 0,
-						fga: 0,
-						fg_pct: 0.0,
-						fg3m: 0,
-						fg3a: 0,
-						fg3_pct: 0.0,
-						ftm: 0,
-						fta: 0,
-						ft_pct: 0.0,
-						oreb: 0,
-						dreb: 0,
-						reb: 0,
-						ast: 0,
-						stl: 0,
-						blk: 0,
-						tov: 0,
-						pf: 0,
+						min: null,
+						fgm: null,
+						fga: null,
+						fg_pct: null,
+						fg3m: null,
+						fg3a: null,
+						fg3_pct: null,
+						ftm: null,
+						fta: null,
+						ft_pct: null,
+						oreb: null,
+						dreb: null,
+						reb: null,
+						ast: null,
+						stl: null,
+						blk: null,
+						tov: null,
+						pf: null,
 						pts: variance,
-						plus_minus: 0.0,
-						ts_pct: 0.0,
-						efg_pct: 0.0,
+						plus_minus: null,
+						ts_pct: null,
+						efg_pct: null,
 						game_score: variance,
 						season: String(year),
 						league: 'cba',
@@ -409,8 +402,8 @@ export async function transformCBA(rawDir, year, options = {}) {
 				}
 			};
 
-			processCbaTeam(rawData.homeTeam, awayScore, mappedHomeId, homeTeamName, homeRawId);
-			processCbaTeam(rawData.awayTeam, homeScore, mappedAwayId, awayTeamName, awayRawId);
+			processCbaTeam(rawData.homeTeam, awayScore, mappedHomeId, homeTeamName, homeRawId, 'homeCounts');
+			processCbaTeam(rawData.awayTeam, homeScore, mappedAwayId, awayTeamName, awayRawId, 'visitingCounts');
 		} catch (error) {
 			console.error(`❌ Failed to transform CBA file ${filePath}:`, error);
 			throw error;

@@ -3,6 +3,8 @@
  * @description Fetches and maps public BNXT Genius Sports LiveStats game feeds.
  */
 
+import { BaseNormalizer } from '#utils';
+
 const FIBA_DATA_URL = 'https://fibalivestats.dcd.shared.geniussports.com/data';
 
 /**
@@ -39,28 +41,31 @@ function mapFibaTeam(rawTeam, teamKey, matchId) {
 	const players = Object.entries(rawTeam.pl || {}).map(([playerNo, player]) => {
 		const fullName = [player.internationalFirstName || player.firstName, player.internationalFamilyName || player.familyName]
 			.filter(Boolean).join(' ').trim() || player.name || `Player ${playerNo}`;
+		const oreb = BaseNormalizer.toNullableNumber(player.sReboundsOffensive);
+		const dreb = BaseNormalizer.toNullableNumber(player.sReboundsDefensive);
+		const totalRebounds = BaseNormalizer.toNullableNumber(player.sReboundsTotal);
 		return {
 			playerId: `fiba-${matchId}-${teamKey}-${playerNo}`,
 			playerName: fullName,
 			jerseyNumber: player.shirtNumber || null,
 			statistics: {
 				min: player.sMinutes || '0:00',
-				pts: Number(player.sPoints || 0),
-				fgm: Number(player.sFieldGoalsMade || 0),
-				fga: Number(player.sFieldGoalsAttempted || 0),
-				fg3m: Number(player.sThreePointersMade || 0),
-				fg3a: Number(player.sThreePointersAttempted || 0),
-				ftm: Number(player.sFreeThrowsMade || 0),
-				fta: Number(player.sFreeThrowsAttempted || 0),
-				oreb: Number(player.sReboundsOffensive || 0),
-				dreb: Number(player.sReboundsDefensive || 0),
-				reb: Number(player.sReboundsTotal || 0),
-				ast: Number(player.sAssists || 0),
-				stl: Number(player.sSteals || 0),
-				blk: Number(player.sBlocks || 0),
-				tov: Number(player.sTurnovers || 0),
-				pf: Number(player.sFoulsPersonal || 0),
-				plus_minus: Number(player.sPlusMinusPoints || 0)
+				pts: BaseNormalizer.toNullableNumber(player.sPoints),
+				fgm: BaseNormalizer.toNullableNumber(player.sFieldGoalsMade),
+				fga: BaseNormalizer.toNullableNumber(player.sFieldGoalsAttempted),
+				fg3m: BaseNormalizer.toNullableNumber(player.sThreePointersMade),
+				fg3a: BaseNormalizer.toNullableNumber(player.sThreePointersAttempted),
+				ftm: BaseNormalizer.toNullableNumber(player.sFreeThrowsMade),
+				fta: BaseNormalizer.toNullableNumber(player.sFreeThrowsAttempted),
+				oreb: BaseNormalizer.toNullableNumber(player.sReboundsOffensive),
+				dreb: BaseNormalizer.toNullableNumber(player.sReboundsDefensive),
+				reb: totalRebounds ?? (oreb === null || dreb === null ? null : oreb + dreb),
+				ast: BaseNormalizer.toNullableNumber(player.sAssists),
+				stl: BaseNormalizer.toNullableNumber(player.sSteals),
+				blk: BaseNormalizer.toNullableNumber(player.sBlocks),
+				tov: BaseNormalizer.toNullableNumber(player.sTurnovers),
+				pf: BaseNormalizer.toNullableNumber(player.sFoulsPersonal),
+				plus_minus: BaseNormalizer.toNullableNumber(player.sPlusMinusPoints)
 			},
 			advancedStats: {
 				pointsSecondChance: Number(player.sPointsSecondChance || 0),
@@ -71,26 +76,27 @@ function mapFibaTeam(rawTeam, teamKey, matchId) {
 		};
 	});
 	const totals = {
-		pts: Number(rawTeam.tot_sPoints ?? rawTeam.score ?? 0),
-		fgm: Number(rawTeam.tot_sFieldGoalsMade || 0),
-		fga: Number(rawTeam.tot_sFieldGoalsAttempted || 0),
-		fg3m: Number(rawTeam.tot_sThreePointersMade || 0),
-		fg3a: Number(rawTeam.tot_sThreePointersAttempted || 0),
-		ftm: Number(rawTeam.tot_sFreeThrowsMade || 0),
-		fta: Number(rawTeam.tot_sFreeThrowsAttempted || 0),
-		oreb: Number(rawTeam.tot_sReboundsOffensive || 0),
-		dreb: Number(rawTeam.tot_sReboundsDefensive || 0),
-		reb: Number(rawTeam.tot_sReboundsTotal || 0),
-		ast: Number(rawTeam.tot_sAssists || 0),
-		stl: Number(rawTeam.tot_sSteals || 0),
-		blk: Number(rawTeam.tot_sBlocks || 0),
-		tov: Number(rawTeam.tot_sTurnovers || 0),
-		pf: Number(rawTeam.tot_sFoulsPersonal || 0)
+		pts: BaseNormalizer.toNullableNumber(rawTeam.tot_sPoints ?? rawTeam.score),
+		fgm: BaseNormalizer.toNullableNumber(rawTeam.tot_sFieldGoalsMade),
+		fga: BaseNormalizer.toNullableNumber(rawTeam.tot_sFieldGoalsAttempted),
+		fg3m: BaseNormalizer.toNullableNumber(rawTeam.tot_sThreePointersMade),
+		fg3a: BaseNormalizer.toNullableNumber(rawTeam.tot_sThreePointersAttempted),
+		ftm: BaseNormalizer.toNullableNumber(rawTeam.tot_sFreeThrowsMade),
+		fta: BaseNormalizer.toNullableNumber(rawTeam.tot_sFreeThrowsAttempted),
+		oreb: BaseNormalizer.toNullableNumber(rawTeam.tot_sReboundsOffensive),
+		dreb: BaseNormalizer.toNullableNumber(rawTeam.tot_sReboundsDefensive),
+		reb: BaseNormalizer.toNullableNumber(rawTeam.tot_sReboundsTotal),
+		ast: BaseNormalizer.toNullableNumber(rawTeam.tot_sAssists),
+		stl: BaseNormalizer.toNullableNumber(rawTeam.tot_sSteals),
+		blk: BaseNormalizer.toNullableNumber(rawTeam.tot_sBlocks),
+		tov: BaseNormalizer.toNullableNumber(rawTeam.tot_sTurnovers),
+		pf: BaseNormalizer.toNullableNumber(rawTeam.tot_sFoulsPersonal)
 	};
+	const score = BaseNormalizer.toNullableNumber(rawTeam.full_score ?? rawTeam.score) ?? totals.pts;
 	return {
 		teamId: rawTeam.code || `T${teamKey}`,
 		teamName: rawTeam.nameInternational || rawTeam.name || `Team ${teamKey}`,
-		score: Number(rawTeam.full_score ?? rawTeam.score ?? totals.pts),
+		score,
 		statistics: totals,
 		advancedStats: {
 			pointsFromTurnovers: Number(rawTeam.tot_sPointsFromTurnovers || 0),

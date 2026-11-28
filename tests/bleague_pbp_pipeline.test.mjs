@@ -224,6 +224,10 @@ test.describe('B.League PBP Unit Tests', () => {
 		assert.equal(payload.Game.HomeTeamScore, 12);
 		assert.equal(payload.Game.AwayTeamScore, 9);
 
+		const canonical = transformBLeaguePbp(game1, payload, 'BLEAGUE2024', { homeTeamId: 'home-canonical', awayTeamId: 'away-canonical' });
+		assert.equal(canonical.events[1].team_id, 'home-canonical', 'HomeAway=1 must resolve to the canonical home team ID');
+		assert.equal(canonical.events[34].team_id, 'away-canonical', 'HomeAway=2 must resolve to the canonical away team ID');
+
 		for (const event of events) {
 			assert.equal(typeof event.event_type, 'string');
 			assert.equal(event.shot_distance, null);

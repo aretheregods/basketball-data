@@ -14,6 +14,7 @@
  * Team names, IDs, scores and the calendar date never appear in the payload itself, so the caller
  * supplies them through {@link CbaGameMeta} (harvest-time day feed first, `baseInfo` fallback).
  */
+import { BaseNormalizer } from '../../../utils/BaseNormalizer.mjs';
 
 /**
  * @description Official CBA game status codes reported by the day/schedule feeds.
@@ -45,27 +46,24 @@ export const CBA_STATUS = Object.freeze({
  */
 
 /**
- * @description Coerces loose payload numeric fields (numbers, numeric strings, blanks) into integers.
+ * @description Parses an official count while retaining unavailable values as null.
  * @param {any} value - Raw value from the payload
- * @returns {number} The coerced integer (0 when not finite)
+ * @returns {number|null} Finite provider count or null when absent/invalid
  */
-function toNumber(value) {
-	if (typeof value === 'number') {
-		return Number.isFinite(value) ? value : 0;
-	}
-	const parsed = parseInt(String(value ?? '').trim(), 10);
-	return Number.isFinite(parsed) ? parsed : 0;
+function toNullableNumber(value) {
+	return BaseNormalizer.toNullableNumber(value);
 }
 
 /**
  * @description Converts the CBA `upTime` field (played seconds) into the `MM:SS` string expected
  * by the unified box score schema.
  * @param {any} upTime - Played seconds as reported by the official API
- * @returns {string} `MM:SS` clock string (`00:00` for missing/invalid input)
+ * @returns {string|null} `MM:SS` clock string or null when unavailable
  */
 export function formatUpTime(upTime) {
-	const seconds = Number(upTime);
-	if (!Number.isFinite(seconds) || seconds <= 0) {
+	const seconds = toNullableNumber(upTime);
+	if (seconds === null) return null;
+	if (seconds <= 0) {
 		return '00:00';
 	}
 	const total = Math.floor(seconds);
@@ -96,13 +94,13 @@ export function createUnplayedSkeleton(gameId, season, meta = null) {
 		homeTeam: {
 			teamId: (known && String(known.homeTeamId ?? '')) || '',
 			teamName: (known && known.homeTeamName) || 'Unplayed',
-			score: known ? toNumber(known.homeScore) : 0,
+			score: known ? toNullableNumber(known.homeScore) : null,
 			players: []
 		},
 		awayTeam: {
 			teamId: (known && String(known.awayTeamId ?? '')) || '',
 			teamName: (known && known.awayTeamName) || 'Unplayed',
-			score: known ? toNumber(known.awayScore) : 0,
+			score: known ? toNullableNumber(known.awayScore) : null,
 			players: []
 		}
 	};
@@ -126,24 +124,46 @@ function parsePlayerRows(rows) {
 			playerName: String(row.cnAlias ?? '').trim(),
 			statistics: {
 				min: formatUpTime(row.upTime),
-				pts: toNumber(row.points),
-				fgm: toNumber(row.fieldGoals),
-				fga: toNumber(row.fieldGoalsAttempted),
-				fg3m: toNumber(row.threePointGoals),
-				fg3a: toNumber(row.threePointAttempted),
-				ftm: toNumber(row.freeThrows),
-				fta: toNumber(row.freeThrowsAttempted),
-				oreb: toNumber(row.reboundsOffensive),
-				dreb: toNumber(row.reboundsDefensive),
-				reb: toNumber(row.rebounds),
-				ast: toNumber(row.assists),
-				stl: toNumber(row.steals),
-				blk: toNumber(row.blocked),
-				tov: toNumber(row.turnovers),
-				pf: toNumber(row.fouls),
-				plus_minus: toNumber(row.plusMinus)
+				pts: toNullableNumber(row.points),
+				fgm: toNullableNumber(row.fieldGoals),
+				fga: toNullableNumber(row.fieldGoalsAttempted),
+				fg3m: toNullableNumber(row.threePointGoals),
+				fg3a: toNullableNumber(row.threePointAttempted),
+				ftm: toNullableNumber(row.freeThrows),
+				fta: toNullableNumber(row.freeThrowsAttempted),
+				oreb: toNullableNumber(row.reboundsOffensive),
+				dreb: toNullableNumber(row.reboundsDefensive),
+				reb: toNullableNumber(row.rebounds),
+				ast: toNullableNumber(row.assists),
+				stl: toNullableNumber(row.steals),
+				blk: toNullableNumber(row.blocked),
+				tov: toNullableNumber(row.turnovers),
+				pf: toNullableNumber(row.fouls),
+				plus_minus: toNullableNumber(row.plusMinus)
 			}
 		}));
+}
+
+/** @param {any[]} rows @returns {Record<string, number|null>} */
+function parseTeamStatistics(rows) {
+	const players = parsePlayerRows(rows);
+	const summary = Array.isArray(rows) ? rows.find(row => row && row.playerId == null) : null;
+	const sumPlayers = (field) => BaseNormalizer.sumNullableNumbers(players.map(player => player.statistics[field]));
+	const teamValue = (field, providerField) => {
+		const playerTotal = sumPlayers(field);
+		const teamResidual = toNullableNumber(summary?.[providerField]);
+		if (playerTotal === null) return null;
+		return teamResidual === null ? playerTotal : playerTotal + teamResidual;
+	};
+	return {
+		fgm: sumPlayers('fgm'), fga: sumPlayers('fga'), fg3m: sumPlayers('fg3m'), fg3a: sumPlayers('fg3a'),
+		ftm: sumPlayers('ftm'), fta: sumPlayers('fta'),
+		oreb: teamValue('oreb', 'reboundsOffensive'),
+		dreb: teamValue('dreb', 'reboundsDefensive'),
+		reb: teamValue('reb', 'rebounds'),
+		ast: sumPlayers('ast'), stl: sumPlayers('stl'), blk: sumPlayers('blk'),
+		tov: teamValue('tov', 'turnovers'), pf: sumPlayers('pf'),
+	};
 }
 
 /**
@@ -175,12 +195,12 @@ export function parseCbaGame(payload, gameId, season, meta = null) {
 	const metadataHasAway = Boolean(known && (known.awayTeamId || known.awayTeamName));
 	const metadataHasScores = Boolean(known && known.homeScore !== null && known.homeScore !== undefined &&
 		known.awayScore !== null && known.awayScore !== undefined);
-	const homePlayerScore = homePlayers.reduce((total, player) => total + player.statistics.pts, 0);
-	const awayPlayerScore = awayPlayers.reduce((total, player) => total + player.statistics.pts, 0);
+	const homePlayerScore = BaseNormalizer.sumNullableNumbers(homePlayers.map(player => player.statistics.pts));
+	const awayPlayerScore = BaseNormalizer.sumNullableNumbers(awayPlayers.map(player => player.statistics.pts));
 	const homeTeamName = known?.homeTeamName || '';
 	const awayTeamName = known?.awayTeamName || '';
-	const homeScore = metadataHasScores ? toNumber(known.homeScore) : homePlayerScore;
-	const awayScore = metadataHasScores ? toNumber(known.awayScore) : awayPlayerScore;
+	const homeScore = metadataHasScores ? toNullableNumber(known.homeScore) : homePlayerScore;
+	const awayScore = metadataHasScores ? toNullableNumber(known.awayScore) : awayPlayerScore;
 
 	// Future/forfeit fixtures only contain the filtered summary row: keep known team
 	// identity but expose empty rosters so downstream stages treat it as unplayed.
@@ -200,12 +220,20 @@ export function parseCbaGame(payload, gameId, season, meta = null) {
 			teamId: metadataHasHome ? String(known.homeTeamId ?? '') : '',
 			teamName: homeTeamName,
 			score: homeScore,
+			statistics: {
+				...parseTeamStatistics(payload.homeCounts), pts: homeScore,
+				plus_minus: homeScore === null || awayScore === null ? null : homeScore - awayScore,
+			},
 			players: homePlayers
 		},
 		awayTeam: {
 			teamId: metadataHasAway ? String(known.awayTeamId ?? '') : '',
 			teamName: awayTeamName,
 			score: awayScore,
+			statistics: {
+				...parseTeamStatistics(payload.visitingCounts), pts: awayScore,
+				plus_minus: homeScore === null || awayScore === null ? null : awayScore - homeScore,
+			},
 			players: awayPlayers
 		}
 	};

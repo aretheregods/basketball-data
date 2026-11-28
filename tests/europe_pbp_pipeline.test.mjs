@@ -59,11 +59,21 @@ import {
 	transformKorisliigaPbp
 } from '../src/scrapers/europe/pbp/KorisliigaPbpTransformer.mjs';
 import { extractStage } from '../src/stages/1-extract.mjs';
-import { transformStage } from '../src/stages/2-transform.mjs';
+import { classifyPbpArchive, transformStage } from '../src/stages/2-transform.mjs';
 import { loadStage, initDatabase } from '../src/stages/3-load.mjs';
 import { AuditEngine } from '../src/audit/AuditEngine.mjs';
 
 process.env.NODE_ENV = 'test';
+
+test('PBP archive dispositions distinguish detailed events, period summaries, and unusable payloads', () => {
+	const timestamp = '2026-11-27T00:00:00.000Z';
+	assert.deepEqual(classifyPbpArchive('N2026_1', { source: 'period_scores' }, 0, timestamp), {
+		game_id: 'N2026_1', source: 'period_scores', transform_version: 'stage2-v1', completeness: 'summary_only',
+		event_count: 0, event_sha256: null, updated_at: timestamp,
+	});
+	assert.equal(classifyPbpArchive('E2026_1', {}, 5, timestamp).completeness, 'detailed');
+	assert.equal(classifyPbpArchive('F2026_1', { source: 'provider-feed' }, 0, timestamp).completeness, 'unavailable');
+});
 
 const league = 'europe_pbp_test';
 const year = '2024';
@@ -1005,9 +1015,23 @@ test('Europe, ACB, LNB, LBA, GBL, BBL, ABA, BNXT & Korisliiga PBP Full Pipeline 
 			databaseDirectory: testDatabaseDirectory,
 		});
 
+		const snapshotDb = await initDatabase(league, 'euroleague', testDatabaseDirectory);
+		try {
+			snapshotDb.prepare(`INSERT INTO game_play_by_play (event_id, game_id, competition_id, period, clock, seconds_remaining, event_type, home_score, away_score)
+				VALUES ('E2024_1_stale_source_row', 'E2024_1', 'EUROLEAGUE2024', 4, '00:01', 1, 'STALE_PROVIDER_ROW', 999, 999)`).run();
+		} finally {
+			snapshotDb.close();
+		}
+		await loadStage(league, year, transformedData, {
+			type: 'pbp',
+			competitions: 'acb,lnb,lba,gbl,bbl,aba,bnxt,korisliiga,euroleague',
+			databaseDirectory: testDatabaseDirectory,
+		});
+
 		// Stage 4: Verify each competition's isolated database.
 		let db = await initDatabase(league, 'euroleague', testDatabaseDirectory);
 		try {
+			assert.equal(db.prepare("SELECT COUNT(*) AS count FROM game_play_by_play WHERE event_id = 'E2024_1_stale_source_row'").get().count, 0, 'PBP reload must remove stale provider rows for replaced games');
 			const expected = [
 				['euroleague', 'E2024_1'], ['acb', 'A2024_105373'], ['french_pro_a', 'L2024_1001'],
 				['italian_serie_a_basketball', 'I2024_24662'], ['greek_basketball', 'G2024_65708E5D'], ['german_bbl', 'D2024_48210'],

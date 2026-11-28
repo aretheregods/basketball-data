@@ -21,11 +21,24 @@ test('Korisliiga transform reconciles reordered box scores and excludes incomple
 				players: [{ playerId: 'ktp-player', playerName: 'Home Player', statistics: { min: '30:00', pts: 87 } }],
 			},
 		}));
+		await fs.writeFile(path.join(rawDir, 'F2026-name-variants.json'), JSON.stringify({
+			gameId: 'F2026_name-variants', competitionId: 'korisliiga', seasonId: '2026', gameDate: '2026-10-04',
+			homeTeam: {
+				teamId: 'TAMP', teamName: 'Tampereen Pyrint', score: 78,
+				players: [{ playerId: 'tampere-player', playerName: 'Pyrint Player', statistics: { min: '30:00', pts: 78 } }],
+			},
+			awayTeam: {
+				teamId: 'KIPI', teamName: 'Kipina Basket', score: 72,
+				players: [{ playerId: 'kipina-player', playerName: 'Kipina Player', statistics: { min: '30:00', pts: 72 } }],
+			},
+		}));
 		const schedule = {
 			competitionId: 'korisliiga', season: '2026',
 			teams: [
 				{ public_id: 'ktp-id', name_en: 'KTP-Basket', code3_en: 'KTP' },
 				{ public_id: 'bisons-id', name_en: 'Bisons Loimaa', code3_en: 'BIS' },
+				{ public_id: 'tampere-source', name_en: 'Tampereen Pyrintö', name_fi: 'Tampereen Pyrintö', city_en: 'Tampere', code3_en: 'TPY' },
+				{ public_id: 'kipina-source', name_en: 'Kipinä Basket', name_fi: 'Kipinä Basket', city_en: 'Äänekoski', code3_en: 'KIP' },
 			],
 			games: [
 				{
@@ -40,6 +53,13 @@ test('Korisliiga transform reconciles reordered box scores and excludes incomple
 					team_b_public_id: 'bisons-id', team_b_name_en: 'Bisons Loimaa',
 					time: null,
 				},
+				{
+					game_public_id: 'name-variants', status: 'CONFIRMED', score_a: 78, score_b: 72,
+					team_a_public_id: 'tampere-source', team_a_name_en: 'Tampereen Pyrintö',
+					team_b_public_id: 'kipina-source', team_b_name_en: 'Kipinä Basket',
+					arena_city_en: 'Neutral City', arena_name_en: 'Neutral Arena',
+					time: '2026-10-03T16:00:00Z',
+				},
 			],
 		};
 
@@ -49,12 +69,41 @@ test('Korisliiga transform reconciles reordered box scores and excludes incomple
 		assert.equal(completed.home_score, 87);
 		assert.equal(completed.away_score, 64);
 		assert.equal(completed.game_date, '2026-10-02');
+		const variants = result.europe_games.find(game => game.id === 'F2026_name-variants');
+		assert.ok(variants);
+		assert.equal(variants.home_team_id, 'tampereen-pyrinto');
+		assert.equal(variants.away_team_id, 'kipina-basket');
+		assert.ok(result.teams.some(row => row.game_id === variants.id && row.team_id === variants.home_team_id && row.pts === 78));
+		assert.ok(result.teams.some(row => row.game_id === variants.id && row.team_id === variants.away_team_id && row.pts === 72));
+		assert.equal(result.europe_teams.find(team => team.id === variants.home_team_id)?.abbreviation, 'TPY');
+		assert.equal(result.players.find(player => player.player_name === 'Pyrint Player')?.team_id, variants.home_team_id);
+		assert.equal(result.players.find(player => player.player_name === 'Kipina Player')?.team_id, variants.away_team_id);
 		assert.equal(completed.home_team_id, 'ktp-basket');
 		assert.equal(completed.away_team_id, 'bisons-loimaa');
 		assert.ok(result.teams.some(row => row.team_id === 'ktp-basket' && row.pts === 87));
 		assert.ok(result.teams.some(row => row.team_id === 'bisons-loimaa' && row.pts === 64));
 		assert.equal(result.europe_games.some(game => game.id === 'F2026_scheduled-game'), false);
 		assert.equal(result.europe_teams.find(team => team.id === 'ktp-basket')?.abbreviation, 'KTP');
+	} finally {
+		await fs.rm(root, { recursive: true, force: true });
+	}
+});
+
+test('Korisliiga schedule promotes only explicitly PBP-verified scores when status is missing', async () => {
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), 'korisliiga-verified-final-'));
+	const rawDir = path.join(root, 'raw');
+	await fs.mkdir(rawDir, { recursive: true });
+	try {
+		const schedule = { competitionId: 'korisliiga', season: '2026', teams: [
+			{ public_id: 'home-id', name_en: 'Home Club', code3_en: 'HOM' },
+			{ public_id: 'away-id', name_en: 'Away Club', code3_en: 'AWA' },
+		], games: [
+			{ game_public_id: 'verified', team_a_public_id: 'home-id', team_a_name_en: 'Home Club', team_b_public_id: 'away-id', team_b_name_en: 'Away Club', score_a: 82, score_b: 77, time: '2026-10-02T16:00:00Z' },
+			{ game_public_id: 'unverified', team_a_public_id: 'home-id', team_a_name_en: 'Home Club', team_b_public_id: 'away-id', team_b_name_en: 'Away Club', score_a: 82, score_b: 77, time: '2026-10-03T16:00:00Z' },
+		] };
+		const result = await transformEurope(rawDir, '2026', { competitions: ['korisliiga'], schedule, verifiedFinalGameIds: ['F2026_verified'] });
+		assert.equal(result.europe_games.find(game => game.id === 'F2026_verified').game_state, 'final');
+		assert.equal(result.europe_games.find(game => game.id === 'F2026_unverified').game_state, 'scheduled');
 	} finally {
 		await fs.rm(root, { recursive: true, force: true });
 	}

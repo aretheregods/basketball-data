@@ -49,6 +49,8 @@ const mockNBANextData = {
 		pageProps: {
 			game: {
 				gameId: "0022300001",
+				gameStatus: 3,
+				gameStatusText: "Final",
 				homeTeam: {
 					teamId: 1610612738,
 					teamName: "Celtics",
@@ -454,8 +456,8 @@ test.describe('NBAScraper & Pipeline Integration', () => {
 			await fs.mkdir(rawDir, { recursive: true });
 			await fs.writeFile(path.join(rawDir, '0022300001.json'), JSON.stringify(mockNBANextData.props.pageProps.game), 'utf8');
 			await fs.writeFile(schedulePath, JSON.stringify({ lscd: [{ mscd: { g: [
-				{ gid: '0022300001', gcode: '20231024/LALBOS', gdte: '2023-10-24', h: { tid: 1610612738, ta: 'BOS', s: '108' }, v: { tid: 1610612747, ta: 'LAL', s: '103' } },
-				{ gid: '0022300002', gcode: '20231025/LALBOS', gdte: '2023-10-25', h: { tid: 1610612738, ta: 'BOS' }, v: { tid: 1610612747, ta: 'LAL' } },
+				{ gid: '0022300001', gcode: '20231024/LALBOS', gdte: '2023-10-24', gameStatus: 3, gameStatusText: 'Final', h: { tid: 1610612738, ta: 'BOS', s: '108' }, v: { tid: 1610612747, ta: 'LAL', s: '103' } },
+				{ gid: '0022300002', gcode: '20231025/LALBOS', gdte: '2023-10-25', gameStatus: 1, gameStatusText: '8:00 pm ET', h: { tid: 1610612738, ta: 'BOS' }, v: { tid: 1610612747, ta: 'LAL' } },
 			] } }] }), 'utf8');
 
 			// 1. Run Transform Stage
@@ -517,9 +519,11 @@ test.describe('NBAScraper & Pipeline Integration', () => {
 				databaseName: 'isolated-test-nba', databaseDirectory, tempDirectory,
 			});
 			const deltaFiles = await fs.readdir(tempDirectory);
-			assert.equal(deltaFiles.length, 2);
-			const sqlFile = deltaFiles.find((file) => file.endsWith('.sql'));
-			assert.ok(deltaFiles.some((file) => file.endsWith('.manifest.json')));
+			const artifactFiles = deltaFiles.filter((file) => file.endsWith('.sql') || file.endsWith('.manifest.json'));
+			assert.equal(artifactFiles.length, 2);
+			const sqlFile = artifactFiles.find((file) => file.endsWith('.sql'));
+			assert.ok(artifactFiles.some((file) => file.endsWith('.manifest.json')));
+			assert.ok(deltaFiles.some((file) => file.endsWith('.chunks')), 'the import batch must retain its chunk bundle');
 			const deltaSql = await fs.readFile(path.join(tempDirectory, sqlFile), 'utf8');
 			assert.match(deltaSql, /INSERT INTO games .*0022300002/s);
 

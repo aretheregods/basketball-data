@@ -6,11 +6,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { initDatabase } from '../src/stages/3-load.mjs';
+import { initDatabase, loadStage } from '../src/stages/3-load.mjs';
 import { transformStage } from '../src/stages/2-transform.mjs';
 import { resolveSupportedEuropeanLeagueIds, syncStage } from '../src/stages/4-sync.mjs';
 import { buildScheduleCatalogSync, readScheduleCatalog, readScheduleSourceMetadata, resolveD1DatabaseName } from '../src/stages/schedule-catalog-sync.mjs';
 import { EUROPE_LEAGUE_REGISTRY } from '../src/db/europe_league_registry.mjs';
+
+const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 const catalog = {
 	competitions: [{ id: 'nba', name: 'National Basketball Association', type: 'league' }],
@@ -198,6 +200,44 @@ test('WNBA season transform retains official final status and schedules for cata
 	}
 });
 
+test('WNBA stat transform preserves absent source counts as null instead of fabricating zero', async () => {
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), 'wnba-null-stats-'));
+	const rawDir = path.join(root, 'data/raw/wnba/2099');
+	await fs.mkdir(rawDir, { recursive: true });
+	const originalCwd = process.cwd();
+	try {
+		await fs.writeFile(path.join(root, 'data/raw/wnba/schedule_2099.json'), JSON.stringify({
+			leagueSchedule: { gameDates: [{ gameDate: '2099-05-01', games: [{
+				gameId: '1019900001', gameDateTimeUTC: '2099-05-02T00:00:00Z', gameStatus: 3,
+				homeTeam: { teamId: 1, teamName: 'Home', score: 80 },
+				awayTeam: { teamId: 2, teamName: 'Away', score: 70 },
+			}] }] },
+		}), 'utf8');
+		const statsHeaders = ['TEAM_ID', 'TEAM_NAME', 'TEAM_ABBREVIATION', 'TEAM_CITY', 'MIN', 'FGM', 'FGA', 'FG_PCT', 'FG3A', 'FG3_PCT', 'FTM', 'FTA', 'FT_PCT', 'OREB', 'DREB', 'REB', 'AST', 'STL', 'BLK', 'TO', 'PF', 'PTS', 'PLUS_MINUS'];
+		const teamRow = [1, 'Home', 'HOM', 'City', '200:00', 30, 70, 0.429, 20, 0.3, 10, 12, 0.833, 8, 20, 28, 18, 6, 3, 11, 15, 80, 10];
+		const playerHeaders = ['PLAYER_ID', 'PLAYER_NAME', 'TEAM_ID', 'TEAM_ABBREVIATION', 'TEAM_CITY', 'START_POSITION', 'COMMENT', 'MIN', 'FGM', 'FGA', 'FG_PCT', 'FG3A', 'FG3_PCT', 'FTM', 'FTA', 'FT_PCT', 'OREB', 'DREB', 'REB', 'AST', 'STL', 'BLK', 'TO', 'PF', 'PLUS_MINUS'];
+		const playerRow = [11, 'Player One', 1, 'HOM', 'City', 'G', '', '30:00', 5, 10, 0.5, 3, 0.333, 2, 2, 1, 1, 3, 4, 5, 1, 0, 2, 2, 4];
+		await fs.writeFile(path.join(rawDir, '1019900001.json'), JSON.stringify({
+			parameters: { GameID: '1019900001' }, gameStatus: 3,
+			resultSets: [
+				{ name: 'TeamStats', headers: statsHeaders, rowSet: [teamRow] },
+				{ name: 'PlayerStats', headers: playerHeaders, rowSet: [playerRow] },
+			],
+		}), 'utf8');
+		process.chdir(root);
+		const transformed = await transformStage('wnba', '2099');
+		assert.equal(transformed.teams[0].fg3m, null);
+		assert.equal(transformed.teams[0].fgm, 30);
+		assert.equal(transformed.teams[0].fta, 12);
+		assert.equal(transformed.teams[0].efg_pct, null);
+		assert.equal(transformed.players[0].fg3m, null);
+		assert.equal(transformed.players[0].game_score, null);
+	} finally {
+		process.chdir(originalCwd);
+		await fs.rm(root, { recursive: true, force: true });
+	}
+});
+
 test('WNBA catalog migration skips the legacy team-only schema without breaking its box-score tables', async () => {
 	const db = new DatabaseSync(':memory:');
 	try {
@@ -243,6 +283,36 @@ test('local catalog reader filters by season and can fill missing team identity 
 		assert.equal(result.games.length, 1);
 		assert.deepEqual(result.teams.map((team) => team.id).sort(), ['1', '2']);
 		assert.equal(result.teams.find((team) => team.id === '2').canonical_name, 'Team Two');
+	} finally {
+		db.close();
+	}
+});
+
+test('local catalog reader repairs stale scheduled state only with score and completed-data evidence', () => {
+	const db = new DatabaseSync(':memory:');
+	try {
+		db.exec(`
+			CREATE TABLE competitions(id TEXT PRIMARY KEY,name TEXT,type TEXT);
+			CREATE TABLE teams(id TEXT PRIMARY KEY,canonical_name TEXT,country_code TEXT,primary_domestic_league_id TEXT);
+			CREATE TABLE games(id TEXT PRIMARY KEY,competition_id TEXT,season_id TEXT,game_date TEXT,home_team_id TEXT,away_team_id TEXT,home_score INTEGER,away_score INTEGER,event_type TEXT,event_name TEXT,is_special_event INTEGER,game_state TEXT);
+			CREATE TABLE team_game_stats(game_id TEXT,team_id TEXT,team_name TEXT,team_abbreviation TEXT,league TEXT);
+			CREATE TABLE game_play_by_play(event_id TEXT,game_id TEXT);
+			INSERT INTO competitions VALUES ('bnxt','BNXT','league');
+			INSERT INTO teams VALUES ('home','Home','BE','bnxt');
+			INSERT INTO teams VALUES ('away','Away','BE','bnxt');
+			INSERT INTO games VALUES ('box','bnxt','2026','2026-04-01','home','away',80,70,'league_game',NULL,0,'scheduled');
+			INSERT INTO games VALUES ('pbp','bnxt','2026','2026-04-02','home','away',99,88,'league_game',NULL,0,'scheduled');
+			INSERT INTO games VALUES ('zero','bnxt','2026','2026-04-03','home','away',0,0,'league_game',NULL,0,'scheduled');
+			INSERT INTO games VALUES ('live','bnxt','2026','2026-04-04','home','away',20,18,'league_game',NULL,0,'live');
+			INSERT INTO games VALUES ('postponed','bnxt','2026','2026-04-05','home','away',NULL,NULL,'league_game',NULL,0,'postponed');
+			INSERT INTO team_game_stats VALUES ('box','home','Home','HOM','bnxt');
+			INSERT INTO team_game_stats VALUES ('box','away','Away','AWY','bnxt');
+			INSERT INTO game_play_by_play VALUES ('pbp-event','pbp');
+		`);
+		const result = readScheduleCatalog(db, '2026', 'bnxt');
+		assert.deepEqual(Object.fromEntries(result.games.map((game) => [game.id, game.game_state])), {
+			box: 'final', pbp: 'final', zero: 'scheduled', live: 'live', postponed: 'postponed',
+		});
 	} finally {
 		db.close();
 	}
@@ -326,6 +396,111 @@ test('NBA schedule catalog includes official upcoming fixtures and canonical IDs
 		assert.deepEqual({ ...imported }, { id: '0022600055', home_score: null, away_score: null });
 	} finally {
 		db.close();
+		await fs.rm(root, { recursive: true, force: true });
+	}
+});
+
+test('NBA traditional transform maps official schedule status and start time', async () => {
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), 'nba-transform-status-'));
+	const schedulePath = path.join(root, 'data/raw/nba/schedule_2099.json');
+	const outputDirectory = path.join(root, 'data/transformed');
+	const originalCwd = process.cwd();
+	try {
+		await fs.mkdir(path.dirname(schedulePath), { recursive: true });
+		await fs.writeFile(schedulePath, JSON.stringify({ leagueSchedule: { gameDates: [{ gameDate: '2099-01-01', games: [
+			{ gameId: '0029900001', gameStatus: 3, gameStatusText: 'Final', gameDateUTC: '2099-01-01T23:00:00Z', homeTeam: { teamId: 1, score: 100 }, awayTeam: { teamId: 2, score: 99 } },
+			{ gameId: '0029900002', gameStatus: 1, gameStatusText: 'Scheduled', gameDateUTC: '2099-01-02T23:00:00Z', homeTeam: { teamId: 1, score: 0 }, awayTeam: { teamId: 2, score: 0 } },
+			{ gameId: '0029900003', gameStatus: 1, gameStatusText: 'Cancelled', postponedStatus: 'Y', gameDateUTC: '2099-01-03T23:00:00Z', homeTeam: { teamId: 1, score: 0 }, awayTeam: { teamId: 2, score: 0 } },
+		] }] } }));
+		await fs.mkdir(path.join(root, 'data/raw/nba/2099'), { recursive: true });
+		await fs.writeFile(path.join(root, 'data/raw/nba/2099/0029900001.json'), JSON.stringify({
+			gameStatus: 3, homeTeam: { score: 101, statistics: { points: 101 } }, awayTeam: { score: 99, statistics: { points: 99 } },
+		}));
+		process.chdir(root);
+		const result = await transformStage('nba', '2099', { outputDirectory, sourceDirectory: path.join(root, 'data/raw/nba') });
+		assert.deepEqual(result.games.map(({ id, game_state, home_score, away_score, scheduled_start }) => ({ id, game_state, home_score, away_score, scheduled_start })), [
+			{ id: '0029900001', game_state: 'final', home_score: 101, away_score: 99, scheduled_start: '2099-01-01T23:00:00Z' },
+			{ id: '0029900002', game_state: 'scheduled', home_score: null, away_score: null, scheduled_start: '2099-01-02T23:00:00Z' },
+			{ id: '0029900003', game_state: 'postponed', home_score: null, away_score: null, scheduled_start: '2099-01-03T23:00:00Z' },
+		]);
+	} finally {
+		process.chdir(originalCwd);
+		await fs.rm(root, { recursive: true, force: true });
+	}
+});
+
+test('NBA transform excludes in-progress box-score snapshots from final stats', async () => {
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), 'nba-transform-live-snapshot-'));
+	const originalCwd = process.cwd();
+	try {
+		const rawDir = path.join(root, 'data/raw/nba/2098');
+		await fs.mkdir(rawDir, { recursive: true });
+		for (const [id, gameStatus, pts] of [['0029800001', 3, 20], ['0029800002', 2, 8]]) {
+			await fs.writeFile(path.join(rawDir, `${id}.json`), JSON.stringify({
+				gameId: id, gameStatus, homeTeamId: 1, awayTeamId: 2,
+				homeTeam: { teamId: 1, teamName: 'Home', score: pts, players: [{ personId: 11, firstName: 'Test', familyName: 'Player', statistics: { points: pts, minutes: 'PT10M00.00S' } }] },
+				awayTeam: { teamId: 2, teamName: 'Away', score: 0, players: [{ personId: 22, firstName: 'Away', familyName: 'Player', statistics: { points: 0, minutes: 'PT10M00.00S' } }] },
+			}));
+		}
+		process.chdir(root);
+		const result = await transformStage('nba', '2098', { outputDirectory: path.join(root, 'data/transformed') });
+		assert.deepEqual([...new Set(result.teams.map(row => row.game_id))], ['0029800001']);
+	} finally {
+		process.chdir(originalCwd);
+		await fs.rm(root, { recursive: true, force: true });
+	}
+});
+
+test('NBA transform preserves absent provider counts as null and observed zero counts as zero', async () => {
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), 'nba-null-stat-transform-'));
+	const originalCwd = process.cwd();
+	try {
+		const rawDir = path.join(root, 'data/raw/nba/2097');
+		await fs.mkdir(rawDir, { recursive: true });
+		const statistics = {
+			minutes: 'PT200M', points: 80, fieldGoalsMade: 30, fieldGoalsAttempted: 70,
+			freeThrowsMade: 10, freeThrowsAttempted: 12, reboundsOffensive: 8,
+			reboundsDefensive: 22, reboundsTotal: 30, assists: 18, steals: 0,
+			blocks: 3, turnovers: 9, foulsPersonal: 15,
+		};
+		await fs.writeFile(path.join(rawDir, '0029700001.json'), JSON.stringify({
+			gameId: '0029700001', gameStatus: 3,
+			homeTeam: { teamId: 1, teamName: 'Home', teamCity: 'City', teamTricode: 'HOM', statistics },
+			awayTeam: { teamId: 2, teamName: 'Away', teamCity: 'Town', teamTricode: 'AWY', statistics },
+		}));
+		process.chdir(root);
+		const result = await transformStage('nba', '2097', { outputDirectory: path.join(root, 'data/transformed') });
+		const home = result.teams.find((row) => row.team_id === 1);
+		assert.ok(home);
+		assert.equal(home.fg3m, null);
+		assert.equal(home.fg3a, null);
+		assert.equal(home.stl, 0, 'an observed zero remains a valid value');
+		assert.equal(home.efg_pct, null, 'eFG cannot be derived without 3PM');
+		assert.equal(home.ts_pct, 0.5313, 'unrelated complete inputs remain usable');
+		result.games = [{ id: '0029700001', competition_id: 'nba', season_id: '2097', game_date: '2097-01-01', home_team_id: '1', away_team_id: '2', home_score: 80, away_score: 80, game_state: 'final' }];
+		const databaseDirectory = path.join(root, 'sqlite');
+		const tempDirectory = path.join(root, 'sql');
+		await loadStage('nba', '2097', result, { databaseDirectory });
+		const db = await initDatabase('nba', '', databaseDirectory);
+		try {
+			const loaded = db.prepare('SELECT fg3m,fg3a,efg_pct,stl FROM team_game_stats WHERE game_id=? AND team_id=?').get('0029700001', 1);
+			assert.deepEqual({ ...loaded }, { fg3m: null, fg3a: null, efg_pct: null, stl: 0 });
+		} finally {
+			db.close();
+		}
+		await syncStage('nba', '2097', { databaseName: 'sports-data-nba', databaseDirectory, tempDirectory, scheduleRoot: root, workspaceRoot: repositoryRoot });
+		const manifestName = (await fs.readdir(tempDirectory)).find((name) => name.endsWith('.manifest.json'));
+		assert.ok(manifestName, 'Stage 4 should emit a manifest');
+		const manifest = JSON.parse(await fs.readFile(path.join(tempDirectory, manifestName), 'utf8'));
+		const statsChunk = manifest.importBatch.chunks.find((chunk) => chunk.recordType === 'team_game_stats');
+		assert.ok(statsChunk, 'manifest should include team stats');
+		const chunk = JSON.parse(await fs.readFile(path.join(tempDirectory, statsChunk.file), 'utf8'));
+		const manifestHome = chunk.rows.find((row) => row.record.team_id === 1).record;
+		assert.equal(manifestHome.fg3m, null);
+		assert.equal(manifestHome.fg3a, null);
+		assert.equal(manifestHome.efg_pct, null);
+	} finally {
+		process.chdir(originalCwd);
 		await fs.rm(root, { recursive: true, force: true });
 	}
 });

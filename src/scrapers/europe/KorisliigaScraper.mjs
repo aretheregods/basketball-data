@@ -1,6 +1,6 @@
 import fs from 'fs/promises';
 import path from 'path';
-import { HTTPClient } from '#utils';
+import { BaseNormalizer, HTTPClient } from '#utils';
 import { KorisliigaHarvester } from './harvesters/KorisliigaHarvester.mjs';
 
 /**
@@ -213,27 +213,34 @@ export class KorisliigaScraper extends HTTPClient {
 		const mapPlayers = (rawPlayers) => {
 			return (rawPlayers || []).map(p => {
 				const fullName = `${p.first_name || ''} ${p.last_name || ''}`.trim() || 'Unknown Player';
-				const mins = p.minutes !== undefined && p.minutes !== null ? p.minutes : 0;
-				const secs = p.seconds !== undefined && p.seconds !== null ? p.seconds : 0;
-				const rawMin = `${mins}:${String(secs).padStart(2, '0')}`;
+				const mins = BaseNormalizer.toNullableNumber(p.minutes);
+				const secs = BaseNormalizer.toNullableNumber(p.seconds);
+				const rawMin = mins === null || secs === null ? null : `${mins}:${String(secs).padStart(2, '0')}`;
 
-				const fgm = Number(p.fgm ?? ((p.s_2m || 0) + (p.s_3m || 0)));
-				const fga = Number(p.fga ?? ((p.s_2a || 0) + (p.s_3a || 0)));
-				const fg3m = Number(p.s_3m ?? 0);
-				const fg3a = Number(p.s_3a ?? 0);
-				const ftm = Number(p.ftm ?? 0);
-				const fta = Number(p.fta ?? 0);
+				const rawFgm = BaseNormalizer.toNullableNumber(p.fgm);
+				const rawFga = BaseNormalizer.toNullableNumber(p.fga);
+				const twoMade = BaseNormalizer.toNullableNumber(p.s_2m);
+				const threeMade = BaseNormalizer.toNullableNumber(p.s_3m);
+				const twoAttempted = BaseNormalizer.toNullableNumber(p.s_2a);
+				const threeAttempted = BaseNormalizer.toNullableNumber(p.s_3a);
+				const fgm = rawFgm ?? BaseNormalizer.sumNullableNumbers([twoMade, threeMade]);
+				const fga = rawFga ?? BaseNormalizer.sumNullableNumbers([twoAttempted, threeAttempted]);
+				const fg3m = threeMade;
+				const fg3a = threeAttempted;
+				const ftm = BaseNormalizer.toNullableNumber(p.ftm);
+				const fta = BaseNormalizer.toNullableNumber(p.fta);
 
-				const oreb = Number(p.ro ?? 0);
-				const dreb = Number(p.rd ?? 0);
-				const reb = Number(p.rt ?? (oreb + dreb));
-				const ast = Number(p.ass ?? 0);
-				const stl = Number(p.st ?? 0);
-				const blk = Number(p.bl_fv ?? 0);
-				const tov = Number(p.turnovers ?? 0);
-				const pf = Number(p.pf_cm ?? 0);
-				const pts = Number(p.points ?? 0);
-				const plus_minus = Number(p.plus_minus ?? 0);
+				const oreb = BaseNormalizer.toNullableNumber(p.ro);
+				const dreb = BaseNormalizer.toNullableNumber(p.rd);
+				const rawReb = BaseNormalizer.toNullableNumber(p.rt);
+				const reb = rawReb ?? (oreb === null || dreb === null ? null : oreb + dreb);
+				const ast = BaseNormalizer.toNullableNumber(p.ass);
+				const stl = BaseNormalizer.toNullableNumber(p.st);
+				const blk = BaseNormalizer.toNullableNumber(p.bl_fv);
+				const tov = BaseNormalizer.toNullableNumber(p.turnovers);
+				const pf = BaseNormalizer.toNullableNumber(p.pf_cm);
+				const pts = BaseNormalizer.toNullableNumber(p.points);
+				const plus_minus = BaseNormalizer.toNullableNumber(p.plus_minus);
 
 				const playerId = p.pena_id ? String(p.pena_id).replace(/^p:person:/, '') : slugify(fullName);
 
@@ -290,20 +297,16 @@ export class KorisliigaScraper extends HTTPClient {
 		const awayTeamName = awayRawTeam.team_name_fi || awayRawTeam.team_name_en || 'Away Team';
 
 		// Resolve score from teamTotals or gameData or player sums
-		let homeScore = 0;
-		let awayScore = 0;
+		let homeScore = null;
+		let awayScore = null;
 
 		const homeTotal = teamTotals.find(t => t.team_public_id === homeRawTeam.team_public_id);
 		const awayTotal = teamTotals.find(t => t.team_public_id === awayRawTeam.team_public_id);
 
-		if (homeTotal?.points_for !== undefined) homeScore = Number(homeTotal.points_for);
-		if (awayTotal?.points_for !== undefined) awayScore = Number(awayTotal.points_for);
-
-		if (homeScore === 0 && gameData?.score_a !== undefined) homeScore = Number(gameData.score_a);
-		if (awayScore === 0 && gameData?.score_b !== undefined) awayScore = Number(gameData.score_b);
-
-		if (homeScore === 0) homeScore = homePlayers.reduce((sum, p) => sum + p.statistics.pts, 0);
-		if (awayScore === 0) awayScore = awayPlayers.reduce((sum, p) => sum + p.statistics.pts, 0);
+		homeScore = BaseNormalizer.toNullableNumber(homeTotal?.points_for) ?? BaseNormalizer.toNullableNumber(gameData?.score_a)
+			?? BaseNormalizer.sumNullableNumbers(homePlayers.map(p => p.statistics.pts));
+		awayScore = BaseNormalizer.toNullableNumber(awayTotal?.points_for) ?? BaseNormalizer.toNullableNumber(gameData?.score_b)
+			?? BaseNormalizer.sumNullableNumbers(awayPlayers.map(p => p.statistics.pts));
 
 		// Resolve date
 		let gameDate = '';
@@ -314,20 +317,36 @@ export class KorisliigaScraper extends HTTPClient {
 			gameDate = `${yearPrefix}-10-04`;
 		}
 
-		const mapTotals = (playersList, score) => {
-			let fgm = 0, fga = 0, fg3m = 0, fg3a = 0, ftm = 0, fta = 0;
-			let oreb = 0, dreb = 0, reb = 0, ast = 0, stl = 0, blk = 0, tov = 0, pf = 0;
-			for (const p of playersList) {
-				const s = p.statistics;
-				fgm += s.fgm; fga += s.fga; fg3m += s.fg3m; fg3a += s.fg3a;
-				ftm += s.ftm; fta += s.fta; oreb += s.oreb; dreb += s.dreb;
-				reb += s.reb; ast += s.ast; stl += s.stl; blk += s.blk;
-				tov += s.tov; pf += s.pf;
+		const mapTotals = (playersList, score, providerTotal) => {
+			const sumStat = field => BaseNormalizer.sumNullableNumbers(playersList.map(p => p.statistics[field]));
+			if (providerTotal) {
+				// Prefer the provider's team box score. It includes team-only rebound
+				// and turnover events that have no player line, so summing players
+				// alone systematically understates these totals.
+				return {
+					pts: score,
+					fgm: BaseNormalizer.toNullableNumber(providerTotal.fgm),
+					fga: BaseNormalizer.toNullableNumber(providerTotal.fga),
+					fg3m: BaseNormalizer.toNullableNumber(providerTotal.s_3m),
+					fg3a: BaseNormalizer.toNullableNumber(providerTotal.s_3a),
+					ftm: BaseNormalizer.toNullableNumber(providerTotal.ftm),
+					fta: BaseNormalizer.toNullableNumber(providerTotal.fta),
+					oreb: BaseNormalizer.toNullableNumber(providerTotal.ro),
+					dreb: BaseNormalizer.toNullableNumber(providerTotal.rd),
+					reb: BaseNormalizer.toNullableNumber(providerTotal.rt),
+					ast: BaseNormalizer.toNullableNumber(providerTotal.ass),
+					stl: BaseNormalizer.toNullableNumber(providerTotal.st),
+					blk: BaseNormalizer.toNullableNumber(providerTotal.bl_fv),
+					tov: BaseNormalizer.toNullableNumber(providerTotal.turnovers),
+					pf: BaseNormalizer.toNullableNumber(providerTotal.pf_cm),
+				};
 			}
 			return {
 				pts: score,
-				fgm, fga, fg3m, fg3a, ftm, fta,
-				oreb, dreb, reb, ast, stl, blk, tov, pf
+				fgm: sumStat('fgm'), fga: sumStat('fga'), fg3m: sumStat('fg3m'), fg3a: sumStat('fg3a'),
+				ftm: sumStat('ftm'), fta: sumStat('fta'), oreb: sumStat('oreb'), dreb: sumStat('dreb'),
+				reb: sumStat('reb'), ast: sumStat('ast'), stl: sumStat('stl'), blk: sumStat('blk'),
+				tov: sumStat('tov'), pf: sumStat('pf')
 			};
 		};
 
@@ -340,14 +359,14 @@ export class KorisliigaScraper extends HTTPClient {
 				teamId: homeTeamName.substring(0, 4).toUpperCase(),
 				teamName: homeTeamName,
 				score: homeScore,
-				statistics: mapTotals(homePlayers, homeScore),
+				statistics: mapTotals(homePlayers, homeScore, homeTotal),
 				players: homePlayers
 			},
 			awayTeam: {
 				teamId: awayTeamName.substring(0, 4).toUpperCase(),
 				teamName: awayTeamName,
 				score: awayScore,
-				statistics: mapTotals(awayPlayers, awayScore),
+				statistics: mapTotals(awayPlayers, awayScore, awayTotal),
 				players: awayPlayers
 			}
 		};

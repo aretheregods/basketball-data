@@ -62,6 +62,28 @@ const boxscoreScoreMismatches = [];
 const missingPbpGameEnd = [];
 const pbpScoreMismatches = [];
 const identityProblems = [];
+const statLineage = {
+	playerRowsChecked: 0, teamRowsChecked: 0, missingTransformedPlayers: 0,
+	playerValueMismatches: {}, teamValueMismatches: {}, missingSource: {}, missingBecameValue: {},
+};
+const statFields = [
+	['fgm', 'FGM'], ['fga', 'FGA'], ['fg3m', 'FG3M'], ['fg3a', 'FG3A'], ['ftm', 'FTM'], ['fta', 'FTA'],
+	['oreb', 'OREB'], ['dreb', 'DREB'], ['reb', 'REB'], ['ast', 'AST'], ['stl', 'STL'], ['blk', 'BLK'],
+	['tov', 'TO'], ['pf', 'PF'], ['pts', 'PTS'], ['plus_minus', 'PLUS_MINUS'],
+];
+const increment = (record, key) => { record[key] = (record[key] || 0) + 1; };
+const compareStatFields = (source, target, mismatchRecord, entity) => {
+	for (const [field, sourceField] of statFields) {
+		const rawValue = source?.[sourceField];
+		const expected = rawValue === null || rawValue === undefined || rawValue === '' || !Number.isFinite(Number(rawValue)) ? null : Number(rawValue);
+		const observedValue = target?.[field];
+		const observed = observedValue === null || observedValue === undefined || observedValue === '' || !Number.isFinite(Number(observedValue)) ? null : Number(observedValue);
+		if (expected === null) {
+			increment(statLineage.missingSource, `${entity}.${field}`);
+			if (observed !== null) increment(statLineage.missingBecameValue, `${entity}.${field}`);
+		} else if (observed === null || Math.abs(expected - observed) > 1e-8) increment(mismatchRecord, field);
+	}
+};
 const finals = [...officialById.entries()].filter(([, game]) =>
 	Number(game.gameStatus ?? game.st) === 3 || /^final/i.test(String(game.gameStatusText ?? game.stt ?? '')),
 );
@@ -89,6 +111,27 @@ for (const [id, official] of officialById) {
 		const awayStat = stats.find((row) => String(row.team_id) === officialAwayId);
 		if (!homeStat || !awayStat) identityProblems.push(id);
 		else if (Number(homeStat.pts) !== officialHomeScore || Number(awayStat.pts) !== officialAwayScore) boxscoreScoreMismatches.push(id);
+	}
+	const raw = rawBoxscores.get(id);
+	const resultSets = Array.isArray(raw?.resultSets) ? raw.resultSets : [];
+	const toObjects = (set) => {
+		if (!Array.isArray(set?.headers) || !Array.isArray(set?.rowSet)) return [];
+		return set.rowSet.map((values) => Object.fromEntries(set.headers.map((header, index) => [header, values[index]])));
+	};
+	const sourcePlayers = toObjects(resultSets.find((set) => set.name === 'PlayerStats'));
+	const sourceTeams = toObjects(resultSets.find((set) => set.name === 'TeamStats'));
+	const transformedPlayers = new Map((transformed.players || []).filter((row) => String(row.game_id) === id).map((row) => [String(row.player_id), row]));
+	for (const source of sourcePlayers) {
+		const target = transformedPlayers.get(String(source.PLAYER_ID));
+		if (!target) { statLineage.missingTransformedPlayers++; continue; }
+		statLineage.playerRowsChecked++;
+		compareStatFields(source, target, statLineage.playerValueMismatches, 'player');
+	}
+	for (const source of sourceTeams) {
+		const target = stats.find((row) => String(row.team_id) === String(source.TEAM_ID));
+		if (!target) continue;
+		statLineage.teamRowsChecked++;
+		compareStatFields(source, target, statLineage.teamValueMismatches, 'team');
 	}
 
 	const events = eventsByGame.get(id) || [];
@@ -119,10 +162,13 @@ const result = {
 	missingRawPbp,
 	missingTransformedCatalog,
 	identityProblems: [...new Set(identityProblems)],
+	statLineage,
 };
 console.log(JSON.stringify(result, null, 2));
 
 if (duplicateScheduleIds.length || boxscoreScoreMismatches.length || pbpScoreMismatches.length ||
-	missingRawBoxscore.length || missingRawPbp.length || missingTransformedCatalog.length || result.identityProblems.length) {
+	missingRawBoxscore.length || missingRawPbp.length || missingTransformedCatalog.length || result.identityProblems.length ||
+	statLineage.missingTransformedPlayers || Object.keys(statLineage.playerValueMismatches).length ||
+	Object.keys(statLineage.teamValueMismatches).length || Object.keys(statLineage.missingBecameValue).length) {
 	process.exitCode = 1;
 }

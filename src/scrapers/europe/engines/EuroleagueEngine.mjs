@@ -1,4 +1,5 @@
 import { HTTPClient } from '#utils';
+import { BaseNormalizer } from '../../../utils/BaseNormalizer.mjs';
 
 /**
  * @description Engine for fetching and parsing EuroLeague and EuroCup data.
@@ -246,28 +247,37 @@ export class EuroleagueEngine extends HTTPClient {
 		const mapPlayers = (playersList) => {
 			if (!Array.isArray(playersList)) return [];
 			return playersList.map(p => {
-				const minutesRaw = p.Minutes || '0:00';
+				const stat = (...values) => {
+					for (const value of values) {
+						const parsed = BaseNormalizer.toNullableNumber(value);
+						if (parsed !== null) return parsed;
+					}
+					return null;
+				};
+				const sum = (...values) => BaseNormalizer.sumNullableNumbers(values);
+				const fgm = stat(p.FieldGoalsMade, p.FGM) ?? sum(p.FieldGoalsMade2, p.FieldGoalsMade3);
+				const fga = stat(p.FieldGoalsAttempted, p.FGA) ?? sum(p.FieldGoalsAttempted2, p.FieldGoalsAttempted3);
 				return {
 					playerId: String(p.Player_ID || p.PlayerCode || '').trim(),
 					playerName: String(p.Player || p.PlayerName || '').trim(),
 					statistics: {
-						min: minutesRaw,
-						pts: Number(p.Points ?? p.PTS ?? 0),
-						fgm: Number(p.FieldGoalsMade ?? p.FGM ?? 0),
-						fga: Number(p.FieldGoalsAttempted ?? p.FGA ?? 0),
-						fg3m: Number(p.ThreePointersMade ?? p.FG3M ?? 0),
-						fg3a: Number(p.ThreePointersAttempted ?? p.FG3A ?? 0),
-						ftm: Number(p.FreeThrowsMade ?? p.FTM ?? 0),
-						fta: Number(p.FreeThrowsAttempted ?? p.FTA ?? 0),
-						oreb: Number(p.ReboundsOffensive ?? p.OR ?? 0),
-						dreb: Number(p.ReboundsDefensive ?? p.DR ?? 0),
-						reb: Number(p.ReboundsTotal ?? p.REB ?? 0),
-						ast: Number(p.Assists ?? p.AS ?? 0),
-						stl: Number(p.Steals ?? p.ST ?? 0),
-						blk: Number(p.Blocks ?? p.BL ?? 0),
-						tov: Number(p.Turnovers ?? p.TO ?? 0),
-						pf: Number(p.FoulsFavour ?? p.PF ?? 0),
-						plus_minus: Number(p.PlusMinus ?? 0)
+						min: p.Minutes === null || p.Minutes === undefined || String(p.Minutes).trim() === '' ? null : p.Minutes,
+						pts: stat(p.Points, p.PTS),
+						fgm,
+						fga,
+						fg3m: stat(p.ThreePointersMade, p.FieldGoalsMade3, p.FG3M),
+						fg3a: stat(p.ThreePointersAttempted, p.FieldGoalsAttempted3, p.FG3A),
+						ftm: stat(p.FreeThrowsMade, p.FTM),
+						fta: stat(p.FreeThrowsAttempted, p.FTA),
+						oreb: stat(p.OffensiveRebounds, p.ReboundsOffensive, p.OR),
+						dreb: stat(p.DefensiveRebounds, p.ReboundsDefensive, p.DR),
+						reb: stat(p.TotalRebounds, p.ReboundsTotal, p.REB),
+						ast: stat(p.Assistances, p.Assists, p.AS),
+						stl: stat(p.Steals, p.ST),
+						blk: stat(p.BlocksFavour, p.Blocks, p.BL),
+						tov: stat(p.Turnovers, p.TO),
+						pf: stat(p.FoulsCommited, p.FoulsFavour, p.PF),
+						plus_minus: stat(p.Plusminus, p.PlusMinus)
 					}
 				};
 			});
@@ -277,30 +287,38 @@ export class EuroleagueEngine extends HTTPClient {
 			if (!totr) return null;
 			if (totr.fgm !== undefined) return totr;
 
-			const fgm2 = Number(totr.FieldGoalsMade2 ?? 0);
-			const fg3m = Number(totr.FieldGoalsMade3 ?? 0);
-			const fgm = fgm2 + fg3m;
+			const fgm2 = BaseNormalizer.toNullableNumber(totr.FieldGoalsMade2);
+			const fg3m = BaseNormalizer.toNullableNumber(totr.FieldGoalsMade3);
+			const fgm = BaseNormalizer.sumNullableNumbers([fgm2, fg3m]);
 
-			const fga2 = Number(totr.FieldGoalsAttempted2 ?? 0);
-			const fga3 = Number(totr.FieldGoalsAttempted3 ?? 0);
-			const fga = fga2 + fga3;
+			const fga2 = BaseNormalizer.toNullableNumber(totr.FieldGoalsAttempted2);
+			const fga3 = BaseNormalizer.toNullableNumber(totr.FieldGoalsAttempted3);
+			const fga = BaseNormalizer.sumNullableNumbers([fga2, fga3]);
+			const fg3a = fga3;
+			const stat = (...values) => {
+				for (const value of values) {
+					const parsed = BaseNormalizer.toNullableNumber(value);
+					if (parsed !== null) return parsed;
+				}
+				return null;
+			};
 
 			return {
-				pts: Number(totr.Points ?? 0),
+				pts: stat(totr.Points),
 				fgm,
 				fga,
 				fg3m,
-				fg3a: Number(totr.FieldGoalsAttempted3 ?? 0),
-				ftm: Number(totr.FreeThrowsMade ?? 0),
-				fta: Number(totr.FreeThrowsAttempted ?? 0),
-				oreb: Number(totr.OffensiveRebounds ?? 0),
-				dreb: Number(totr.DefensiveRebounds ?? 0),
-				reb: Number(totr.TotalRebounds ?? 0),
-				ast: Number(totr.Assistances ?? 0),
-				stl: Number(totr.Steals ?? 0),
-				blk: Number(totr.BlocksFavour ?? totr.Blocks ?? 0),
-				tov: Number(totr.Turnovers ?? 0),
-				pf: Number(totr.FoulsCommited ?? totr.Fouls ?? 0)
+				fg3a: fg3a,
+				ftm: stat(totr.FreeThrowsMade),
+				fta: stat(totr.FreeThrowsAttempted),
+				oreb: stat(totr.OffensiveRebounds),
+				dreb: stat(totr.DefensiveRebounds),
+				reb: stat(totr.TotalRebounds),
+				ast: stat(totr.Assistances),
+				stl: stat(totr.Steals),
+				blk: stat(totr.BlocksFavour, totr.Blocks),
+				tov: stat(totr.Turnovers),
+				pf: stat(totr.FoulsCommited, totr.Fouls)
 			};
 		};
 
@@ -312,14 +330,14 @@ export class EuroleagueEngine extends HTTPClient {
 			homeTeam: {
 				teamId: String(header?.CodeTeamA || homeRaw.TeamCode || homeRaw.tmr?.Team || 'HOME').trim(),
 				teamName: String(header?.TeamA || homeRaw.Team || header?.HomeTeam || 'Home Team').trim(),
-				score: Number(header?.ScoreA ?? header?.HomeScore ?? homeRaw.totr?.Points ?? homeRaw.Points ?? 0),
+			score: BaseNormalizer.toNullableNumber(header?.ScoreA ?? header?.HomeScore ?? homeRaw.totr?.Points ?? homeRaw.Points),
 				statistics: mapTeamStats(homeRaw.totr) || homeRaw.TeamStats || {},
 				players: mapPlayers(homeRaw.PlayersStats)
 			},
 			awayTeam: {
 				teamId: String(header?.CodeTeamB || awayRaw.TeamCode || awayRaw.tmr?.Team || 'AWAY').trim(),
 				teamName: String(header?.TeamB || awayRaw.Team || header?.AwayTeam || 'Away Team').trim(),
-				score: Number(header?.ScoreB ?? header?.AwayScore ?? awayRaw.totr?.Points ?? awayRaw.Points ?? 0),
+			score: BaseNormalizer.toNullableNumber(header?.ScoreB ?? header?.AwayScore ?? awayRaw.totr?.Points ?? awayRaw.Points),
 				statistics: mapTeamStats(awayRaw.totr) || awayRaw.TeamStats || {},
 				players: mapPlayers(awayRaw.PlayersStats)
 			}

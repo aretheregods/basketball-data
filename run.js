@@ -240,7 +240,7 @@ async function main() {
 			// ------------------------------------------------------------
 			if (activeSteps.includes('extract')) {
 				try {
-					await extractStage(scraper, lowerLeague, year, { boxscoreType, competitions });
+					await extractStage(scraper, lowerLeague, year, { boxscoreType, competitions, refresh: flags.refresh === 'true' });
 				} catch (err) {
 					console.error(`❌ Stage 1 [EXTRACT] failed for ${lowerLeague.toUpperCase()} - ${year}:`, err.message);
 					if (activeSteps.length === 1) throw err; // rethrow if executing only this step
@@ -283,6 +283,8 @@ async function main() {
 				try {
 					await syncStage(lowerLeague, year, {
 						databaseName, remote: remoteSync, local: localSync, workerConfig,
+						fullRefresh: flags['full-refresh'] === 'true',
+						persistTo: flags['persist-to'],
 						workspaceRoot: path.resolve(process.cwd(), '..'), competitions,
 					});
 				} catch (err) {

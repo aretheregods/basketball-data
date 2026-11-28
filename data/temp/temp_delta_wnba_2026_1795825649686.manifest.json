@@ -1,0 +1,2437 @@
+{
+  "manifestVersion": 1,
+  "leagueId": "wnba",
+  "season": "2026",
+  "databaseName": "sports-data-wnba",
+  "generatedAt": "2026-11-28T00:27:29.739Z",
+  "artifact": "temp_delta_wnba_2026_1795825649686.sql",
+  "artifactSha256": "72512c71186d0fcac4e9b19d3233221c21cf4046f9c4cc0c3c6f34b8bf07a952",
+  "sourceVersion": "d5b6213e1b5dec0f08dda15305fff83dc20938e1e374a2f4cf612b8203ea2417",
+  "counts": {
+    "competitions": 1,
+    "teams": 19,
+    "games": 373,
+    "players": 0,
+    "teamStats": 0,
+    "skippedGames": 0
+  },
+  "importBatch": {
+    "schemaVersion": "1.0",
+    "importId": "54844073eda19df38e0518514e93da49e15165f750f9a88a751ab5a67200aaf7",
+    "idempotencyKey": "54844073eda19df38e0518514e93da49e15165f750f9a88a751ab5a67200aaf7",
+    "leagueId": "wnba",
+    "season": "2026",
+    "generatedAt": "2026-11-28T00:27:29.730Z",
+    "sourceVersion": "d5b6213e1b5dec0f08dda15305fff83dc20938e1e374a2f4cf612b8203ea2417",
+    "transformVersion": "stage2-v1",
+    "target": {
+      "service": "wnba",
+      "databaseName": "sports-data-wnba"
+    },
+    "counts": {
+      "competitions": 1,
+      "teams": 19,
+      "games": 373,
+      "players": 0,
+      "team_game_stats": 0,
+      "player_game_stats": 0,
+      "historical_pbp_archives": 0,
+      "historical_pbp_events": 0,
+      "historical_pbp_stints": 0
+    },
+    "chunkPolicy": {
+      "maxRows": 500,
+      "maxBytes": 1000000
+    },
+    "identityMappings": [
+      {
+        "entityType": "competition",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "wnba",
+        "canonicalId": "wnba"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1012600001",
+        "canonicalId": "1012600001"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1012600002",
+        "canonicalId": "1012600002"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1012600003",
+        "canonicalId": "1012600003"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1012600004",
+        "canonicalId": "1012600004"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1012600005",
+        "canonicalId": "1012600005"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1012600006",
+        "canonicalId": "1012600006"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1012600007",
+        "canonicalId": "1012600007"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1012600008",
+        "canonicalId": "1012600008"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1012600009",
+        "canonicalId": "1012600009"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1012600010",
+        "canonicalId": "1012600010"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1012600011",
+        "canonicalId": "1012600011"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1012600012",
+        "canonicalId": "1012600012"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1012600013",
+        "canonicalId": "1012600013"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1012600014",
+        "canonicalId": "1012600014"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1012600015",
+        "canonicalId": "1012600015"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1012600016",
+        "canonicalId": "1012600016"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1012600017",
+        "canonicalId": "1012600017"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1012600018",
+        "canonicalId": "1012600018"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600001",
+        "canonicalId": "1022600001"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600002",
+        "canonicalId": "1022600002"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600003",
+        "canonicalId": "1022600003"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600004",
+        "canonicalId": "1022600004"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600005",
+        "canonicalId": "1022600005"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600006",
+        "canonicalId": "1022600006"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600007",
+        "canonicalId": "1022600007"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600008",
+        "canonicalId": "1022600008"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600009",
+        "canonicalId": "1022600009"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600010",
+        "canonicalId": "1022600010"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600011",
+        "canonicalId": "1022600011"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600012",
+        "canonicalId": "1022600012"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600013",
+        "canonicalId": "1022600013"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600014",
+        "canonicalId": "1022600014"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600015",
+        "canonicalId": "1022600015"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600016",
+        "canonicalId": "1022600016"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600017",
+        "canonicalId": "1022600017"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600018",
+        "canonicalId": "1022600018"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600019",
+        "canonicalId": "1022600019"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600020",
+        "canonicalId": "1022600020"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600021",
+        "canonicalId": "1022600021"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600022",
+        "canonicalId": "1022600022"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600023",
+        "canonicalId": "1022600023"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600024",
+        "canonicalId": "1022600024"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600025",
+        "canonicalId": "1022600025"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600026",
+        "canonicalId": "1022600026"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600027",
+        "canonicalId": "1022600027"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600028",
+        "canonicalId": "1022600028"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600029",
+        "canonicalId": "1022600029"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600030",
+        "canonicalId": "1022600030"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600031",
+        "canonicalId": "1022600031"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600032",
+        "canonicalId": "1022600032"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600033",
+        "canonicalId": "1022600033"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600034",
+        "canonicalId": "1022600034"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600035",
+        "canonicalId": "1022600035"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600036",
+        "canonicalId": "1022600036"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600037",
+        "canonicalId": "1022600037"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600038",
+        "canonicalId": "1022600038"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600039",
+        "canonicalId": "1022600039"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600040",
+        "canonicalId": "1022600040"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600041",
+        "canonicalId": "1022600041"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600042",
+        "canonicalId": "1022600042"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600043",
+        "canonicalId": "1022600043"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600044",
+        "canonicalId": "1022600044"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600045",
+        "canonicalId": "1022600045"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600046",
+        "canonicalId": "1022600046"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600047",
+        "canonicalId": "1022600047"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600048",
+        "canonicalId": "1022600048"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600049",
+        "canonicalId": "1022600049"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600050",
+        "canonicalId": "1022600050"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600051",
+        "canonicalId": "1022600051"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600052",
+        "canonicalId": "1022600052"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600053",
+        "canonicalId": "1022600053"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600054",
+        "canonicalId": "1022600054"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600055",
+        "canonicalId": "1022600055"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600056",
+        "canonicalId": "1022600056"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600057",
+        "canonicalId": "1022600057"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600058",
+        "canonicalId": "1022600058"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600059",
+        "canonicalId": "1022600059"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600060",
+        "canonicalId": "1022600060"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600061",
+        "canonicalId": "1022600061"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600062",
+        "canonicalId": "1022600062"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600063",
+        "canonicalId": "1022600063"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600064",
+        "canonicalId": "1022600064"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600065",
+        "canonicalId": "1022600065"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600066",
+        "canonicalId": "1022600066"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600067",
+        "canonicalId": "1022600067"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600068",
+        "canonicalId": "1022600068"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600069",
+        "canonicalId": "1022600069"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600070",
+        "canonicalId": "1022600070"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600071",
+        "canonicalId": "1022600071"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600072",
+        "canonicalId": "1022600072"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600073",
+        "canonicalId": "1022600073"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600074",
+        "canonicalId": "1022600074"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600075",
+        "canonicalId": "1022600075"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600076",
+        "canonicalId": "1022600076"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600077",
+        "canonicalId": "1022600077"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600078",
+        "canonicalId": "1022600078"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600079",
+        "canonicalId": "1022600079"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600080",
+        "canonicalId": "1022600080"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600081",
+        "canonicalId": "1022600081"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600082",
+        "canonicalId": "1022600082"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600083",
+        "canonicalId": "1022600083"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600084",
+        "canonicalId": "1022600084"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600085",
+        "canonicalId": "1022600085"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600086",
+        "canonicalId": "1022600086"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600087",
+        "canonicalId": "1022600087"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600088",
+        "canonicalId": "1022600088"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600089",
+        "canonicalId": "1022600089"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600090",
+        "canonicalId": "1022600090"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600091",
+        "canonicalId": "1022600091"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600092",
+        "canonicalId": "1022600092"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600093",
+        "canonicalId": "1022600093"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600094",
+        "canonicalId": "1022600094"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600095",
+        "canonicalId": "1022600095"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600096",
+        "canonicalId": "1022600096"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600097",
+        "canonicalId": "1022600097"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600098",
+        "canonicalId": "1022600098"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600099",
+        "canonicalId": "1022600099"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600100",
+        "canonicalId": "1022600100"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600101",
+        "canonicalId": "1022600101"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600102",
+        "canonicalId": "1022600102"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600103",
+        "canonicalId": "1022600103"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600104",
+        "canonicalId": "1022600104"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600105",
+        "canonicalId": "1022600105"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600106",
+        "canonicalId": "1022600106"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600107",
+        "canonicalId": "1022600107"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600108",
+        "canonicalId": "1022600108"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600109",
+        "canonicalId": "1022600109"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600110",
+        "canonicalId": "1022600110"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600111",
+        "canonicalId": "1022600111"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600112",
+        "canonicalId": "1022600112"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600113",
+        "canonicalId": "1022600113"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600114",
+        "canonicalId": "1022600114"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600115",
+        "canonicalId": "1022600115"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600116",
+        "canonicalId": "1022600116"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600117",
+        "canonicalId": "1022600117"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600118",
+        "canonicalId": "1022600118"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600119",
+        "canonicalId": "1022600119"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600120",
+        "canonicalId": "1022600120"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600121",
+        "canonicalId": "1022600121"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600122",
+        "canonicalId": "1022600122"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600123",
+        "canonicalId": "1022600123"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600124",
+        "canonicalId": "1022600124"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600125",
+        "canonicalId": "1022600125"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600126",
+        "canonicalId": "1022600126"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600127",
+        "canonicalId": "1022600127"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600128",
+        "canonicalId": "1022600128"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600129",
+        "canonicalId": "1022600129"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600130",
+        "canonicalId": "1022600130"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600131",
+        "canonicalId": "1022600131"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600132",
+        "canonicalId": "1022600132"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600133",
+        "canonicalId": "1022600133"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600134",
+        "canonicalId": "1022600134"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600135",
+        "canonicalId": "1022600135"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600136",
+        "canonicalId": "1022600136"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600137",
+        "canonicalId": "1022600137"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600138",
+        "canonicalId": "1022600138"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600139",
+        "canonicalId": "1022600139"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600140",
+        "canonicalId": "1022600140"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600141",
+        "canonicalId": "1022600141"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600142",
+        "canonicalId": "1022600142"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600143",
+        "canonicalId": "1022600143"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600144",
+        "canonicalId": "1022600144"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600145",
+        "canonicalId": "1022600145"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600146",
+        "canonicalId": "1022600146"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600147",
+        "canonicalId": "1022600147"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600148",
+        "canonicalId": "1022600148"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600149",
+        "canonicalId": "1022600149"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600150",
+        "canonicalId": "1022600150"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600151",
+        "canonicalId": "1022600151"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600152",
+        "canonicalId": "1022600152"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600153",
+        "canonicalId": "1022600153"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600154",
+        "canonicalId": "1022600154"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600155",
+        "canonicalId": "1022600155"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600156",
+        "canonicalId": "1022600156"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600157",
+        "canonicalId": "1022600157"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600158",
+        "canonicalId": "1022600158"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600159",
+        "canonicalId": "1022600159"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600160",
+        "canonicalId": "1022600160"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600161",
+        "canonicalId": "1022600161"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600162",
+        "canonicalId": "1022600162"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600163",
+        "canonicalId": "1022600163"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600164",
+        "canonicalId": "1022600164"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600165",
+        "canonicalId": "1022600165"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600166",
+        "canonicalId": "1022600166"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600167",
+        "canonicalId": "1022600167"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600168",
+        "canonicalId": "1022600168"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600169",
+        "canonicalId": "1022600169"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600170",
+        "canonicalId": "1022600170"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600171",
+        "canonicalId": "1022600171"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600172",
+        "canonicalId": "1022600172"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600173",
+        "canonicalId": "1022600173"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600174",
+        "canonicalId": "1022600174"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600175",
+        "canonicalId": "1022600175"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600176",
+        "canonicalId": "1022600176"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600177",
+        "canonicalId": "1022600177"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600178",
+        "canonicalId": "1022600178"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600179",
+        "canonicalId": "1022600179"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600180",
+        "canonicalId": "1022600180"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600181",
+        "canonicalId": "1022600181"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600182",
+        "canonicalId": "1022600182"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600183",
+        "canonicalId": "1022600183"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600184",
+        "canonicalId": "1022600184"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600185",
+        "canonicalId": "1022600185"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600186",
+        "canonicalId": "1022600186"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600187",
+        "canonicalId": "1022600187"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600188",
+        "canonicalId": "1022600188"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600189",
+        "canonicalId": "1022600189"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600190",
+        "canonicalId": "1022600190"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600191",
+        "canonicalId": "1022600191"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600192",
+        "canonicalId": "1022600192"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600193",
+        "canonicalId": "1022600193"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600194",
+        "canonicalId": "1022600194"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600195",
+        "canonicalId": "1022600195"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600196",
+        "canonicalId": "1022600196"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600197",
+        "canonicalId": "1022600197"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600198",
+        "canonicalId": "1022600198"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600199",
+        "canonicalId": "1022600199"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600200",
+        "canonicalId": "1022600200"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600201",
+        "canonicalId": "1022600201"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600202",
+        "canonicalId": "1022600202"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600203",
+        "canonicalId": "1022600203"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600204",
+        "canonicalId": "1022600204"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600205",
+        "canonicalId": "1022600205"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600206",
+        "canonicalId": "1022600206"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600207",
+        "canonicalId": "1022600207"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600208",
+        "canonicalId": "1022600208"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600209",
+        "canonicalId": "1022600209"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600210",
+        "canonicalId": "1022600210"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600211",
+        "canonicalId": "1022600211"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600212",
+        "canonicalId": "1022600212"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600213",
+        "canonicalId": "1022600213"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600214",
+        "canonicalId": "1022600214"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600215",
+        "canonicalId": "1022600215"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600216",
+        "canonicalId": "1022600216"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600217",
+        "canonicalId": "1022600217"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600218",
+        "canonicalId": "1022600218"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600219",
+        "canonicalId": "1022600219"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600220",
+        "canonicalId": "1022600220"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600221",
+        "canonicalId": "1022600221"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600222",
+        "canonicalId": "1022600222"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600223",
+        "canonicalId": "1022600223"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600224",
+        "canonicalId": "1022600224"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600225",
+        "canonicalId": "1022600225"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600226",
+        "canonicalId": "1022600226"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600227",
+        "canonicalId": "1022600227"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600228",
+        "canonicalId": "1022600228"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600229",
+        "canonicalId": "1022600229"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600230",
+        "canonicalId": "1022600230"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600231",
+        "canonicalId": "1022600231"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600232",
+        "canonicalId": "1022600232"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600233",
+        "canonicalId": "1022600233"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600234",
+        "canonicalId": "1022600234"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600235",
+        "canonicalId": "1022600235"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600236",
+        "canonicalId": "1022600236"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600237",
+        "canonicalId": "1022600237"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600238",
+        "canonicalId": "1022600238"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600239",
+        "canonicalId": "1022600239"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600240",
+        "canonicalId": "1022600240"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600241",
+        "canonicalId": "1022600241"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600242",
+        "canonicalId": "1022600242"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600243",
+        "canonicalId": "1022600243"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600244",
+        "canonicalId": "1022600244"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600245",
+        "canonicalId": "1022600245"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600246",
+        "canonicalId": "1022600246"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600247",
+        "canonicalId": "1022600247"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600248",
+        "canonicalId": "1022600248"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600249",
+        "canonicalId": "1022600249"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600250",
+        "canonicalId": "1022600250"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600251",
+        "canonicalId": "1022600251"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600252",
+        "canonicalId": "1022600252"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600253",
+        "canonicalId": "1022600253"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600254",
+        "canonicalId": "1022600254"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600255",
+        "canonicalId": "1022600255"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600256",
+        "canonicalId": "1022600256"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600257",
+        "canonicalId": "1022600257"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600258",
+        "canonicalId": "1022600258"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600259",
+        "canonicalId": "1022600259"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600260",
+        "canonicalId": "1022600260"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600261",
+        "canonicalId": "1022600261"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600262",
+        "canonicalId": "1022600262"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600263",
+        "canonicalId": "1022600263"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600264",
+        "canonicalId": "1022600264"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600265",
+        "canonicalId": "1022600265"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600266",
+        "canonicalId": "1022600266"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600267",
+        "canonicalId": "1022600267"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600268",
+        "canonicalId": "1022600268"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600269",
+        "canonicalId": "1022600269"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600270",
+        "canonicalId": "1022600270"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600271",
+        "canonicalId": "1022600271"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600272",
+        "canonicalId": "1022600272"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600273",
+        "canonicalId": "1022600273"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600274",
+        "canonicalId": "1022600274"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600275",
+        "canonicalId": "1022600275"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600276",
+        "canonicalId": "1022600276"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600277",
+        "canonicalId": "1022600277"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600278",
+        "canonicalId": "1022600278"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600279",
+        "canonicalId": "1022600279"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600280",
+        "canonicalId": "1022600280"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600281",
+        "canonicalId": "1022600281"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600282",
+        "canonicalId": "1022600282"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600283",
+        "canonicalId": "1022600283"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600284",
+        "canonicalId": "1022600284"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600285",
+        "canonicalId": "1022600285"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600286",
+        "canonicalId": "1022600286"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600287",
+        "canonicalId": "1022600287"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600288",
+        "canonicalId": "1022600288"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600289",
+        "canonicalId": "1022600289"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600290",
+        "canonicalId": "1022600290"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600291",
+        "canonicalId": "1022600291"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600292",
+        "canonicalId": "1022600292"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600293",
+        "canonicalId": "1022600293"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600294",
+        "canonicalId": "1022600294"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600295",
+        "canonicalId": "1022600295"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600296",
+        "canonicalId": "1022600296"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600297",
+        "canonicalId": "1022600297"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600298",
+        "canonicalId": "1022600298"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600299",
+        "canonicalId": "1022600299"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600300",
+        "canonicalId": "1022600300"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600301",
+        "canonicalId": "1022600301"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600302",
+        "canonicalId": "1022600302"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600303",
+        "canonicalId": "1022600303"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600304",
+        "canonicalId": "1022600304"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600305",
+        "canonicalId": "1022600305"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600306",
+        "canonicalId": "1022600306"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600307",
+        "canonicalId": "1022600307"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600308",
+        "canonicalId": "1022600308"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600309",
+        "canonicalId": "1022600309"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600310",
+        "canonicalId": "1022600310"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600311",
+        "canonicalId": "1022600311"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600312",
+        "canonicalId": "1022600312"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600313",
+        "canonicalId": "1022600313"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600314",
+        "canonicalId": "1022600314"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600315",
+        "canonicalId": "1022600315"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600316",
+        "canonicalId": "1022600316"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600317",
+        "canonicalId": "1022600317"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600318",
+        "canonicalId": "1022600318"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600319",
+        "canonicalId": "1022600319"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600320",
+        "canonicalId": "1022600320"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600321",
+        "canonicalId": "1022600321"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600322",
+        "canonicalId": "1022600322"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600323",
+        "canonicalId": "1022600323"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600324",
+        "canonicalId": "1022600324"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600325",
+        "canonicalId": "1022600325"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600326",
+        "canonicalId": "1022600326"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600327",
+        "canonicalId": "1022600327"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600328",
+        "canonicalId": "1022600328"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600329",
+        "canonicalId": "1022600329"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1022600330",
+        "canonicalId": "1022600330"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1032600001",
+        "canonicalId": "1032600001"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600101",
+        "canonicalId": "1042600101"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600102",
+        "canonicalId": "1042600102"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600111",
+        "canonicalId": "1042600111"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600112",
+        "canonicalId": "1042600112"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600113",
+        "canonicalId": "1042600113"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600121",
+        "canonicalId": "1042600121"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600122",
+        "canonicalId": "1042600122"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600123",
+        "canonicalId": "1042600123"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600131",
+        "canonicalId": "1042600131"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600132",
+        "canonicalId": "1042600132"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600201",
+        "canonicalId": "1042600201"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600202",
+        "canonicalId": "1042600202"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600203",
+        "canonicalId": "1042600203"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600211",
+        "canonicalId": "1042600211"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600212",
+        "canonicalId": "1042600212"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600213",
+        "canonicalId": "1042600213"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600301",
+        "canonicalId": "1042600301"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600302",
+        "canonicalId": "1042600302"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600303",
+        "canonicalId": "1042600303"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600304",
+        "canonicalId": "1042600304"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600305",
+        "canonicalId": "1042600305"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600306",
+        "canonicalId": "1042600306"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1042600307",
+        "canonicalId": "1042600307"
+      },
+      {
+        "entityType": "game",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1052600001",
+        "canonicalId": "1052600001"
+      },
+      {
+        "entityType": "team",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "15008",
+        "canonicalId": "15008"
+      },
+      {
+        "entityType": "team",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "15026",
+        "canonicalId": "15026"
+      },
+      {
+        "entityType": "team",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1611661313",
+        "canonicalId": "1611661313"
+      },
+      {
+        "entityType": "team",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1611661317",
+        "canonicalId": "1611661317"
+      },
+      {
+        "entityType": "team",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1611661319",
+        "canonicalId": "1611661319"
+      },
+      {
+        "entityType": "team",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1611661320",
+        "canonicalId": "1611661320"
+      },
+      {
+        "entityType": "team",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1611661321",
+        "canonicalId": "1611661321"
+      },
+      {
+        "entityType": "team",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1611661322",
+        "canonicalId": "1611661322"
+      },
+      {
+        "entityType": "team",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1611661323",
+        "canonicalId": "1611661323"
+      },
+      {
+        "entityType": "team",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1611661324",
+        "canonicalId": "1611661324"
+      },
+      {
+        "entityType": "team",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1611661325",
+        "canonicalId": "1611661325"
+      },
+      {
+        "entityType": "team",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1611661327",
+        "canonicalId": "1611661327"
+      },
+      {
+        "entityType": "team",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1611661328",
+        "canonicalId": "1611661328"
+      },
+      {
+        "entityType": "team",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1611661329",
+        "canonicalId": "1611661329"
+      },
+      {
+        "entityType": "team",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1611661330",
+        "canonicalId": "1611661330"
+      },
+      {
+        "entityType": "team",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1611661331",
+        "canonicalId": "1611661331"
+      },
+      {
+        "entityType": "team",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1611661332",
+        "canonicalId": "1611661332"
+      },
+      {
+        "entityType": "team",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1611665415",
+        "canonicalId": "1611665415"
+      },
+      {
+        "entityType": "team",
+        "sourceSystem": "basketball-data:wnba",
+        "sourceId": "1611665416",
+        "canonicalId": "1611665416"
+      }
+    ],
+    "chunks": [
+      {
+        "chunkId": "competitions-0000",
+        "ordinal": 0,
+        "recordType": "competitions",
+        "file": "temp_delta_wnba_2026_1795825649686.chunks/competitions-0000.json",
+        "sha256": "dccba51352c1536298ab99b375973a5789265e1e2f8017e982b5fdb4a056e99d",
+        "byteLength": 420,
+        "rowCount": 1
+      },
+      {
+        "chunkId": "teams-0000",
+        "ordinal": 1,
+        "recordType": "teams",
+        "file": "temp_delta_wnba_2026_1795825649686.chunks/teams-0000.json",
+        "sha256": "fdb9ed0d9f065ce1883f0be91f7bf60aa81fe0e96441794251f521190c2cdc79",
+        "byteLength": 5594,
+        "rowCount": 19
+      },
+      {
+        "chunkId": "games-0000",
+        "ordinal": 2,
+        "recordType": "games",
+        "file": "temp_delta_wnba_2026_1795825649686.chunks/games-0000.json",
+        "sha256": "ba3eb17e07cf9a355254777f48503ba12be50c3c44c660cb815ac5fccbc96ca2",
+        "byteLength": 300105,
+        "rowCount": 373
+      }
+    ]
+  },
+  "targetMode": "local"
+}

@@ -63,3 +63,33 @@ test('BNXT portal snapshot merges schedule-only games without importing placehol
 		await fs.rm(root, { recursive: true, force: true });
 	}
 });
+
+test('BNXT box-score result replaces a completed portal fixture placeholder score', async () => {
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), 'bnxt-result-correction-'));
+	try {
+		const rawDir = path.join(root, 'raw');
+		await fs.mkdir(rawDir, { recursive: true });
+		await fs.writeFile(path.join(rawDir, 'N2027_11395.json'), JSON.stringify({
+			gameId: 'N2027_11395', competitionId: 'bnxt', seasonId: '2027', gameDate: '2026-11-21',
+			homeTeam: { teamId: 'MEC', teamName: 'Kangoeroes Basket Mechelen', score: 84, players: [{ playerId: 'M1', playerName: 'Home Player', statistics: statLine }] },
+			awayTeam: { teamId: 'LEI', teamName: 'Zorg en Zekerheid Leiden', score: 89, players: [{ playerId: 'L1', playerName: 'Away Player', statistics: statLine }] },
+		}));
+
+		const result = await transformEurope(rawDir, '2027', {
+			competitions: ['bnxt'],
+			schedules: [{ competitionId: 'bnxt', season: '2027', games: [{
+				external_id: 11395, date: '2026-11-21', time: '20:30', competition: 'BNXT League', status: 'completed',
+				home_team: 'Kangoeroes Basket Mechelen', away_team: 'Zorg en Zekerheid Leiden', home_team_id: 6, away_team_id: 10,
+				home_score: 0, away_score: 0,
+			}] }],
+		});
+
+		assert.equal(result.europe_games.length, 1);
+		assert.equal(result.europe_games[0].game_state, 'final');
+		assert.equal(result.europe_games[0].home_score, 84);
+		assert.equal(result.europe_games[0].away_score, 89);
+		assert.deepEqual(result.teams.filter(row => row.game_id === 'N2027_11395').map(row => row.pts).sort((a, b) => a - b), [84, 89]);
+	} finally {
+		await fs.rm(root, { recursive: true, force: true });
+	}
+});

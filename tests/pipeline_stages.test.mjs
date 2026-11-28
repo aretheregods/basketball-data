@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs/promises';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import child_process from 'child_process';
@@ -18,6 +19,8 @@ const PROJECT_ROOT = path.resolve(__dirname, '../');
 let originalLog = console.log;
 let originalWarn = console.warn;
 let originalError = console.error;
+let testDatabaseDirectory;
+let testTemporaryDirectory;
 
 test.before(async () => {
 	process.env.NODE_ENV = 'test';
@@ -25,8 +28,8 @@ test.before(async () => {
 	console.warn = () => {};
 	console.error = () => {};
 
-	// Clean any previous WNBA SQL files for testing
-	await fs.rm(path.resolve('data/SQL/WNBA.sqlite'), { force: true });
+	testDatabaseDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'basketball-data-pipeline-sql-'));
+	testTemporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'basketball-data-pipeline-temp-'));
 });
 
 test.after(async () => {
@@ -34,8 +37,8 @@ test.after(async () => {
 	console.warn = originalWarn;
 	console.error = originalError;
 
-	// Clean up WNBA SQL database after tests complete
-	await fs.rm(path.resolve('data/SQL/WNBA.sqlite'), { force: true });
+	await fs.rm(testDatabaseDirectory, { recursive: true, force: true });
+	await fs.rm(testTemporaryDirectory, { recursive: true, force: true });
 });
 
 /**
@@ -60,6 +63,15 @@ test.describe('BaseNormalizer', () => {
 		assert.equal(BaseNormalizer.cleanString(123), '');
 	});
 
+	test('toNullableNumber distinguishes missing values from observed zero', () => {
+		assert.equal(BaseNormalizer.toNullableNumber(undefined), null);
+		assert.equal(BaseNormalizer.toNullableNumber(null), null);
+		assert.equal(BaseNormalizer.toNullableNumber(''), null);
+		assert.equal(BaseNormalizer.toNullableNumber('not-a-number'), null);
+		assert.equal(BaseNormalizer.toNullableNumber('0'), 0);
+		assert.equal(BaseNormalizer.toNullableNumber(0), 0);
+	});
+
 	test('normalizeName should remove diacritics and accents', () => {
 		assert.equal(BaseNormalizer.normalizeName('Añgêl Špûr̃'), 'Angel Spur');
 		assert.equal(BaseNormalizer.normalizeName('  Elena Delle Donne  '), 'Elena Delle Donne');
@@ -67,12 +79,14 @@ test.describe('BaseNormalizer', () => {
 
 	test('calculateTSPct should calculate True Shooting Percentage correctly', () => {
 		assert.equal(BaseNormalizer.calculateTSPct(20, 10, 5), 0.8197);
-		assert.equal(BaseNormalizer.calculateTSPct(0, 0, 0), 0.0);
+		assert.equal(BaseNormalizer.calculateTSPct(0, 0, 0), null);
+		assert.equal(BaseNormalizer.calculateTSPct(null, 10, 0), null);
 	});
 
 	test('calculateEFGPct should calculate Effective Field Goal Percentage correctly', () => {
 		assert.equal(BaseNormalizer.calculateEFGPct(8, 4, 16), 0.625);
-		assert.equal(BaseNormalizer.calculateEFGPct(0, 0, 0), 0.0);
+		assert.equal(BaseNormalizer.calculateEFGPct(0, 0, 0), null);
+		assert.equal(BaseNormalizer.calculateEFGPct(null, 0, 10), null);
 	});
 
 	test('calculateGameScore should calculate Game Score correctly', () => {
@@ -123,10 +137,8 @@ test.describe('Pipeline Stages', () => {
 			// Clean up stage-generated directories and files
 			await fs.rm(path.resolve('data/raw', league, year), { recursive: true, force: true });
 			await fs.rm(path.resolve('data/transformed', league, year), { recursive: true, force: true });
-			await fs.rm(path.resolve('data/temp'), { recursive: true, force: true });
-
-			// Clean up SQLite database rows using node:sqlite prepare / run
-			const db = await initDatabase(league);
+			// Tests use isolated directories so they cannot delete repository data or manifests.
+			const db = await initDatabase(league, '', testDatabaseDirectory);
 			try {
 				db.prepare(`DELETE FROM player_game_stats WHERE league = ? AND season = ?`)
 					.run(league, year);
@@ -177,10 +189,10 @@ test.describe('Pipeline Stages', () => {
 			await fs.writeFile(path.join(cacheDir, 'transformed.json'), JSON.stringify(transformedData), 'utf8');
 
 			// 2. Call loadStage with empty / undefined data to trigger fallback
-			await loadStage(league, year, null);
+			await loadStage(league, year, null, { databaseDirectory: testDatabaseDirectory });
 
 			// 3. Verify SQLite correctly got populated from cache
-			const db = await initDatabase(league);
+			const db = await initDatabase(league, '', testDatabaseDirectory);
 			try {
 				const playerRows = db.prepare(`SELECT * FROM player_game_stats WHERE league = ? AND season = ?`)
 					.all(league, year);
@@ -205,7 +217,7 @@ test.describe('Pipeline Stages', () => {
 
 			// Calling loadStage with null should fail/throw an error because cache does not exist
 			await assert.rejects(
-				loadStage(league, year, null),
+				loadStage(league, year, null, { databaseDirectory: testDatabaseDirectory }),
 				/Failed to load data/
 			);
 		});
@@ -232,6 +244,27 @@ test.describe('Pipeline Stages', () => {
 
 			const savedContent = JSON.parse(await fs.readFile(expectedFile, 'utf8'));
 			assert.deepEqual(savedContent, mockBoxScoreData);
+		});
+	});
+
+	test('Stage 1 [EXTRACT] refresh option replaces a valid cached box score', async () => {
+		await runWithCleanErrors(async () => {
+			const gameId = '0012300003';
+			const expectedFile = path.resolve('data/raw', league, year, `${gameId}.json`);
+			await fs.mkdir(path.dirname(expectedFile), { recursive: true });
+			await fs.writeFile(expectedFile, JSON.stringify({ stale: true }));
+			const scraper = new WNBAScraper();
+			scraper.getSeasonGameSlugs = async () => {
+				scraper.gameSlugs = [`nyl-vs-con-${gameId}`];
+				return scraper;
+			};
+			scraper.request = async () => mockBoxScoreData;
+			try {
+				await extractStage(scraper, league, year, { refresh: true });
+				assert.deepEqual(JSON.parse(await fs.readFile(expectedFile, 'utf8')), mockBoxScoreData);
+			} finally {
+				await fs.rm(expectedFile, { force: true });
+			}
 		});
 	});
 
@@ -365,10 +398,10 @@ test.describe('Pipeline Stages', () => {
 			};
 
 			// Run load stage
-			await loadStage(league, year, transformedData);
+			await loadStage(league, year, transformedData, { databaseDirectory: testDatabaseDirectory });
 
 			// Query SQLite using node:sqlite DatabaseSync to check if loaded correctly
-			const db = await initDatabase(league);
+			const db = await initDatabase(league, '', testDatabaseDirectory);
 			try {
 				const playerRows = db.prepare(`SELECT * FROM player_game_stats WHERE league = ? AND season = ?`)
 					.all(league, year);
@@ -403,13 +436,13 @@ test.describe('Pipeline Stages', () => {
 				],
 				teams: []
 			};
-			await loadStage(league, year, transformedData);
+			await loadStage(league, year, transformedData, { databaseDirectory: testDatabaseDirectory });
 
 			// Run syncStage in dryRun mode
-			await syncStage(league, year, { dryRun: true });
+			await syncStage(league, year, { dryRun: true, databaseDirectory: testDatabaseDirectory, tempDirectory: testTemporaryDirectory });
 
 			// Verify synced flag is STILL 0 because of dry run
-			const db = await initDatabase(league);
+			const db = await initDatabase(league, '', testDatabaseDirectory);
 			try {
 				const playerRows = db.prepare(`SELECT * FROM player_game_stats WHERE league = ? AND season = ?`)
 					.all(league, year);
@@ -420,7 +453,35 @@ test.describe('Pipeline Stages', () => {
 		});
 	});
 
-	test('Stage 4 [SYNC] only runs remote Wrangler and marks rows synced when explicitly requested', async () => {
+	test('Stage 4 fullRefresh exports already-synced stats for observation backfills', async () => {
+		await runWithCleanErrors(async () => {
+			const originalSpawn = child_process.spawn;
+			let spawnDetails;
+			child_process.spawn = (command, args, options) => {
+				spawnDetails = { command, args, options };
+				return {
+					stdout: { on: (event, callback) => { if (event === 'data') callback(Buffer.from(JSON.stringify({ importId: 'full-refresh-fixture', status: 'complete', remainingChunks: 0, acceptedRows: 1, rejectedRows: 0 }))); } },
+					stderr: { on: () => {} },
+					on: (event, callback) => { if (event === 'close') callback(0); },
+				};
+			};
+			try {
+				await loadStage(league, year, {
+					players: [{ game_id: '0012300002', player_id: 1002, player_name: 'Backfill Player', pts: 4, season: year, league, synced: 1 }],
+					teams: [{ game_id: '0012300002', team_id: 10, team_name: 'Backfill Team', pts: 4, season: year, league, synced: 1 }],
+				}, { databaseDirectory: testDatabaseDirectory });
+				await syncStage(league, year, { fullRefresh: true, local: true, databaseName: 'sports-data-wnba', workspaceRoot: path.resolve(PROJECT_ROOT, '..'), databaseDirectory: testDatabaseDirectory, tempDirectory: testTemporaryDirectory });
+				const generated = JSON.parse(await fs.readFile(spawnDetails.args[1], 'utf8'));
+				assert.equal(generated.importBatch.counts.player_game_stats, 1);
+				assert.equal(generated.importBatch.counts.team_game_stats, 1);
+				assert.deepEqual(generated.importBatch.snapshot, { mode: 'complete' });
+			} finally {
+				child_process.spawn = originalSpawn;
+			}
+		});
+	});
+
+	test('Stage 4 [SYNC] uses the observation-aware importer for remote D1 and marks rows synced only after complete success', async () => {
 		await runWithCleanErrors(async () => {
 			// Mock spawn with simple assignment to avoid Node's V8 structured clone deserialization bugs with native child_process test.mock.method
 			const originalSpawn = child_process.spawn;
@@ -430,7 +491,7 @@ test.describe('Pipeline Stages', () => {
 				return {
 					stdout: {
 						on: (event, cb) => {
-							if (event === 'data') cb(Buffer.from('Success'));
+							if (event === 'data') cb(Buffer.from(JSON.stringify({ importId: 'remote-fixture', status: 'complete', remainingChunks: 0, acceptedRows: 1, rejectedRows: 0, targetMode: 'remote' }) + '\n'));
 						}
 					},
 					stderr: {
@@ -456,17 +517,19 @@ test.describe('Pipeline Stages', () => {
 				],
 				teams: []
 			};
-			await loadStage(league, year, transformedData);
+			await loadStage(league, year, transformedData, { databaseDirectory: testDatabaseDirectory });
 
 			try {
 				// Run syncStage
-				await syncStage(league, year, { databaseName: 'test_db', remote: true });
-				assert.match(spawnDetails.command, /node_modules[\\/]\.bin[\\/]wrangler$/);
+				await syncStage(league, year, { databaseName: 'test_db', remote: true, databaseDirectory: testDatabaseDirectory, tempDirectory: testTemporaryDirectory });
+				assert.equal(spawnDetails.command, process.execPath);
+				assert.match(spawnDetails.args[0], /cloudflare[\\/]scripts[\\/]apply_import_batch\.mjs$/);
 				assert.ok(spawnDetails.args.includes('--remote'));
 				assert.ok(spawnDetails.args.includes('--config'));
+				assert.ok(!spawnDetails.args.includes('--persist-to'));
 
 				// Verify synced flag is now 1
-				const db = await initDatabase(league);
+				const db = await initDatabase(league, '', testDatabaseDirectory);
 				try {
 					const playerRows = db.prepare(`SELECT * FROM player_game_stats WHERE league = ? AND season = ?`)
 						.all(league, year);
@@ -481,6 +544,31 @@ test.describe('Pipeline Stages', () => {
 		});
 	});
 
+	test('Stage 4 remote import rejection leaves source rows eligible for retry', async () => {
+		const originalSpawn = child_process.spawn;
+		child_process.spawn = () => ({
+			stdout: { on: (event, callback) => { if (event === 'data') callback(Buffer.from(JSON.stringify({ importId: 'rejected-fixture', status: 'complete_with_rejections', remainingChunks: 0, acceptedRows: 0, rejectedRows: 1 }) + '\n')); } },
+			stderr: { on: () => {} },
+			on: (event, callback) => { if (event === 'close') callback(0); },
+		});
+		try {
+			await loadStage(league, year, { players: [{ game_id: '0012300003', player_id: 1003, player_name: 'Retry Player', pts: 2, season: year, league, synced: 0 }], teams: [] }, { databaseDirectory: testDatabaseDirectory });
+			await assert.rejects(
+				() => syncStage(league, year, { databaseName: 'test_db', remote: true, databaseDirectory: testDatabaseDirectory, tempDirectory: testTemporaryDirectory }),
+				/Import is not complete/,
+			);
+			const db = await initDatabase(league, '', testDatabaseDirectory);
+			try {
+				const row = db.prepare('SELECT synced FROM player_game_stats WHERE league=? AND season=? AND game_id=?').get(league, year, '0012300003');
+				assert.equal(row.synced, 0);
+			} finally {
+				db.close();
+			}
+		} finally {
+			child_process.spawn = originalSpawn;
+		}
+	});
+
 	test('Stage 4 [SYNC] applies to local D1 only when explicitly requested and does not mark remote rows synced', async () => {
 		await runWithCleanErrors(async () => {
 			const originalSpawn = child_process.spawn;
@@ -488,17 +576,20 @@ test.describe('Pipeline Stages', () => {
 			child_process.spawn = (command, args, options) => {
 				spawnDetails = { command, args, options };
 				return {
-					stdout: { on: (event, callback) => { if (event === 'data') callback(Buffer.from('Success')); } },
+					stdout: { on: (event, callback) => { if (event === 'data') callback(Buffer.from(JSON.stringify({ importId: 'fixture-import', status: 'complete', remainingChunks: 0, acceptedRows: 1, rejectedRows: 0 }))); } },
 					stderr: { on: () => {} },
 					on: (event, callback) => { if (event === 'close') callback(0); },
 				};
 			};
 			try {
-				await loadStage(league, year, { players: [{ game_id: '0012300001', player_id: 1001, player_name: 'Angel Spur', pts: 20, season: year, league, synced: 0 }], teams: [] });
-				await syncStage(league, year, { databaseName: 'test_db', local: true });
-				assert.match(spawnDetails.command, /node_modules[\\/]\.bin[\\/]wrangler$/);
-				assert.ok(spawnDetails.args.includes('--local'));
-				const db = await initDatabase(league);
+				await loadStage(league, year, { players: [{ game_id: '0012300001', player_id: 1001, player_name: 'Angel Spur', pts: 20, season: year, league, synced: 0 }], teams: [] }, { databaseDirectory: testDatabaseDirectory });
+				await syncStage(league, year, { databaseName: 'sports-data-nba', local: true, databaseDirectory: testDatabaseDirectory, tempDirectory: testTemporaryDirectory });
+				assert.equal(spawnDetails.command, process.execPath);
+				assert.match(spawnDetails.args[0], /cloudflare[\\/]scripts[\\/]apply_import_batch\.mjs$/);
+				const manifest = JSON.parse(await fs.readFile(spawnDetails.args[1], 'utf8'));
+				assert.equal(manifest.importBatch.target.databaseName, 'sports-data-nba');
+				assert.equal(manifest.importBatch.transformVersion, 'stage2-v1');
+				const db = await initDatabase(league, '', testDatabaseDirectory);
 				try {
 					const row = db.prepare('SELECT synced FROM player_game_stats WHERE league=? AND season=?').get(league, year);
 					assert.equal(row.synced, 0);

@@ -1,5 +1,6 @@
 import fs from 'fs/promises';
 import path from 'path';
+import { fileURLToPath } from 'url';
 
 /**
  * @description Runs all pending migrations for the provided node:sqlite database.
@@ -21,7 +22,9 @@ export async function runMigrations(db, leagueId = '') {
 	const runMigrationsList = db.prepare('SELECT name FROM schema_migrations').all();
 	const runSet = new Set(runMigrationsList.map(r => r.name));
 
-	const migrationsDir = path.resolve('src/db/migrations');
+	// Resolve migrations from this module instead of the caller's working directory.
+	// Tests and ETL jobs often chdir into isolated fixture roots before opening SQLite.
+	const migrationsDir = fileURLToPath(new URL('./migrations/', import.meta.url));
 
 	// Create directory if it doesn't exist
 	await fs.mkdir(migrationsDir, { recursive: true });
