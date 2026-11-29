@@ -3,6 +3,33 @@ import path from 'path';
 import { validateSchema, BaseNormalizer, assertPbpSupported } from '#utils';
 import { getEuropeGamePrefix } from '../scrapers/europe/europe.mjs';
 
+const PBP_ROW_KEYS = [
+	'Rows', 'rowSet', 'actions', 'plays', 'PlayByPlays', 'jugadas', 'events',
+	'play_by_play', 'playByPlay', 'period_scores', 'periodScores',
+	'FirstQuarter', 'SecondQuarter', 'ThirdQuarter', 'ForthQuarter', 'FourthQuarter',
+	'ExtraTime', 'ExtraTime1', 'ExtraTime2', 'ExtraTime3',
+];
+
+/** A raw PBP wrapper is only useful when it contains event rows or period summaries. */
+export function hasPbpContent(payload) {
+	if (Array.isArray(payload)) return payload.length > 0;
+	if (!payload || typeof payload !== 'object') return false;
+	for (const key of PBP_ROW_KEYS) {
+		const value = payload[key];
+		if (Array.isArray(value) && value.length > 0) return true;
+		if (value && typeof value === 'object' && !Array.isArray(value) && hasPbpContent(value)) return true;
+	}
+	for (const key of ['pbp', 'data', 'game', 'resultSets']) {
+		const value = payload[key];
+		if (key === 'resultSets' && Array.isArray(value)) {
+			if (value.some((set) => Array.isArray(set?.rowSet) && set.rowSet.length > 0)) return true;
+			continue;
+		}
+		if (value && typeof value === 'object' && hasPbpContent(value)) return true;
+	}
+	return false;
+}
+
 /**
  * @description Runs the extraction stage: fetches the season game log, retrieves game IDs,
  * downloads raw traditional box score payloads, validates them against the JSON schema,
@@ -176,13 +203,12 @@ export async function extractStage(scraper, league, year, options = {}) {
 				if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
 					// Verify that for PBP runs, the cached payload is a valid non-empty PBP payload
 					if (isPbp) {
-						const actions = parsed.game?.actions || parsed.game?.plays || parsed.actions || parsed.plays || parsed.pbp?.Rows || parsed.Rows || parsed.jugadas || parsed.events || parsed.pbp?.actions || parsed.PlayByPlays;
-						const hasActions = Array.isArray(actions) && actions.length > 0;
-						const hasResultSets = Array.isArray(parsed.resultSets) && parsed.resultSets.some(r => Array.isArray(r.rowSet) && r.rowSet.length > 0);
-						if (hasActions || hasResultSets || parsed.pbp || parsed.data?.play_by_play) {
+						if (hasPbpContent(parsed)) {
 							console.log(`⏭️ Game ID: ${gameId} already exists in raw PBP cache. Skipping...`);
 							continue;
 						}
+						console.warn(`⚠️ Cached PBP for ${gameId} contains no event or period-summary rows; retrying extraction.`);
+						await fs.rm(filePath, { force: true });
 					} else {
 						// For boxscore runs, verify that the game is NOT unplayed
 						if (!BaseNormalizer.isGameUnplayed(parsed, league)) {
@@ -257,10 +283,7 @@ export async function extractStage(scraper, league, year, options = {}) {
 			if (!isPbp && BaseNormalizer.isGameUnplayed(rawData, league)) {
 				console.log(`⚠️ Game ID: ${gameId} is currently unplayed. Skipping cache file creation.`);
 			} else if (isPbp) {
-				const actions = rawData?.game?.actions || rawData?.game?.plays || rawData?.actions || rawData?.plays || rawData?.pbp?.Rows || rawData?.Rows || rawData?.jugadas || rawData?.events || rawData?.pbp?.actions || rawData?.data?.pbp || rawData?.PlayByPlays;
-				const hasActions = Array.isArray(actions) && actions.length > 0;
-				const hasResultSets = Array.isArray(rawData?.resultSets) && rawData.resultSets.some(r => Array.isArray(r.rowSet) && r.rowSet.length > 0);
-				if (hasActions || hasResultSets || rawData?.pbp || rawData?.data?.play_by_play) {
+				if (hasPbpContent(rawData)) {
 					await fs.writeFile(filePath, JSON.stringify(rawData, null, 2), 'utf8');
 					console.log(`💾 Saved raw data to ${filePath}`);
 				} else {

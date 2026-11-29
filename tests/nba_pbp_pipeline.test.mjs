@@ -270,7 +270,7 @@ test.describe('NBA Play-by-Play Unit Tests', () => {
 		// 2. Stage 2 Transform
 		const transformedData = await transformStage(testLeague, testYear, { boxscoreType: 'pbp' });
 		assert.equal(transformedData.events.length, 4);
-		assert.equal(transformedData.stints.length, 2);
+		assert.equal(transformedData.stints.length, 0, 'unseeded NBA lineups must not be published as impact exposure');
 
 		// 3. Stage 3 Load
 		await loadStage(testLeague, testYear, transformedData, { boxscoreType: 'pbp' });
@@ -295,13 +295,43 @@ test.describe('NBA Play-by-Play Unit Tests', () => {
 			});
 
 			const stintsCount = db.prepare('SELECT COUNT(*) as count FROM game_stints WHERE game_id = ?').get('0022300001');
-			assert.equal(stintsCount.count, 2);
+			assert.equal(stintsCount.count, 0);
 			} finally {
 				if (db) db.close();
 			}
 		} finally {
 		}
 	});
+});
+
+test('transformNbaPbp seeds completed-game starters and carries substitutions across periods', () => {
+	const starters = {
+		home: ['H1', 'H2', 'H3', 'H4', 'H5'],
+		away: ['A1', 'A2', 'A3', 'A4', 'A5'],
+		homeTeamId: 'HOME',
+		awayTeamId: 'AWAY',
+		rosterByTeam: {
+			HOME: [...['H1', 'H2', 'H3', 'H4', 'H5', 'H6'].map((id) => ({ id, name: `Player ${id}` }))],
+			AWAY: ['A1', 'A2', 'A3', 'A4', 'A5'].map((id) => ({ id, name: `Player ${id}` })),
+		},
+	};
+	const { events, stints } = transformNbaPbp('0022300998', {
+		actions: [
+			{ actionNumber: 1, period: 1, clock: '11:00', actionType: 'turnover', teamId: 'HOME', playerId: 'H1' },
+			{ actionNumber: 2, period: 1, clock: '10:00', actionType: 'substitution', teamId: 'HOME', personId: 'H1', description: 'SUB out: H1' },
+			{ actionNumber: 3, period: 1, clock: '10:00', actionType: 'substitution', teamId: 'HOME', personId: 'H6', description: 'SUB in: H6' },
+			{ actionNumber: 4, period: 1, clock: '00:00', actionType: 'period', subType: 'end' },
+			{ actionNumber: 5, period: 2, clock: '11:00', actionType: 'turnover', teamId: 'HOME', playerId: 'H6' },
+			{ actionNumber: 6, period: 2, clock: '00:00', actionType: 'period', subType: 'end' },
+		],
+	}, 'NBA2024', starters);
+	const firstPeriod = stints.find((stint) => stint.period === 1 && stint.duration_seconds > 0);
+	const secondPeriod = stints.find((stint) => stint.period === 2 && stint.duration_seconds > 0);
+	assert.deepEqual(JSON.parse(firstPeriod.home_lineup_hash), starters.home);
+	assert.equal(events.find((event) => event.description === 'SUB in: H6')?.sub_type, 'in');
+	assert.ok(JSON.parse(secondPeriod.home_lineup_hash).includes('H6'));
+	assert.equal(JSON.parse(secondPeriod.home_lineup_hash).length, 5);
+	assert.equal(JSON.parse(secondPeriod.away_lineup_hash).length, 5);
 });
 
 test('NBA PBP timeouts cover both stalled requests and stalled response bodies', async () => {

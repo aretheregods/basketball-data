@@ -317,7 +317,14 @@ export async function transformEurope(rawDir, year, options = {}) {
 				const readStat = value => isNullableStatLeague ? BaseNormalizer.toNullableNumber(value) : Number(value ?? 0);
 
 				for (const p of players) {
-					const resolvedPlayerId = resolver.resolvePlayer(p.playerName);
+					// EuroLeague/EuroCup PBP refers to the official P… player IDs. Preserve
+					// that provider identity on box rows so events and lineups join exactly;
+					// retain deterministic name slugs only when the source omitted an ID.
+					const providerPlayerId = String(p.playerId || '').trim();
+					const resolvedPlayerId = ['euroleague', 'eurocup'].includes(String(competitionId || '').toLowerCase())
+						&& providerPlayerId
+						? providerPlayerId
+						: resolver.resolvePlayer(p.playerName);
 					const normalizedPlayerName = BaseNormalizer.normalizeName(p.playerName);
 
 					playersMap.set(resolvedPlayerId, {

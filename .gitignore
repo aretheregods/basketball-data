@@ -150,6 +150,7 @@ vite.config.ts.timestamp-*
 *.sqlite
 *.sqlite-journal
 *.sqlite-wal
+*.sqlite-shm
 data/SQL/*.sqlite
 
 # procedural data/ json files

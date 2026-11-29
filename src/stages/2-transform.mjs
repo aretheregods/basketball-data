@@ -211,6 +211,7 @@ export async function transformStage(league, year, options = {}) {
 		const allArchives = [];
 		const canonicalTeamsByGame = new Map();
 		const catalogGamesById = new Map();
+		const nbaStartingLineupsByGame = new Map();
 		let canonicalCatalogAvailable = false;
 		try {
 			const catalogPath = path.resolve('data/transformed', league.toLowerCase(), String(year), 'transformed.json');
@@ -247,6 +248,55 @@ export async function transformStage(league, year, options = {}) {
 				}
 			}
 		}
+		if (league.toLowerCase().startsWith('nba')) {
+			const databasePath = path.resolve('data/SQL/NBA.sqlite');
+			if (fsSync.existsSync(databasePath)) {
+				let database;
+				try {
+					database = new DatabaseSync(databasePath, { readOnly: true });
+					const games = database.prepare(`
+						SELECT g.id, g.home_team_id, g.away_team_id
+						FROM games g
+						JOIN team_game_stats h ON h.game_id = g.id AND h.team_id = g.home_team_id
+						JOIN team_game_stats a ON a.game_id = g.id AND a.team_id = g.away_team_id
+						WHERE g.home_score IS NOT NULL AND g.away_score IS NOT NULL
+							AND h.pts = g.home_score AND a.pts = g.away_score
+							AND CAST(h.min AS REAL) >= 240 AND CAST(a.min AS REAL) >= 240
+					`).all();
+					const rosterRows = database.prepare('SELECT game_id, team_id, player_id, player_name, start_position FROM player_game_stats').all();
+					const sidesByGame = new Map(games.map((game) => [String(game.id), { home: String(game.home_team_id), away: String(game.away_team_id) }]));
+					const playersByGameTeam = new Map();
+					for (const player of rosterRows) {
+						const key = `${player.game_id}:${player.team_id}`;
+						if (!playersByGameTeam.has(key)) playersByGameTeam.set(key, []);
+						playersByGameTeam.get(key).push({
+							id: String(player.player_id), name: String(player.player_name || ''),
+							isStarter: Boolean(String(player.start_position || '').trim()),
+						});
+					}
+					for (const [gameId, sides] of sidesByGame) {
+						const homeRoster = playersByGameTeam.get(`${gameId}:${sides.home}`) || [];
+						const awayRoster = playersByGameTeam.get(`${gameId}:${sides.away}`) || [];
+						const home = [...new Set(homeRoster.filter((player) => player.isStarter).map((player) => player.id))];
+						const away = [...new Set(awayRoster.filter((player) => player.isStarter).map((player) => player.id))];
+						if (home.length === 5 && away.length === 5) {
+							nbaStartingLineupsByGame.set(gameId, {
+								home, away, homeTeamId: sides.home, awayTeamId: sides.away,
+								rosterByTeam: {
+									[sides.home]: homeRoster.map(({ id, name }) => ({ id, name })),
+									[sides.away]: awayRoster.map(({ id, name }) => ({ id, name })),
+								},
+							});
+						}
+					}
+					console.log(`🏀 Loaded ${nbaStartingLineupsByGame.size} completed-game NBA starter lineups for PBP reconstruction.`);
+				} catch (error) {
+					console.warn(`⚠️ Could not read completed-game NBA starters: ${error.message}`);
+				} finally {
+					database?.close();
+				}
+			}
+		}
 
 		let transformFn;
 		if (league.toLowerCase().startsWith('wnba')) {
@@ -254,7 +304,12 @@ export async function transformStage(league, year, options = {}) {
 			transformFn = (gameId, rawData) => transformWnbaPbp(gameId, rawData, `WNBA${year}`);
 		} else if (league.toLowerCase().startsWith('nba')) {
 			const { transformNbaPbp } = await import('../scrapers/nba/pbp/NbaPbpTransformer.mjs');
-			transformFn = (gameId, rawData) => transformNbaPbp(gameId, rawData, `NBA${year}`);
+			transformFn = (gameId, rawData) => {
+				const lineupContext = nbaStartingLineupsByGame.get(String(gameId)) || null;
+				const result = transformNbaPbp(gameId, rawData, `NBA${year}`, lineupContext);
+				if (!lineupContext) result.stints = [];
+				return result;
+			};
 		} else if (league.toLowerCase().startsWith('nbl')) {
 			const { transformNblPbp } = await import('../scrapers/nbl/pbp/NblPbpTransformer.mjs');
 			transformFn = (gameId, rawData) => transformNblPbp(gameId, rawData, `NBL${year}`);

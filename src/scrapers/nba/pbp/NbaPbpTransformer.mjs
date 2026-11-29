@@ -55,6 +55,45 @@ function formatSecondsToClock(totalSeconds) {
 	return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+/** @param {unknown} value @returns {string} */
+function normalizePlayerAlias(value) {
+	return String(value ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+/** Resolve CDN substitution text only against a unique same-team roster identity. */
+function resolveSubstitutionPlayers(events, lineupContext) {
+	const rosterByTeam = lineupContext?.rosterByTeam;
+	if (!rosterByTeam || typeof rosterByTeam !== 'object') return;
+	const aliasesByTeam = new Map();
+	for (const [teamId, players] of Object.entries(rosterByTeam)) {
+		const aliasMap = new Map();
+		for (const player of players || []) {
+			const id = String(player.player_id ?? player.id ?? '');
+			const name = String(player.player_name ?? player.name ?? '').trim();
+			if (!id || !name) continue;
+			const parts = name.split(/[\s,]+/).filter(Boolean);
+			const aliases = new Set([normalizePlayerAlias(name)]);
+			if (name.includes(',')) aliases.add(normalizePlayerAlias(name.split(',')[0]));
+			if (parts.length) aliases.add(normalizePlayerAlias(parts.at(-1)));
+			if (parts.length > 1) aliases.add(normalizePlayerAlias(parts.slice(-2).join(' ')));
+			for (const alias of aliases) {
+				if (!alias) continue;
+				if (!aliasMap.has(alias)) aliasMap.set(alias, new Set());
+				aliasMap.get(alias).add(id);
+			}
+		}
+		aliasesByTeam.set(String(teamId), aliasMap);
+	}
+	for (const event of events) {
+		if (event.event_type !== 8 || event.secondary_player_id || ['in', 'out'].includes(String(event.sub_type || '').toLowerCase())) continue;
+		const match = String(event.description || '').match(/\bSUB(?:STITUTION)?\s*:\s*(.+?)\s+FOR\s+(.+)$/i);
+		if (!match) continue;
+		const aliasMap = aliasesByTeam.get(String(event.team_id ?? ''));
+		const candidates = aliasMap?.get(normalizePlayerAlias(match[1]));
+		if (candidates?.size === 1) event.secondary_player_id = [...candidates][0];
+	}
+}
+
 /**
  * @description Normalizes raw action object from CDN JSON or Stats API rowSet into flat event structure.
  * @param {string} gameId
@@ -218,12 +257,18 @@ function parseRawAction(gameId, action, index, headerMap = null, competitionId =
 	if (safeEventType === 1 && /^\s*MISS\b/i.test(String(description || ''))) {
 		safeEventType = 2;
 	}
+	if (safeEventType === 8) {
+		const substitutionRole = String(description || '').match(/^\s*SUB\s+(in|out)\s*:/i);
+		if (substitutionRole) subType = substitutionRole[1].toLowerCase();
+	}
 
 	const parsedPeriod = Number(period);
 	const safePeriod = (!isNaN(parsedPeriod) && period !== null && period !== undefined) ? parsedPeriod : 1;
 
 	const parsedSubType = Number(subType);
-	const safeSubType = (!isNaN(parsedSubType) && subType !== null && subType !== undefined) ? parsedSubType : null;
+	const safeSubType = ['in', 'out'].includes(String(subType || '').toLowerCase())
+		? String(subType).toLowerCase()
+		: (!isNaN(parsedSubType) && subType !== null && subType !== undefined) ? parsedSubType : null;
 	const parsedShotValue = Number(shotValue);
 	const safeShotValue = shotValue !== null && shotValue !== undefined && shotValue !== '' && Number.isFinite(parsedShotValue)
 		? parsedShotValue
@@ -273,8 +318,13 @@ function parseRawAction(gameId, action, index, headerMap = null, competitionId =
  * @param {Object[]} events - Cleaned event records sorted by period & time
  * @returns {Object[]} - Array of derived stint records
  */
-function buildStintsFromEvents(gameId, events, competitionId = null) {
+function buildStintsFromEvents(gameId, events, competitionId = null, initialLineups = null) {
 	const stints = [];
+	const hasStartingFive = Array.isArray(initialLineups?.home) && initialLineups.home.length === 5
+		&& Array.isArray(initialLineups?.away) && initialLineups.away.length === 5
+		&& new Set(initialLineups.home).size === 5 && new Set(initialLineups.away).size === 5;
+	let activeHomeLineup = new Set(hasStartingFive ? initialLineups.home.map(String) : []);
+	let activeAwayLineup = new Set(hasStartingFive ? initialLineups.away.map(String) : []);
 
 	// Group events by period
 	const periodMap = new Map();
@@ -287,8 +337,8 @@ function buildStintsFromEvents(gameId, events, competitionId = null) {
 
 	for (const [period, pEvents] of periodMap.entries()) {
 		let stintIndex = 1;
-		let homeLineup = new Set();
-		let awayLineup = new Set();
+		let homeLineup = new Set(activeHomeLineup);
+		let awayLineup = new Set(activeAwayLineup);
 
 		let stintStartClock = pEvents[0]?.clock || (period <= 4 ? "12:00" : "05:00");
 		let stintStartSecs = pEvents[0]?.seconds_remaining ?? (period <= 4 ? 720 : 300);
@@ -362,15 +412,32 @@ function buildStintsFromEvents(gameId, events, competitionId = null) {
 			// Update lineup state
 			if (evt.player_id) {
 				if (evt.event_type === 8) {
-					// Sub out player_id, sub in secondary_player_id if available
-					if (homeLineup.has(evt.player_id)) {
+					const role = String(evt.sub_type || '').toLowerCase();
+					const sourceTeamId = String(evt.team_id ?? '');
+					const homeTeamId = String(initialLineups?.homeTeamId ?? '');
+					const awayTeamId = String(initialLineups?.awayTeamId ?? '');
+					const teamIdToSide = sourceTeamId === homeTeamId ? 'home' : sourceTeamId === awayTeamId ? 'away' : null;
+					if (role === 'in' && teamIdToSide === 'home') {
+						homeLineup.add(evt.player_id);
+					} else if (role === 'in' && sourceTeamId === awayTeamId) {
+						awayLineup.add(evt.player_id);
+					} else if (role === 'out') {
+						homeLineup.delete(evt.player_id);
+						awayLineup.delete(evt.player_id);
+					} else if (teamIdToSide === 'home') {
+						const removed = homeLineup.delete(evt.player_id);
+						if (removed && evt.secondary_player_id) homeLineup.add(evt.secondary_player_id);
+					} else if (teamIdToSide === 'away') {
+						const removed = awayLineup.delete(evt.player_id);
+						if (removed && evt.secondary_player_id) awayLineup.add(evt.secondary_player_id);
+					} else if (homeLineup.has(evt.player_id)) {
 						homeLineup.delete(evt.player_id);
 						if (evt.secondary_player_id) homeLineup.add(evt.secondary_player_id);
 					} else if (awayLineup.has(evt.player_id)) {
 						awayLineup.delete(evt.player_id);
 						if (evt.secondary_player_id) awayLineup.add(evt.secondary_player_id);
 					}
-				} else {
+				} else if (!hasStartingFive) {
 					// Add active player to on-court set if not already present
 					if (homeLineup.size < 5) {
 						homeLineup.add(evt.player_id);
@@ -380,6 +447,8 @@ function buildStintsFromEvents(gameId, events, competitionId = null) {
 				}
 			}
 		}
+		activeHomeLineup = homeLineup;
+		activeAwayLineup = awayLineup;
 	}
 
 	return stints;
@@ -391,7 +460,7 @@ function buildStintsFromEvents(gameId, events, competitionId = null) {
  * @param {Object} rawJson
  * @returns {{ events: Object[], stints: Object[] }}
  */
-export function transformNbaPbp(gameId, rawJson, competitionId = null) {
+export function transformNbaPbp(gameId, rawJson, competitionId = null, initialLineups = null) {
 	let rawActions = [];
 	let headerMap = null;
 	const sourceProvider = String(rawJson?.source || (rawJson?.resultSets ? 'nba_stats_api' : 'nba_cdn'));
@@ -460,8 +529,9 @@ export function transformNbaPbp(gameId, rawJson, competitionId = null) {
 		if (evt.away_score > currentAwayScore) currentAwayScore = evt.away_score;
 		else evt.away_score = currentAwayScore;
 	}
+	resolveSubstitutionPlayers(events, initialLineups);
 
-	const stints = buildStintsFromEvents(gameId, events, compId);
+	const stints = buildStintsFromEvents(gameId, events, compId, initialLineups);
 
 	return { events, stints };
 }

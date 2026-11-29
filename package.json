@@ -4,7 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test --test-concurrency=1"
+    "test": "node --test --test-concurrency=1",
+    "audit:player-features": "node scripts/audit_player_feature_readiness.mjs"
   },
   "keywords": [],
   "author": "",

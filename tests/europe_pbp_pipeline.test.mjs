@@ -83,6 +83,28 @@ const testTransformedDir = path.resolve(`data/transformed/${league}/pbp/${year}`
 let testDatabaseDirectory;
 let testDbPath;
 
+test('Stage 1 retries empty European PBP fallback cache and replaces it with populated quarter rows', async () => {
+	const gameId = 'E2024_999';
+	const directory = path.resolve(`data/raw/${league}/pbp/euroleague/${year}`);
+	await fs.mkdir(directory, { recursive: true });
+	const cachePath = path.join(directory, `${gameId}.json`);
+	await fs.writeFile(cachePath, JSON.stringify({ seasonCode: 'E2024', pbp: { Rows: [], FirstQuarter: [] } }));
+	const scraper = new EuropeScraper({ competitions: 'euroleague', boxscoreType: 'pbp' });
+	scraper.getSeasonGameSlugs = async function() {
+		this.gameSlugs = [gameId];
+		return this;
+	};
+	let calls = 0;
+	scraper.fetchPbp = async () => {
+		calls++;
+		return { seasonCode: 'E2024', pbp: { FirstQuarter: [{ NUMBEROFPLAY: 1, PERIOD: 1, MARKERTIME: '09:00', PLAYTYPE: '2FGA' }] } };
+	};
+	await extractStage(scraper, league, year, { type: 'pbp', competitions: 'euroleague' });
+	const cached = JSON.parse(await fs.readFile(cachePath, 'utf8'));
+	assert.equal(calls, 1, 'an empty fallback must not suppress a provider retry');
+	assert.equal(cached.pbp.FirstQuarter.length, 1, 'the populated response must replace the stale empty fallback');
+});
+
 test.before(async () => {
 	testDatabaseDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'europe-pbp-pipeline-db-'));
 	testDbPath = path.join(testDatabaseDirectory, 'EUROLEAGUE.sqlite');
@@ -941,9 +963,10 @@ test('EuroLeague PBP Harvester & Transformer Unit Tests', async (t) => {
 		assert.equal(events[1].team_id, 'PAN');
 		assert.equal(events[1].player_id, 'P200');
 
+		// Same-clock scores are retained for point reconciliation, but the
+		// zero-duration row is not valid lineup exposure.
 		assert.equal(stints.length, 2);
-		assert.equal(stints[0].period, 1);
-		assert.equal(stints[1].period, 2);
+		assert.ok(stints.every((stint) => stint.duration_seconds === 0));
 	});
 });
 
