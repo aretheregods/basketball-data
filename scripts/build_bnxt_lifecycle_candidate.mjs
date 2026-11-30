@@ -92,6 +92,14 @@ if (!/^\d{4}$/.test(season)) {
 	const outDir = path.join(projectRoot, 'docs', 'analysis-audits');
 	await fs.mkdir(outDir, { recursive: true });
 	const outputPath = path.join(outDir, `${candidate.candidateId}.json`);
+	try {
+		const existing = JSON.parse(await fs.readFile(outputPath, 'utf8'));
+		if (existing.application?.canonicalDatabaseUpdated === true) {
+			throw new Error(`Refusing to overwrite already-applied candidate ${candidate.candidateId}; create a new version for further corrections`);
+		}
+	} catch (error) {
+		if (error instanceof Error && error.message.startsWith('Refusing to overwrite already-applied candidate')) throw error;
+	}
 	await fs.writeFile(outputPath, `${JSON.stringify(candidate, null, 2)}\n`);
 	console.log(JSON.stringify({ candidateId: candidate.candidateId, operations: candidate.operations.length, outputPath, canonicalDatabaseModified: false }, null, 2));
 }

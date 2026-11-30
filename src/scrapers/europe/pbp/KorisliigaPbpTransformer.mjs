@@ -29,6 +29,10 @@ export function parseKorisliigaClock(clockStr) {
 	if (typeof clockStr === 'number') return clockStr;
 
 	const str = String(clockStr).trim();
+	const providerClock = str.match(/^PT(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?$/i);
+	if (providerClock) {
+		return (Number(providerClock[1] || 0) * 60) + Number(providerClock[2] || 0);
+	}
 	const parts = str.split(':');
 
 	if (parts.length === 3) { // e.g. "00:09:50"
@@ -72,7 +76,7 @@ export function normalizeKorisliigaAction(actionType = '', isSuccessful = false,
 		return '2FGA';
 	}
 
-	if (typeUpper === '1P' || typeUpper === 'FT' || typeUpper === 'FREE_THROW' || typeUpper === 'VAPARI') {
+	if (typeUpper === '1P' || typeUpper === 'FT' || typeUpper === 'FREE_THROW' || typeUpper === 'FREETHROW' || typeUpper === 'VAPARI') {
 		if (isSuccessful || descLower.includes('onnistunut') || descLower.includes('made') || descLower.includes('sisään')) return 'FTM';
 		return 'FTA';
 	}
@@ -122,6 +126,44 @@ export function normalizeKorisliigaAction(actionType = '', isSuccessful = false,
 	if (descLower.includes('vaihto') || descLower.includes('sisään') || descLower.includes('pois')) return 'SUB';
 
 	return typeUpper || 'OTHER';
+}
+
+/**
+ * Extracts an exact-five starter seed from the official Sportradar statistics tab.
+ * Invalid or incomplete provider rosters fail closed; actor order is never used as a substitute.
+ * @param {Object} rawPayload
+ * @returns {{ fixtureId: string, homeTeamId: string, awayTeamId: string, home: { id: string, name: string }[], away: { id: string, name: string }[] }|null}
+ */
+export function extractKorisliigaWidgetStarterContext(rawPayload) {
+	const fixtureId = String(rawPayload?.providerFixtureId || '');
+	const statistics = rawPayload?.providerStatistics?.data;
+	if (!fixtureId || statistics?.sub !== 'statistics' || String(statistics?.banner?.fixture?.id || '') !== fixtureId) return null;
+	const base = statistics?.statistics?.data?.base;
+	const extractSide = (side) => {
+		const persons = Array.isArray(base?.[side]?.persons) ? base[side].persons : [];
+		const playerGroup = persons.find((group) => String(group.label || '').toLowerCase() === 'players');
+		const rows = Array.isArray(playerGroup?.rows) ? playerGroup.rows : [];
+		return rows.filter((row) => row.starter === true).map((row) => ({
+			id: String(row.personId || ''),
+			name: String(row.personName || ''),
+			entityId: String(row.entityId || ''),
+		}));
+	};
+	const homeTeamId = String(base?.home?.persons?.find((group) => group.label === 'Players')?.rows?.[0]?.entityId || '');
+	const awayTeamId = String(base?.away?.persons?.find((group) => group.label === 'Players')?.rows?.[0]?.entityId || '');
+	const homeRows = extractSide('home');
+	const awayRows = extractSide('away');
+	const validSide = (rows, teamId) => rows.length === 5
+		&& new Set(rows.map((row) => row.id)).size === 5
+		&& rows.every((row) => row.id && row.name && row.entityId === teamId);
+	if (!homeTeamId || !awayTeamId || homeTeamId === awayTeamId || !validSide(homeRows, homeTeamId) || !validSide(awayRows, awayTeamId)) return null;
+	return {
+		fixtureId,
+		homeTeamId,
+		awayTeamId,
+		home: homeRows.map(({ id, name }) => ({ id, name })),
+		away: awayRows.map(({ id, name }) => ({ id, name })),
+	};
 }
 
 /**
@@ -272,6 +314,71 @@ function buildStintsFromEvents(gameId, competitionId, events) {
  */
 export function transformKorisliigaPbp(gameId, rawPayload) {
 	if (!rawPayload) return { events: [], stints: [] };
+	if (rawPayload.source === 'sportradar_widget_pbp') {
+		const providerData = rawPayload.providerResponse?.data;
+		const periods = Array.isArray(providerData?.periodData) ? providerData.periodData : [];
+		const fixture = providerData?.banner?.fixture || providerData?.fixture;
+		const fixtureId = String(fixture?.id || fixture?.fixtureId || '');
+		const competitors = Array.isArray(fixture?.competitors) ? fixture.competitors : [];
+		const home = competitors.find((team) => team.isHome === true);
+		const away = competitors.find((team) => team.isHome === false);
+		if (!fixtureId || fixtureId !== String(rawPayload.providerFixtureId || '') || !home?.entityId || !away?.entityId) {
+			return { events: [], stints: [] };
+		}
+
+		const cleanGameId = String(gameId || '').trim();
+		const competitionId = rawPayload.competitionId || 'KORISLIIGA';
+		const runningScore = { home: 0, away: 0 };
+		const events = [];
+		const providerEvents = periods.flatMap((period) =>
+			(Array.isArray(period.events) ? period.events : []).map((event) => ({ ...event, periodId: event.periodId ?? period.periodId }))
+		);
+
+		for (let index = 0; index < providerEvents.length; index++) {
+			const action = providerEvents[index];
+			const period = Number(action.periodId);
+			const secondsRemaining = parseKorisliigaClock(action.clock);
+			const clockMinutes = Math.floor(secondsRemaining / 60);
+			const clockSeconds = secondsRemaining - (clockMinutes * 60);
+			const clockRemainder = Number.isInteger(clockSeconds)
+				? String(clockSeconds).padStart(2, '0')
+				: clockSeconds.toFixed(3).replace(/0+$/, '').replace(/\.$/, '').padStart(2, '0');
+			const clock = `${String(clockMinutes).padStart(2, '0')}:${clockRemainder}`;
+			const actionType = String(action.eventType || '');
+			const eventType = normalizeKorisliigaAction(actionType, action.success === true, action.eventSubType || '', action.desc || '');
+			const teamId = action.entityId ? String(action.entityId) : null;
+			const snapshot = action.scores && typeof action.scores === 'object' ? action.scores : null;
+			const homeSnapshot = Number(snapshot?.[home.entityId]);
+			const awaySnapshot = Number(snapshot?.[away.entityId]);
+			if (Number.isFinite(homeSnapshot)) runningScore.home = homeSnapshot;
+			if (Number.isFinite(awaySnapshot)) runningScore.away = awaySnapshot;
+
+			events.push({
+				event_id: `${competitionId}_${cleanGameId}_korisliiga_pbp_${action.eventId || index}`,
+				game_id: cleanGameId,
+				competition_id: competitionId,
+				period,
+				clock,
+				seconds_remaining: secondsRemaining,
+				game_seconds_remaining: calculateGameSecondsRemaining(period, secondsRemaining),
+				event_type: eventType,
+				sub_type: action.eventSubType || null,
+				team_id: teamId,
+				player_id: action.personId ? String(action.personId) : null,
+				secondary_player_id: null,
+				description: String(action.desc || actionType),
+				home_score: runningScore.home,
+				away_score: runningScore.away,
+				loc_x: action.x ?? null,
+				loc_y: action.y ?? null,
+				shot_distance: null,
+				is_scoring_play: ['2FGM', '3FGM', 'FTM'].includes(eventType) ? 1 : 0,
+			});
+		}
+
+		// Without a verified starting-five seed, event rows must not be converted to lineup stints.
+		return { events, stints: [] };
+	}
 	// Period score summaries are not play-by-play. Keep them in the immutable
 	// raw archive, but don't derive event rows or lineup stints from quarter totals.
 	if (rawPayload.source === 'period_scores') return { events: [], stints: [] };

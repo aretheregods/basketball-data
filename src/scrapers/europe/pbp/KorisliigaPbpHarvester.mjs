@@ -1,7 +1,31 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { inflateSync } from 'node:zlib';
 import { HTTPClient } from '#utils';
 import { KorisliigaHarvester } from '../harvesters/KorisliigaHarvester.mjs';
+
+/**
+ * @description Extracts and validates the compressed Sportradar state for a fixture's PBP tab.
+ * @param {string} tabLink
+ * @param {string} fixtureId
+ * @returns {string|null}
+ */
+export function extractKorisliigaWidgetStateToken(tabLink, fixtureId, expectedTab) {
+	const token = String(tabLink || '').match(/~w=f~([A-Za-z0-9_-]+)/)?.[1];
+	if (!token) return null;
+
+	try {
+		const state = JSON.parse(inflateSync(Buffer.from(token, 'base64url')).toString('utf8'));
+		if (state.z !== expectedTab || String(state.f) !== String(fixtureId)) return null;
+		return token;
+	} catch {
+		return null;
+	}
+}
+
+export function extractKorisliigaPbpStateToken(tabLink, fixtureId) {
+	return extractKorisliigaWidgetStateToken(tabLink, fixtureId, 'pbp');
+}
 
 /**
  * @description Harvester for Finnish Korisliiga Play-by-Play data.
@@ -21,8 +45,90 @@ export class KorisliigaPbpHarvester extends HTTPClient {
 		this.bypassNetwork = options.bypassNetwork || false;
 		this.baseUrl = 'https://basket.fi/wp-json/basket/v1/pena-api/api/v1';
 		this.korisliigaCompId = 'f874dc00-e92f-5090-beb3-e47826cda185';
+		this.widgetBaseUrl = 'https://embed-api.eui.connect.sportradar.com/v1/embed/322/fixture_detail';
 		this.korisliigaHarvester = new KorisliigaHarvester(this);
 		this.seasonMap = new Map();
+	}
+
+	/**
+	 * @description Loads the public fixture widget once, then follows each requested tab's own state.
+	 * @param {string} fixtureId
+	 * @param {string[]} tabNames
+	 * @returns {Promise<Record<string, Object|null>>}
+	 */
+	async fetchWidgetTabs(fixtureId, tabNames) {
+		const headers = {
+			'accept': 'application/json, text/plain, */*',
+			'origin': 'https://basket.fi',
+			'referer': 'https://basket.fi/',
+		};
+		const fixtureUrl = new URL(this.widgetBaseUrl);
+		fixtureUrl.searchParams.set('fixtureId', fixtureId);
+
+		try {
+			const fixtureResponse = await fetch(fixtureUrl, { headers });
+			if (!fixtureResponse.ok) {
+				console.warn(`⚠️ [KorisliigaPbpHarvester] Widget fixture request returned HTTP ${fixtureResponse.status} for ${fixtureId}.`);
+				return Object.fromEntries(tabNames.map((tabName) => [tabName, null]));
+			}
+			const fixturePayload = await fixtureResponse.json();
+			const tabs = fixturePayload.data?.tabs || [];
+			const responses = await Promise.all(tabNames.map(async (tabName) => {
+				const tab = tabs.find((item) => item.sub === tabName);
+				const stateToken = extractKorisliigaWidgetStateToken(tab?.link, fixtureId, tabName);
+				if (!stateToken) {
+					console.warn(`⚠️ [KorisliigaPbpHarvester] Widget ${tabName} tab state was missing or invalid for ${fixtureId}.`);
+					return [tabName, null];
+				}
+				try {
+					const tabUrl = new URL(this.widgetBaseUrl);
+					tabUrl.searchParams.set('fixtureId', fixtureId);
+					tabUrl.searchParams.set('state', stateToken);
+					const tabResponse = await fetch(tabUrl, { headers });
+					if (!tabResponse.ok) {
+						console.warn(`⚠️ [KorisliigaPbpHarvester] Widget ${tabName} request returned HTTP ${tabResponse.status} for ${fixtureId}.`);
+						return [tabName, null];
+					}
+					const tabPayload = await tabResponse.json();
+					const responseFixture = tabPayload.data?.banner?.fixture || tabPayload.data?.fixture;
+					const responseFixtureId = responseFixture?.id || responseFixture?.fixtureId;
+					if (String(responseFixtureId) !== String(fixtureId) || tabPayload.data?.sub !== tabName) {
+						console.warn(`⚠️ [KorisliigaPbpHarvester] Widget ${tabName} response did not identify the requested fixture/tab ${fixtureId}.`);
+						return [tabName, null];
+					}
+					if (tabName === 'pbp') {
+						const periodData = tabPayload.data?.periodData;
+						if (!Array.isArray(periodData) || !periodData.some((period) => Array.isArray(period.events) && period.events.length > 0)) return [tabName, null];
+					} else if (tabName === 'statistics') {
+						const base = tabPayload.data?.statistics?.data?.base;
+						if (!base?.home?.persons || !base?.away?.persons) return [tabName, null];
+					}
+					return [tabName, tabPayload];
+				} catch (error) {
+					const reason = error instanceof Error ? error.message : String(error);
+					console.warn(`⚠️ [KorisliigaPbpHarvester] Widget ${tabName} request failed for ${fixtureId}: ${reason}`);
+					return [tabName, null];
+				}
+			}));
+			return Object.fromEntries(responses);
+		} catch (error) {
+			const reason = error instanceof Error ? error.message : String(error);
+			console.warn(`⚠️ [KorisliigaPbpHarvester] Widget tab lookup failed for ${fixtureId}: ${reason}`);
+			return Object.fromEntries(tabNames.map((tabName) => [tabName, null]));
+		}
+	}
+
+	async fetchWidgetTab(fixtureId, tabName) {
+		const tabs = await this.fetchWidgetTabs(fixtureId, [tabName]);
+		return tabs[tabName] || null;
+	}
+
+	async fetchWidgetPbp(fixtureId) {
+		return this.fetchWidgetTab(fixtureId, 'pbp');
+	}
+
+	async fetchWidgetStatistics(fixtureId) {
+		return this.fetchWidgetTab(fixtureId, 'statistics');
 	}
 
 	/**
@@ -103,8 +209,8 @@ export class KorisliigaPbpHarvester extends HTTPClient {
 
 	/**
 	 * @description Fetches Finnish Korisliiga raw play-by-play data using multi-tier retrieval.
-	 * Checks local disk cache first, then queries Pena API match details. Period totals are
-	 * returned as summary-only data; they cannot support event, actor, or lineup analysis.
+	 * Checks the immutable event cache first, then queries Basket.fi and its official Sportradar widget.
+	 * If the widget has no event feed, period totals remain summary-only data.
 	 *
 	 * @param {string} gameId - Game identifier
 	 * @param {string|number} [seasonYear='2024'] - Season year
@@ -114,6 +220,19 @@ export class KorisliigaPbpHarvester extends HTTPClient {
 		const { competitionId, gameCode, seasonYear: year } = this.parseGameId(gameId, seasonYear);
 		const targetFolder = String(year).startsWith('F') ? year.substring(1) : year;
 		const cachePath = path.resolve(`data/raw/europe/pbp/korisliiga/${targetFolder}/${gameId}.json`);
+		const widgetCachePath = path.resolve(`data/raw/europe/pbp/korisliiga/${targetFolder}/${gameId}.sportradar_widget.json`);
+
+		try {
+			const cached = JSON.parse(await fs.readFile(widgetCachePath, 'utf-8'));
+			if (cached?.source === 'sportradar_widget_pbp' && cached.providerResponse?.data?.periodData?.some((period) => period.events?.length > 0)) {
+				const providerStatistics = cached.providerStatistics || (cached.providerFixtureId
+					? await this.fetchWidgetStatistics(cached.providerFixtureId)
+					: null);
+				return providerStatistics === cached.providerStatistics ? cached : { ...cached, providerStatistics };
+			}
+		} catch {
+			// No event cache yet.
+		}
 
 		// 1. Check local disk cache
 		try {
@@ -142,8 +261,26 @@ export class KorisliigaPbpHarvester extends HTTPClient {
 					const gData = await gameRes.json();
 					const t1Name = gData.team_a_name_en || gData.team_a_name_fi || 'HOME';
 					const t2Name = gData.team_b_name_en || gData.team_b_name_fi || 'AWAY';
+					const fixtureId = String(gData.game_canonical_id || '').match(/^sr:game:(.+)$/)?.[1];
 
-					// Check period scores
+					if (fixtureId) {
+						const widgetTabs = await this.fetchWidgetTabs(fixtureId, ['pbp', 'statistics']);
+						const providerResponse = widgetTabs.pbp;
+						const providerStatistics = widgetTabs.statistics;
+						if (providerResponse) {
+							payload = {
+								gameId: String(gameId),
+								competitionId,
+								seasonYear: year,
+								source: 'sportradar_widget_pbp',
+								providerFixtureId: fixtureId,
+								providerResponse,
+								providerStatistics,
+							};
+						}
+					}
+
+					// Keep the PENA period summary as a fallback when the widget does not provide events.
 					const periods = [1, 2, 3, 4].map((period) => ({
 						period,
 						home: gData[`team_a_period_${period}_score`],
@@ -165,7 +302,7 @@ export class KorisliigaPbpHarvester extends HTTPClient {
 						Number.isInteger(item.home) && Number.isInteger(item.away) && item.home >= 0 && item.away >= 0
 					);
 
-					if (completePeriodScores) {
+					if (!payload && completePeriodScores) {
 						payload = {
 							gameId: String(gameId),
 							competitionId,
@@ -204,7 +341,14 @@ export class KorisliigaPbpHarvester extends HTTPClient {
 		}
 
 		// Save payload to disk cache (only if non-empty)
-		if (payload.actions?.length > 0 || payload.data?.pbp?.length > 0) {
+		if (payload.source === 'sportradar_widget_pbp') {
+			try {
+				await fs.mkdir(path.dirname(widgetCachePath), { recursive: true });
+				await fs.writeFile(widgetCachePath, JSON.stringify(payload, null, 2), { encoding: 'utf8', flag: 'wx' });
+			} catch {
+				// Keep raw event capture immutable; an existing capture is never overwritten.
+			}
+		} else if (payload.actions?.length > 0 || payload.data?.pbp?.length > 0) {
 			try {
 				await fs.mkdir(path.dirname(cachePath), { recursive: true });
 				await fs.writeFile(cachePath, JSON.stringify(payload, null, 2), 'utf8');

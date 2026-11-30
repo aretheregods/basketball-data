@@ -209,7 +209,7 @@ export function startServer(port = PORT) {
 					}
 				}
 
-				const child = spawn('node', args, { cwd: PROJECT_ROOT, env: cleanEnv });
+				const child = spawn(process.execPath, args, { cwd: PROJECT_ROOT, env: cleanEnv });
 
 				let stdout = '';
 				let stderr = '';
@@ -221,8 +221,14 @@ export function startServer(port = PORT) {
 				child.stderr.on('data', (data) => {
 					stderr += data.toString();
 				});
+				child.on('error', (error) => {
+					if (res.writableEnded) return;
+					res.writeHead(500, { 'Content-Type': 'application/json' });
+					res.end(JSON.stringify({ success: false, error: `Could not start targeted rerun: ${error.message}`, stdout, stderr }));
+				});
 
 				child.on('close', (code) => {
+					if (res.writableEnded) return;
 					if (code !== 0) {
 						console.error(`❌ Targeted rerun failed with exit code ${code}`);
 						res.writeHead(500, { 'Content-Type': 'application/json' });
@@ -306,7 +312,7 @@ export function startServer(port = PORT) {
 					}
 				}
 
-				const child = spawn('node', args, { cwd: PROJECT_ROOT, env: cleanEnv });
+				const child = spawn(process.execPath, args, { cwd: PROJECT_ROOT, env: cleanEnv });
 
 				let stdout = '';
 				let stderr = '';
@@ -318,8 +324,14 @@ export function startServer(port = PORT) {
 				child.stderr.on('data', (data) => {
 					stderr += data.toString();
 				});
+				child.on('error', (error) => {
+					if (res.writableEnded) return;
+					res.writeHead(500, { 'Content-Type': 'application/json' });
+					res.end(JSON.stringify({ success: false, error: `Could not start transform/load rerun: ${error.message}`, deletedCount, deletedGames, stdout, stderr }));
+				});
 
 				child.on('close', (code) => {
+					if (res.writableEnded) return;
 					if (code !== 0) {
 						console.error(`❌ Transform & Load rerun failed with exit code ${code}`);
 						res.writeHead(500, { 'Content-Type': 'application/json' });
@@ -382,7 +394,9 @@ export function startServer(port = PORT) {
 	});
 
 	server.listen(port, '0.0.0.0', () => {
-		console.log(`📊 Audit Dashboard live at http://localhost:${port}`);
+		const address = server.address();
+		const listeningPort = address && typeof address === 'object' ? address.port : port;
+		console.log(`📊 Audit Dashboard live at http://localhost:${listeningPort}`);
 	});
 
 	return server;

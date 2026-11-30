@@ -330,6 +330,7 @@ function buildStintsFromEvents(gameId, events, competitionId = null, initialLine
 	const homeTeamId = String(initialLineups?.homeTeamId ?? '');
 	const awayTeamId = String(initialLineups?.awayTeamId ?? '');
 	const rosterByTeam = initialLineups?.rosterByTeam || {};
+	const playerReboundTotals = new Map();
 	const rosterIds = (players) => new Set((Array.isArray(players) ? players : []).map((player) => String(player.player_id ?? player.id ?? '')).filter(Boolean));
 	const homeRoster = rosterIds(rosterByTeam[homeTeamId]);
 	const awayRoster = rosterIds(rosterByTeam[awayTeamId]);
@@ -385,6 +386,27 @@ function buildStintsFromEvents(gameId, events, competitionId = null, initialLine
 			const isGameEnd = evt.event_type === 0 && /^game end$/i.test(String(evt.description || '').trim());
 			const continuesSameClockSub = isSub && previousEventWasSubAtSameClock
 				&& Number(previousEventSecondsRemaining) === Number(evt.seconds_remaining);
+			let reboundSubtype = evt.sub_type;
+			if (Number(evt.event_type) === 4 && evt.player_id != null) {
+				const counters = String(evt.description || '').match(/Off:(\d+)\s+Def:(\d+)/i);
+				if (counters) {
+					const playerId = String(evt.player_id);
+					const current = { offensive: Number(counters[1]), defensive: Number(counters[2]) };
+					const previous = playerReboundTotals.get(playerId);
+					if (reboundSubtype == null || reboundSubtype === '') {
+						if (previous && current.offensive - previous.offensive === 1 && current.defensive === previous.defensive) {
+							reboundSubtype = 1;
+						} else if (previous && current.defensive - previous.defensive === 1 && current.offensive === previous.offensive) {
+							reboundSubtype = 0;
+						} else if (!previous && current.offensive === 1 && current.defensive === 0) {
+							reboundSubtype = 1;
+						} else if (!previous && current.defensive === 1 && current.offensive === 0) {
+							reboundSubtype = 0;
+						}
+					}
+					playerReboundTotals.set(playerId, current);
+				}
+			}
 
 			// A rostered player cannot score, rebound, shoot a free throw, or turn the ball over
 			// while absent from the reconstructed five. This is evidence that the source omitted
@@ -404,7 +426,7 @@ function buildStintsFromEvents(gameId, events, competitionId = null, initialLine
 				stintFga++;
 			} else if (evt.event_type === 3) { // Free Throw
 				stintFta++;
-			} else if (evt.event_type === 4 && evt.sub_type === 1) { // Offensive Rebound (approx)
+			} else if (evt.event_type === 4 && Number(reboundSubtype) === 1) { // Explicit or counter-inferred offensive rebound
 				stintOreb++;
 			} else if (evt.event_type === 5) { // Turnover
 				stintTov++;

@@ -10,7 +10,7 @@ const games = db.prepare(`
 	AND (SELECT COUNT(*) FROM team_game_stats t WHERE t.game_id = g.id) = 2
 	ORDER BY g.id
 `).all();
-const getEvents = db.prepare(`SELECT period, event_type, sub_type, team_id, description,
+const getEvents = db.prepare(`SELECT rowid AS event_row, period, clock, event_type, sub_type, team_id, player_id, description,
 	home_score, away_score, is_scoring_play, shot_result
 	FROM game_play_by_play WHERE game_id = ? ORDER BY rowid`);
 const getTeams = db.prepare(`SELECT team_id, team_name, team_abbreviation, fga, fta, oreb, tov FROM team_game_stats WHERE game_id = ?`);
@@ -25,6 +25,8 @@ let boxEstimatorComparable = 0;
 let stintComparable = 0;
 let eventCount = 0;
 const reasonCounts = new Map();
+const eventReasonCounts = new Map();
+const unresolvedEventSamples = [];
 
 function teamNameAliases(name, abbreviation) {
 	const words = String(name || '').trim().split(/\s+/).filter(Boolean);
@@ -45,6 +47,27 @@ for (const game of games) {
 	if (result.unresolved > 0) {
 		unresolvedGames += 1;
 		for (const reason of result.reasons) reasonCounts.set(reason, (reasonCounts.get(reason) || 0) + 1);
+		for (const row of result.unresolvedEvents) {
+			eventReasonCounts.set(row.reason, (eventReasonCounts.get(row.reason) || 0) + 1);
+			if (unresolvedEventSamples.length < 60) {
+				const contextEvent = (index) => {
+					const context = events[index];
+					return context ? {
+						row: Number(context.event_row),
+						type: Number(context.event_type),
+						teamId: context.team_id == null ? null : String(context.team_id),
+						description: String(context.description || ''),
+						score: [Number(context.home_score) || 0, Number(context.away_score) || 0],
+					} : null;
+				};
+				unresolvedEventSamples.push({
+					gameId: String(game.id),
+					...row,
+					previous: [contextEvent(row.sourceIndex - 2), contextEvent(row.sourceIndex - 1)],
+					next: [contextEvent(row.sourceIndex + 1), contextEvent(row.sourceIndex + 2)],
+				});
+			}
+		}
 	} else {
 		eligible += 1;
 	}
@@ -109,6 +132,8 @@ console.log(JSON.stringify({
 	},
 	stintGameCountWithNonplaceholderLineups: stintComparable,
 	unresolvedReasonGameCounts: Object.fromEntries([...reasonCounts.entries()].sort()),
+	unresolvedReasonEventCounts: Object.fromEntries([...eventReasonCounts.entries()].sort()),
+	unresolvedEventSamples,
 	note: 'Comparison is diagnostic only. Per-game 0.44 box estimator is fractional; this event counter counts whole possessions and preserves unresolved sequences.',
 }, null, 2));
 db.close();

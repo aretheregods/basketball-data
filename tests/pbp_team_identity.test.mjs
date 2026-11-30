@@ -44,6 +44,24 @@ test('PBP archive metadata carries canonical competition identity for European r
 	assert.equal(archive.competition_id, 'euroleague');
 });
 
+test('Korisliiga widget team entity IDs map through fixture home/away flags', () => {
+	const raw = {
+		source: 'sportradar_widget_pbp',
+		providerResponse: {
+			data: {
+				banner: { fixture: { competitors: [
+					{ entityId: 'widget-home', isHome: true },
+					{ entityId: 'widget-away', isHome: false },
+				] } },
+			periodData: [],
+			},
+		},
+	};
+	const events = [{ team_id: 'widget-home' }, { team_id: 'widget-away' }];
+	assert.deepEqual(normalizePbpTeamIdentities('europe', raw, { homeTeamId: 'ktp-basket', awayTeamId: 'bisons-loimaa' }, events), { unmappedCount: 0 });
+	assert.deepEqual(events, [{ team_id: 'ktp-basket' }, { team_id: 'bisons-loimaa' }]);
+});
+
 test('EuroLeague events and stint sides use canonical home and away identities', () => {
 	const raw = { seasonCode: 'E2026', pbp: { TeamA: 'Home Club', CodeTeamA: 'HOM', TeamB: 'Away Club', CodeTeamB: 'AWY', Rows: [
 		{ PERIOD: 1, MARKERTIME: '09:00', TEAM: 'Away Club', CODETEAM: 'AWY', PLAYTYPE: '2FGM', POINTS_A: 0, POINTS_B: 2, PLAYER_ID: 'away-player' },

@@ -225,6 +225,20 @@ test.describe('NBA Play-by-Play Unit Tests', () => {
 		assert.equal(result.events[1].is_scoring_play, 1);
 	});
 
+	test('stint possession estimate subtracts an offensive rebound inferred from exact cumulative counters', () => {
+		const result = transformNbaPbp('0022300995', {
+			actions: [
+				{ actionNumber: 1, period: 1, clock: '12:00', actionType: 12, description: 'Start Period', scoreHome: '0', scoreAway: '0' },
+				{ actionNumber: 2, period: 1, clock: '11:00', actionType: 2, teamId: 'H', personId: 'h1', description: 'MISS H1 shot', scoreHome: '0', scoreAway: '0' },
+				{ actionNumber: 3, period: 1, clock: '10:59', actionType: 4, teamId: 'H', personId: 'h1', description: 'H1 REBOUND (Off:1 Def:0)', scoreHome: '0', scoreAway: '0' },
+				{ actionNumber: 4, period: 1, clock: '10:30', actionType: 1, teamId: 'H', personId: 'h1', description: 'H1 made shot', scoreHome: '2', scoreAway: '0' },
+				{ actionNumber: 5, period: 1, clock: '00:00', actionType: 13, description: 'End Period', scoreHome: '2', scoreAway: '0' },
+			],
+		});
+		assert.equal(result.events[2].sub_type, null, 'the normalized source event remains faithful to its absent subtype');
+		assert.equal(result.stints.reduce((sum, stint) => sum + stint.possessions, 0), 1);
+	});
+
 	test('transformNbaPbp retains HANA shot metadata and unresolved assist names', () => {
 		const result = transformNbaPbp('0022300004', {
 			source: 'hanaV3',

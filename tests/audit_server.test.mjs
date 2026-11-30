@@ -11,7 +11,7 @@ const PROJECT_ROOT = path.resolve(__dirname, '../');
 
 test.describe('Audit Server API - /api/unplayed/delete Integration Tests', () => {
 	let server;
-	const PORT = 3005;
+	let port;
 	const league = 'audit_server_test';
 	const season = '2026';
 	const rawDir = path.resolve(PROJECT_ROOT, 'data/raw', league, season);
@@ -52,7 +52,9 @@ test.describe('Audit Server API - /api/unplayed/delete Integration Tests', () =>
 		);
 
 		// Start server
-		server = startServer(PORT);
+		server = startServer(0);
+		await new Promise((resolve) => server.once('listening', resolve));
+		port = server.address().port;
 	});
 
 	test.after(async () => {
@@ -67,7 +69,7 @@ test.describe('Audit Server API - /api/unplayed/delete Integration Tests', () =>
 	});
 
 	test('should delete an individual unplayed game and skip non-matching/non-unplayed games', async () => {
-		const res = await fetch(`http://localhost:${PORT}/api/unplayed/delete`, {
+		const res = await fetch(`http://localhost:${port}/api/unplayed/delete`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ league, season, gameId: 'game_1' })
@@ -93,7 +95,7 @@ test.describe('Audit Server API - /api/unplayed/delete Integration Tests', () =>
 	});
 
 	test('should delete all remaining unplayed games for the season and keep non-unplayed games', async () => {
-		const res = await fetch(`http://localhost:${PORT}/api/unplayed/delete`, {
+		const res = await fetch(`http://localhost:${port}/api/unplayed/delete`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ league, season })
@@ -123,7 +125,7 @@ test.describe('Audit Server API - /api/unplayed/delete Integration Tests', () =>
 		await fs.writeFile(testDbPath, '', 'utf8');
 
 		try {
-			const res = await fetch(`http://localhost:${PORT}/api/audit`);
+			const res = await fetch(`http://localhost:${port}/api/audit`);
 			const data = await res.json();
 			assert.equal(res.status, 200);
 			assert.ok(data.databases);

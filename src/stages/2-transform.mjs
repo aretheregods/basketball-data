@@ -82,6 +82,15 @@ function sourcePbpTeamAliases(league, rawData, canonicalTeams) {
 	addTeam(root?.away_team || root?.awayTeam, canonicalTeams?.awayTeamId);
 	addPbpTeamAlias(aliases, root?.homeTeamId, canonicalTeams?.homeTeamId);
 	addPbpTeamAlias(aliases, root?.awayTeamId, canonicalTeams?.awayTeamId);
+	if (rawData?.source === 'sportradar_widget_pbp') {
+		const providerData = rawData.providerResponse?.data;
+		const fixture = providerData?.banner?.fixture || providerData?.fixture;
+		for (const competitor of Array.isArray(fixture?.competitors) ? fixture.competitors : []) {
+			const canonicalId = competitor.isHome === true ? canonicalTeams?.homeTeamId
+				: competitor.isHome === false ? canonicalTeams?.awayTeamId : null;
+			addPbpTeamAlias(aliases, competitor.entityId, canonicalId);
+		}
+	}
 	if (String(league).toLowerCase().startsWith('nbl')) {
 		const pbp = Array.isArray(root?.play_by_play) ? root.play_by_play : [];
 		for (const event of pbp) {
@@ -220,6 +229,9 @@ export async function transformStage(league, year, options = {}) {
 		} else {
 			console.log(`📂 Found ${jsonFilesMap.length} raw PBP JSON files to transform.`);
 		}
+		const widgetGameIds = new Set(jsonFilesMap
+			.filter(({ fileName }) => fileName.endsWith('.sportradar_widget.json'))
+			.map(({ fileName }) => fileName.slice(0, -'.sportradar_widget.json'.length)));
 
 		const allEvents = [];
 		const allStints = [];
@@ -426,7 +438,10 @@ export async function transformStage(league, year, options = {}) {
 				const content = await fs.readFile(filePath, 'utf8');
 				const rawData = JSON.parse(content);
 				if (!rawData) continue;
-				const gameId = fileName.replace('.json', '');
+				const gameId = String(rawData.source === 'sportradar_widget_pbp' && rawData.gameId
+					? rawData.gameId
+					: fileName.replace(/\.sportradar_widget\.json$/, '').replace(/\.json$/, ''));
+				if (rawData.source === 'period_scores' && widgetGameIds.has(gameId)) continue;
 				const result = transformFn(gameId, rawData);
 				if (league.toLowerCase().startsWith('europe') && rawData.source === 'fiba_livestats') {
 					const canonicalTeams = canonicalTeamsByGame.get(String(gameId));
