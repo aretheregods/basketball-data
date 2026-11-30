@@ -76,6 +76,7 @@ function resolveSubstitutionPlayers(events, lineupContext) {
 			if (name.includes(',')) aliases.add(normalizePlayerAlias(name.split(',')[0]));
 			if (parts.length) aliases.add(normalizePlayerAlias(parts.at(-1)));
 			if (parts.length > 1) aliases.add(normalizePlayerAlias(parts.slice(-2).join(' ')));
+			if (parts.length > 1) aliases.add(normalizePlayerAlias(`${parts[0][0]}${parts.at(-1)}`));
 			for (const alias of aliases) {
 				if (!alias) continue;
 				if (!aliasMap.has(alias)) aliasMap.set(alias, new Set());
@@ -325,6 +326,13 @@ function buildStintsFromEvents(gameId, events, competitionId = null, initialLine
 		&& new Set(initialLineups.home).size === 5 && new Set(initialLineups.away).size === 5;
 	let activeHomeLineup = new Set(hasStartingFive ? initialLineups.home.map(String) : []);
 	let activeAwayLineup = new Set(hasStartingFive ? initialLineups.away.map(String) : []);
+	let lineupStateTrusted = hasStartingFive;
+	const homeTeamId = String(initialLineups?.homeTeamId ?? '');
+	const awayTeamId = String(initialLineups?.awayTeamId ?? '');
+	const rosterByTeam = initialLineups?.rosterByTeam || {};
+	const rosterIds = (players) => new Set((Array.isArray(players) ? players : []).map((player) => String(player.player_id ?? player.id ?? '')).filter(Boolean));
+	const homeRoster = rosterIds(rosterByTeam[homeTeamId]);
+	const awayRoster = rosterIds(rosterByTeam[awayTeamId]);
 
 	// Group events by period
 	const periodMap = new Map();
@@ -336,6 +344,22 @@ function buildStintsFromEvents(gameId, events, competitionId = null, initialLine
 	}
 
 	for (const [period, pEvents] of periodMap.entries()) {
+		const periodStartLineups = initialLineups?.lineupsByPeriod?.[String(period)];
+		if (periodStartLineups !== undefined) {
+			const home = Array.isArray(periodStartLineups?.home) ? periodStartLineups.home.map(String) : [];
+			const away = Array.isArray(periodStartLineups?.away) ? periodStartLineups.away.map(String) : [];
+			const validHome = home.length === 5 && new Set(home).size === 5 && (homeRoster.size === 0 || home.every((id) => homeRoster.has(id)));
+			const validAway = away.length === 5 && new Set(away).size === 5 && (awayRoster.size === 0 || away.every((id) => awayRoster.has(id)));
+			if (validHome && validAway) {
+				activeHomeLineup = new Set(home);
+				activeAwayLineup = new Set(away);
+				lineupStateTrusted = true;
+			} else {
+				activeHomeLineup = new Set();
+				activeAwayLineup = new Set();
+				lineupStateTrusted = false;
+			}
+		}
 		let stintIndex = 1;
 		let homeLineup = new Set(activeHomeLineup);
 		let awayLineup = new Set(activeAwayLineup);
@@ -348,12 +372,29 @@ function buildStintsFromEvents(gameId, events, competitionId = null, initialLine
 		let stintFta = 0;
 		let stintOreb = 0;
 		let stintTov = 0;
+		let previousEventWasSubAtSameClock = false;
+		let previousEventSecondsRemaining = null;
 
 		let runningHomeScore = stintStartHomePts;
 		let runningAwayScore = stintStartAwayPts;
 
 		for (let i = 0; i < pEvents.length; i++) {
 			const evt = pEvents[i];
+			const isSub = evt.event_type === 8;
+			const isPeriodEnd = evt.event_type === 13;
+			const isGameEnd = evt.event_type === 0 && /^game end$/i.test(String(evt.description || '').trim());
+			const continuesSameClockSub = isSub && previousEventWasSubAtSameClock
+				&& Number(previousEventSecondsRemaining) === Number(evt.seconds_remaining);
+
+			// A rostered player cannot score, rebound, shoot a free throw, or turn the ball over
+			// while absent from the reconstructed five. This is evidence that the source omitted
+			// a lineup transition; stop treating this game's subsequent lineups as trusted.
+			if ([1, 2, 3, 4, 5].includes(Number(evt.event_type)) && evt.player_id) {
+				const actorId = String(evt.player_id);
+				const actorTeamId = String(evt.team_id ?? '');
+				if (actorTeamId === homeTeamId && homeRoster.has(actorId) && !homeLineup.has(actorId)) lineupStateTrusted = false;
+				if (actorTeamId === awayTeamId && awayRoster.has(actorId) && !awayLineup.has(actorId)) lineupStateTrusted = false;
+			}
 
 			if (evt.home_score > 0) runningHomeScore = evt.home_score;
 			if (evt.away_score > 0) runningAwayScore = evt.away_score;
@@ -370,18 +411,14 @@ function buildStintsFromEvents(gameId, events, competitionId = null, initialLine
 			}
 
 			// Track substitutions (Event type 8)
-			const isSub = (evt.event_type === 8);
-			const isPeriodEnd = (evt.event_type === 13);
-			const isGameEnd = (evt.event_type === 0 && /^game end$/i.test(String(evt.description || '').trim()));
-
-			if (isSub || isPeriodEnd || (i === pEvents.length - 1 && !isGameEnd)) {
+			if ((isSub && !continuesSameClockSub) || isPeriodEnd || (i === pEvents.length - 1 && !isGameEnd && !continuesSameClockSub)) {
 				const durationSecs = Math.max(0, stintStartSecs - evt.seconds_remaining);
 
 				// Calculate estimated stint possessions: FGA + 0.44 * FTA - OREB + TOV
 				const possEst = Math.max(0, Number((stintFga + (0.44 * stintFta) - stintOreb + stintTov).toFixed(1)));
 
-				const homeArray = Array.from(homeLineup).sort();
-				const awayArray = Array.from(awayLineup).sort();
+				const homeArray = lineupStateTrusted ? Array.from(homeLineup).sort() : [];
+				const awayArray = lineupStateTrusted ? Array.from(awayLineup).sort() : [];
 
 				stints.push({
 					stint_id: `${gameId}_${period}_${stintIndex}`,
@@ -446,6 +483,8 @@ function buildStintsFromEvents(gameId, events, competitionId = null, initialLine
 					}
 				}
 			}
+			previousEventWasSubAtSameClock = isSub;
+			previousEventSecondsRemaining = isSub ? Number(evt.seconds_remaining) : null;
 		}
 		activeHomeLineup = homeLineup;
 		activeAwayLineup = awayLineup;

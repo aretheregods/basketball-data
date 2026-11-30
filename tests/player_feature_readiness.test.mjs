@@ -54,6 +54,9 @@ test('counts only roster-resolved, in-catalog, positive-exposure impact stints',
 	const report = auditDatabase(db, 'TEST');
 	assert.equal(report.stints.fiveOnFive, 3);
 	assert.equal(report.stints.resolvedFiveOnFive, 2);
+	assert.equal(report.stints.lineupPossessionCandidates, 2);
+	assert.equal(report.stints.lineupPossessionCandidateGames, 1);
+	assert.equal(report.stints.zeroDurationWithPoints, 1);
 	assert.equal(report.stints.validImpactStints, 1);
 	assert.equal(report.stints.validImpactGames, 1);
 	assert.deepEqual(report.events, {
@@ -69,6 +72,7 @@ test('counts only roster-resolved, in-catalog, positive-exposure impact stints',
 		missingCatalog: 0, missingPbp: 0, missingBox: 0,
 		nonPositiveDuration: 1, nonPositivePossessions: 0, invalidPoints: 0,
 	});
+	assert.deepEqual(report.stints.exclusionReasonCombinations, { nonPositiveDuration: 1 });
 	assert.deepEqual(report.seasons, [{
 		season: '2026', total: 10, positiveMinutes: 10,
 		fic40Available: 10, usageEstimateAvailable: 10,

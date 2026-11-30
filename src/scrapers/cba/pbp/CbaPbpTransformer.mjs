@@ -308,6 +308,48 @@ export function calculateGameSecondsRemaining(period, secondsInPeriod) {
  */
 
 /**
+ * @description Normalizes spacing and middle-dot variants for suffix-only roster matching.
+ * @param {string} name - Provider actor or roster alias
+ * @returns {string} Name with punctuation and spacing removed
+ */
+function normalizeCbaPlayerName(name) {
+	return String(name).normalize('NFKC').replace(/[\s·・•]/gu, '');
+}
+
+/**
+ * @description Resolves a feed actor against the game roster. Exact aliases take precedence.
+ * A full event name may resolve to a shorter roster alias only when that alias is unique on
+ * the expected side (or unique across both sides when no side is known).
+ * @param {string|null} name - Event actor name
+ * @param {'home'|'away'|null} preferredSide - Side implied by the row or paired substitution
+ * @param {Map<string, Array<{side: 'home'|'away', playerId: string|null}>>} playerInfo - Roster aliases
+ * @param {boolean} allowSuffixMatch - Whether this name was explicitly present in provider actor names
+ * @returns {{side: 'home'|'away', playerId: string|null}|null} Resolved roster entry
+ */
+export function resolveCbaRosterPlayer(name, preferredSide, playerInfo, allowSuffixMatch = false) {
+	if (!name) return null;
+	const uniqueForSide = (entries) => {
+		const eligible = preferredSide ? entries.filter((entry) => entry.side === preferredSide) : entries;
+		const unique = new Map(eligible.map((entry) => [`${entry.side}:${entry.playerId ?? ''}`, entry]));
+		return unique.size === 1 ? [...unique.values()][0] : null;
+	};
+
+	const exact = playerInfo.get(name) ?? [];
+	const exactMatch = uniqueForSide(exact);
+	if (exactMatch) return exactMatch;
+	if (exact.length > 0 || !allowSuffixMatch) return null;
+
+	const normalizedName = normalizeCbaPlayerName(name);
+	const suffixEntries = [];
+	for (const [alias, entries] of playerInfo) {
+		const normalizedAlias = normalizeCbaPlayerName(alias);
+		if (!normalizedAlias || normalizedAlias === normalizedName || !normalizedName.endsWith(normalizedAlias)) continue;
+		suffixEntries.push(...entries);
+	}
+	return suffixEntries.length > 0 ? uniqueForSide(suffixEntries) : null;
+}
+
+/**
  * @description Resolves which scoreboard side acted on a segment. Roster lookup is
  * authoritative; team-name rebounds fall back to the shooter's side (`type`) with offensive
  * rebounds staying put and defensive rebounds flipping; unknown players only resolve when
@@ -315,13 +357,17 @@ export function calculateGameSecondsRemaining(period, secondsInPeriod) {
  * @param {CbaPbpSegment} seg - Classified segment
  * @param {Record<string, any>} row - Raw feed row
  * @param {'home'|'away'} rowTypeSide - Side of `playerCNNames[0]` (row `type` 1/2)
- * @param {Map<string, {side: 'home'|'away', playerId: string|null}>} playerInfo - Roster map
+ * @param {Map<string, Array<{side: 'home'|'away', playerId: string|null}>>} playerInfo - Roster alias index
  * @returns {'home'|'away'|null} Scoreboard side, or null when it cannot be resolved
  */
 function resolveSegmentSide(seg, row, rowTypeSide, playerInfo) {
 	if (!seg.player) return rowTypeSide;
 
-	const info = playerInfo.get(seg.player);
+	const primary = Array.isArray(row.playerCNNames) && row.playerCNNames.length > 0
+		? String(row.playerCNNames[0]) : null;
+	const knownNames = Array.isArray(row.playerCNNames) ? row.playerCNNames.map(String) : [];
+	const preferredSide = primary === seg.player ? rowTypeSide : null;
+	const info = resolveCbaRosterPlayer(seg.player, preferredSide, playerInfo, knownNames.includes(seg.player));
 	if (info) return info.side;
 
 	// Team rebound rows credit a team name (`辽宁本钢队获得防守篮板`) that never appears in the
@@ -334,8 +380,6 @@ function resolveSegmentSide(seg, row, rowTypeSide, playerInfo) {
 	}
 
 	// Unknown player: only the row's primary actor may fall back to `type`.
-	const primary = Array.isArray(row.playerCNNames) && row.playerCNNames.length > 0
-		? String(row.playerCNNames[0]) : null;
 	return primary === seg.player ? rowTypeSide : null;
 }
 
@@ -366,7 +410,7 @@ export function transformCbaPbp(gameId, rawJson, competitionId = null) {
 
 	// Roster map: name -> side/id, with the live lineups seeded from the `gameStart` starters
 	// because the feed never records starting-lineup entry substitutions.
-	/** @type {Map<string, {side: 'home'|'away', playerId: string|null}>} */
+	/** @type {Map<string, Array<{side: 'home'|'away', playerId: string|null}>>} */
 	const playerInfo = new Map();
 	const lineups = { home: new Set(), away: new Set() };
 	for (const entry of Array.isArray(rawJson.players) ? rawJson.players : []) {
@@ -376,7 +420,9 @@ export function transformCbaPbp(gameId, rawJson, competitionId = null) {
 		const side = entry.side === 'away' ? 'away' : 'home';
 		const playerId = entry.playerId !== undefined && entry.playerId !== null && entry.playerId !== ''
 			? String(entry.playerId) : null;
-		playerInfo.set(alias, { side, playerId });
+		const aliases = playerInfo.get(alias) ?? [];
+		aliases.push({ side, playerId });
+		playerInfo.set(alias, aliases);
 		if (playerId && (entry.gameStart === 1 || entry.gameStart === true)) {
 			lineups[side].add(playerId);
 		}
@@ -502,12 +548,14 @@ export function transformCbaPbp(gameId, rawJson, competitionId = null) {
 		//    counts toward the open stint's possession estimate.
 		for (const seg of segments) {
 			if (seg.action === 'SUB') {
-				const side = (seg.player && playerInfo.get(seg.player)?.side)
-					|| (seg.secondary && playerInfo.get(seg.secondary)?.side)
+				const inInfo = resolveCbaRosterPlayer(seg.player, rowTypeSide, playerInfo, knownNames.includes(String(seg.player)));
+				const outInfo = resolveCbaRosterPlayer(seg.secondary, inInfo?.side ?? rowTypeSide, playerInfo, knownNames.includes(String(seg.secondary)));
+				const side = inInfo?.side
+					|| outInfo?.side
 					|| rowTypeSide;
 				const lineup = side === 'home' ? lineups.home : lineups.away;
-				const inId = seg.player ? (playerInfo.get(seg.player)?.playerId ?? null) : null;
-				const outId = seg.secondary ? (playerInfo.get(seg.secondary)?.playerId ?? null) : null;
+				const inId = inInfo?.playerId ?? null;
+				const outId = outInfo?.playerId ?? null;
 				if (inId) lineup.add(inId);
 				if (outId) lineup.delete(outId);
 				continue;
@@ -525,8 +573,15 @@ export function transformCbaPbp(gameId, rawJson, competitionId = null) {
 			const seg = segments[segIdx];
 			const side = resolveSegmentSide(seg, row, rowTypeSide, playerInfo);
 			const teamId = side === 'home' ? homeTeamId : side === 'away' ? awayTeamId : null;
-			const playerId = seg.player ? (playerInfo.get(seg.player)?.playerId ?? null) : null;
-			const secondaryPlayerId = seg.secondary ? (playerInfo.get(seg.secondary)?.playerId ?? null) : null;
+			const primaryName = knownNames.length > 0 ? knownNames[0] : null;
+			const playerInfoForSegment = seg.player
+				? resolveCbaRosterPlayer(seg.player, primaryName === seg.player ? rowTypeSide : null, playerInfo, knownNames.includes(seg.player))
+				: null;
+			const secondaryPlayerInfo = seg.secondary
+				? resolveCbaRosterPlayer(seg.secondary, seg.action === 'SUB' ? playerInfoForSegment?.side ?? rowTypeSide : null, playerInfo, knownNames.includes(seg.secondary))
+				: null;
+			const playerId = playerInfoForSegment?.playerId ?? null;
+			const secondaryPlayerId = secondaryPlayerInfo?.playerId ?? null;
 
 			events.push({
 				event_id: `${gameId}_${i}_${segIdx}`,

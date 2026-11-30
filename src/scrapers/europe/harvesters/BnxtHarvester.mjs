@@ -1,5 +1,6 @@
 import { HTTPClient } from '#utils';
 import { fetchBnxtPortalSchedule, mapBnxtPortalGame } from './BnxtPortalSchedule.mjs';
+import { mapBnxtSportpressGame } from './BnxtSchedule.mjs';
 
 /**
  * @description Harvester for BNXT League schedules from official REST API (bnxt.sportpress.info).
@@ -99,6 +100,16 @@ export class BnxtHarvester extends HTTPClient {
 				console.warn(`⚠️ [BnxtHarvester] Could not capture BNXT Portal catalog for season ${targetYear}: ${error.message || error}`);
 			}
 			await this.enrichWithPortalGeniusIds(targetYear, gameMap, portalGames);
+			this.scheduleSnapshot = {
+				source: `https://bnxt.sportpress.info/api/v1/phase/season/${targetYear}?lang=en`,
+				competitionId: 'bnxt',
+				season: targetYear,
+				seasonCode: `N${targetYear}`,
+				retrievedAt: new Date().toISOString(),
+				complete: null,
+				total: gameMap.size,
+				games: [...gameMap.values()].map((game) => mapBnxtSportpressGame(game, targetYear)),
+			};
 
 			const slugs = [];
 			for (const [gameId, g] of gameMap.entries()) {

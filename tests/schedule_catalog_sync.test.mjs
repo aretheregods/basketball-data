@@ -217,11 +217,12 @@ test('WNBA stat transform preserves absent source counts as null instead of fabr
 		const teamRow = [1, 'Home', 'HOM', 'City', '200:00', 30, 70, 0.429, 20, 0.3, 10, 12, 0.833, 8, 20, 28, 18, 6, 3, 11, 15, 80, 10];
 		const playerHeaders = ['PLAYER_ID', 'PLAYER_NAME', 'TEAM_ID', 'TEAM_ABBREVIATION', 'TEAM_CITY', 'START_POSITION', 'COMMENT', 'MIN', 'FGM', 'FGA', 'FG_PCT', 'FG3A', 'FG3_PCT', 'FTM', 'FTA', 'FT_PCT', 'OREB', 'DREB', 'REB', 'AST', 'STL', 'BLK', 'TO', 'PF', 'PLUS_MINUS'];
 		const playerRow = [11, 'Player One', 1, 'HOM', 'City', 'G', '', '30:00', 5, 10, 0.5, 3, 0.333, 2, 2, 1, 1, 3, 4, 5, 1, 0, 2, 2, 4];
+		const correctedDurationPlayer = [12, 'Player Two', 1, 'HOM', 'City', 'F', '', '27:60', 1, 2, 0.5, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 2];
 		await fs.writeFile(path.join(rawDir, '1019900001.json'), JSON.stringify({
 			parameters: { GameID: '1019900001' }, gameStatus: 3,
 			resultSets: [
 				{ name: 'TeamStats', headers: statsHeaders, rowSet: [teamRow] },
-				{ name: 'PlayerStats', headers: playerHeaders, rowSet: [playerRow] },
+				{ name: 'PlayerStats', headers: playerHeaders, rowSet: [playerRow, correctedDurationPlayer] },
 			],
 		}), 'utf8');
 		process.chdir(root);
@@ -232,6 +233,9 @@ test('WNBA stat transform preserves absent source counts as null instead of fabr
 		assert.equal(transformed.teams[0].efg_pct, null);
 		assert.equal(transformed.players[0].fg3m, null);
 		assert.equal(transformed.players[0].game_score, null);
+		assert.equal(transformed.players[0].min, '30');
+		assert.equal(transformed.players[1].min, '28', '60 seconds are carried into the next minute');
+		assert.equal(transformed.teams[0].min, '200');
 	} finally {
 		process.chdir(originalCwd);
 		await fs.rm(root, { recursive: true, force: true });

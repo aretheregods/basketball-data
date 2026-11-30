@@ -105,6 +105,13 @@ test.describe('BaseNormalizer', () => {
 		assert.equal(BaseNormalizer.parseMinutesToFloat(null), 0.0);
 		assert.equal(BaseNormalizer.parseMinutesToFloat(undefined), 0.0);
 	});
+
+	test('parseMinutesToExactFloat preserves sub-minute player exposure', () => {
+		assert.equal(BaseNormalizer.parseMinutesToExactFloat('0:01'), 1 / 60);
+		assert.equal(BaseNormalizer.parseMinutesToExactFloat('36:12'), 36.2);
+		assert.equal(BaseNormalizer.parseMinutesToExactFloat('PT36M12.00S'), 36.2);
+		assert.equal(BaseNormalizer.parseMinutesToExactFloat(''), 0);
+	});
 });
 
 test.describe('Pipeline Stages', () => {

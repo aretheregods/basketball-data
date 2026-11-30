@@ -134,6 +134,55 @@ test.describe('WNBA Play-by-Play Scraper & Pipeline Integration', () => {
 		assert.equal(result.stints[0].duration_seconds, 75);
 	});
 
+	test('transformWnbaPbp seeds lineups from box starters, ignores zero player IDs, and applies team-scoped sub out/in pairs', () => {
+		const lineupContext = {
+			homeTeamId: 'HOME',
+			awayTeamId: 'AWAY',
+			home: ['H1', 'H2', 'H3', 'H4', 'H5'],
+			away: ['A1', 'A2', 'A3', 'A4', 'A5'],
+			rosterByTeam: {
+				HOME: ['H1', 'H2', 'H3', 'H4', 'H5', 'H6'].map((id) => ({ id, name: id })),
+				AWAY: ['A1', 'A2', 'A3', 'A4', 'A5'].map((id) => ({ id, name: id })),
+			},
+		};
+		const result = transformWnbaPbp('WNBA-LINEUP-1', {
+			game: { actions: [
+				{ actionNumber: 1, period: 1, clock: '10:00', actionType: 'period', personId: 0, teamId: 0, description: 'Period Start', scoreHome: '0', scoreAway: '0' },
+				{ actionNumber: 2, period: 1, clock: '09:30', actionType: '2pt', isFieldGoal: 1, shotResult: 'Made', teamId: 'HOME', personId: 'H1', scoreHome: '2', scoreAway: '0' },
+				{ actionNumber: 3, period: 1, clock: '09:00', actionType: 'substitution', subType: 'out', teamId: 'HOME', personId: 'H1', description: 'SUB out: H1', scoreHome: '2', scoreAway: '0' },
+				{ actionNumber: 4, period: 1, clock: '09:00', actionType: 'substitution', subType: 'in', teamId: 'HOME', personId: 'H6', description: 'SUB in: H6', scoreHome: '2', scoreAway: '0' },
+				{ actionNumber: 5, period: 1, clock: '08:50', actionType: '2pt', isFieldGoal: 1, shotResult: 'Made', teamId: 'HOME', personId: 'H6', scoreHome: '4', scoreAway: '0' },
+				{ actionNumber: 6, period: 1, clock: '00:00', actionType: 'period', subType: 'end', description: 'Period End', scoreHome: '4', scoreAway: '0' },
+			] },
+		}, 'WNBA2026', lineupContext);
+
+		assert.equal(result.events[0].player_id, null);
+		assert.equal(result.events[0].team_id, null);
+		assert.equal(result.stints.length, 2);
+		assert.deepEqual(JSON.parse(result.stints[0].home_lineup_hash), ['H1', 'H2', 'H3', 'H4', 'H5']);
+		assert.deepEqual(JSON.parse(result.stints[0].away_lineup_hash), ['A1', 'A2', 'A3', 'A4', 'A5']);
+		assert.deepEqual(JSON.parse(result.stints[1].home_lineup_hash), ['H2', 'H3', 'H4', 'H5', 'H6']);
+		assert.equal(result.stints[1].home_pts, 2);
+
+		const legacyContext = structuredClone(lineupContext);
+		legacyContext.rosterByTeam.HOME[5].name = 'Monique Akoa Makani';
+		const legacy = transformWnbaPbp('WNBA-LINEUP-LEGACY', { actions: [
+			{ actionNumber: 1, period: 1, clock: '10:00', actionType: 'period', description: 'Period Start', scoreHome: '0', scoreAway: '0' },
+			{ actionNumber: 2, period: 1, clock: '09:00', actionType: 'Substitution', teamId: 'HOME', personId: 'H1', description: 'SUB: Akoa Makani FOR H1', scoreHome: '0', scoreAway: '0' },
+			{ actionNumber: 3, period: 1, clock: '08:50', actionType: '2pt', isFieldGoal: 1, shotResult: 'Made', teamId: 'HOME', personId: 'H6', scoreHome: '2', scoreAway: '0' },
+			{ actionNumber: 4, period: 1, clock: '00:00', actionType: 'period', subType: 'end', description: 'Period End', scoreHome: '2', scoreAway: '0' },
+		] }, 'WNBA2026', legacyContext);
+		assert.equal(legacy.events[1].secondary_player_id, 'H6');
+		assert.deepEqual(JSON.parse(legacy.stints[1].home_lineup_hash), ['H2', 'H3', 'H4', 'H5', 'H6']);
+
+		const teamActor = transformWnbaPbp('WNBA-TEAM-ACTOR', { actions: [
+			{ actionNumber: 1, period: 1, clock: '09:00', actionType: 'turnover', teamId: 'HOME', personId: 'HOME', description: 'Home team turnover' },
+			{ actionNumber: 2, period: 1, clock: '08:00', actionType: 'foul', subType: 'technical', teamId: 'HOME', personId: 'OUTSIDE_ROSTER', description: 'TEAM foul technical' },
+		] }, 'WNBA2026', lineupContext);
+		assert.equal(teamActor.events[0].player_id, null);
+		assert.equal(teamActor.events[1].player_id, null);
+	});
+
 	test('transformWnbaPbp should clean Stats API PBP rowSet array and handle scores correctly', () => {
 		const result = transformWnbaPbp('0042300102', mockStatsApiPbpResponse);
 
@@ -228,7 +277,9 @@ test.describe('WNBA Play-by-Play Scraper & Pipeline Integration', () => {
 			// 2. Stage 2 Transform
 			const transformedData = await transformStage(testLeague, testYear, { boxscoreType: 'pbp' });
 			assert.equal(transformedData.events.length, 4);
-			assert.equal(transformedData.stints.length, 2);
+			// This synthetic pipeline fixture has no box-score starters, so its PBP
+			// events are retained while lineup-derived stints are correctly withheld.
+			assert.equal(transformedData.stints.length, 0);
 
 			// 3. Stage 3 Load
 			await loadStage(testLeague, testYear, transformedData, { boxscoreType: 'pbp' });
@@ -243,7 +294,7 @@ test.describe('WNBA Play-by-Play Scraper & Pipeline Integration', () => {
 				assert.equal(maxAwayScore.max_score, 3);
 
 				const stintsCount = db.prepare('SELECT COUNT(*) as count FROM game_stints WHERE game_id = ?').get('0042300101');
-				assert.equal(stintsCount.count, 2);
+				assert.equal(stintsCount.count, 0);
 			} finally {
 				if (db) db.close();
 			}

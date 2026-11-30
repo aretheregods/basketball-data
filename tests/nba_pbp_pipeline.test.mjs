@@ -152,6 +152,52 @@ test.describe('NBA Play-by-Play Unit Tests', () => {
 		assert.equal(result.stints[0].duration_seconds, 105); // 12:00 to 10:15
 	});
 
+	test('GameRotation period-start lineups re-seed each quarter after a missing break substitution', () => {
+		const teamHome = 'H', teamAway = 'A';
+		const homeStart = ['h1', 'h2', 'h3', 'h4', 'h5'];
+		const awayStart = ['a1', 'a2', 'a3', 'a4', 'a5'];
+		const homeSecond = ['h1', 'h2', 'h3', 'h4', 'h6'];
+		const awaySecond = ['a1', 'a2', 'a3', 'a4', 'a6'];
+		const rosterByTeam = {
+			[teamHome]: [...homeStart, 'h6'].map((id) => ({ id, name: id })),
+			[teamAway]: [...awayStart, 'a6'].map((id) => ({ id, name: id })),
+		};
+		const raw = { game: { actions: [
+			{ actionNumber: 1, period: 1, clock: '12:00', actionType: 12, description: 'Start Period', scoreHome: '0', scoreAway: '0' },
+			{ actionNumber: 2, period: 1, clock: '11:00', actionType: 1, teamId: teamHome, personId: 'h1', description: 'h1 Layup (2 PTS)', scoreHome: '2', scoreAway: '0' },
+			{ actionNumber: 3, period: 1, clock: '00:00', actionType: 13, description: 'End Period', scoreHome: '2', scoreAway: '0' },
+			{ actionNumber: 4, period: 2, clock: '12:00', actionType: 12, description: 'Start Period', scoreHome: '2', scoreAway: '0' },
+			{ actionNumber: 5, period: 2, clock: '11:00', actionType: 1, teamId: teamHome, personId: 'h6', description: 'h6 Layup (2 PTS)', scoreHome: '4', scoreAway: '0' },
+			{ actionNumber: 6, period: 2, clock: '00:00', actionType: 13, description: 'End Period', scoreHome: '4', scoreAway: '0' },
+		] } };
+		const context = { home: homeStart, away: awayStart, homeTeamId: teamHome, awayTeamId: teamAway, rosterByTeam,
+			lineupsByPeriod: { 2: { home: homeSecond, away: awaySecond } } };
+		const result = transformNbaPbp('0022300996', raw, 'NBA_TEST', context);
+
+		const secondPeriodStints = result.stints.filter((stint) => stint.period === 2);
+		assert.equal(secondPeriodStints.length, 1);
+		assert.deepEqual(JSON.parse(secondPeriodStints[0].home_lineup_hash), [...homeSecond].sort());
+		assert.deepEqual(JSON.parse(secondPeriodStints[0].away_lineup_hash), [...awaySecond].sort());
+	});
+
+	test('NBA CDN substitution resolver maps unique first-initial and surname aliases', () => {
+		const raw = { game: { actions: [
+			{ actionNumber: 1, period: 1, clock: '04:00', actionType: 8, teamId: 'H', personId: 'out',
+				description: 'SUB: S. Jones FOR Braun' },
+		] } };
+		const result = transformNbaPbp('0022300997', raw, 'NBA_TEST', {
+			home: [], away: [], homeTeamId: 'H', awayTeamId: 'A',
+			rosterByTeam: { H: [{ id: 'in', name: 'Spencer Jones' }, { id: 'out', name: 'Christian Braun' }], A: [] },
+		});
+
+		assert.equal(result.events[0].secondary_player_id, 'in');
+		const ambiguous = transformNbaPbp('0022300998', raw, 'NBA_TEST', {
+			home: [], away: [], homeTeamId: 'H', awayTeamId: 'A',
+			rosterByTeam: { H: [{ id: 'in', name: 'Spencer Jones' }, { id: 'other', name: 'Sam Jones' }, { id: 'out', name: 'Christian Braun' }], A: [] },
+		});
+		assert.equal(ambiguous.events[0].secondary_player_id, null, 'ambiguous initial-plus-surname aliases remain unresolved');
+	});
+
 	test('transformNbaPbp should clean Stats API PBP rowSet array and handle scores correctly', () => {
 		const result = transformNbaPbp('0022300002', mockStatsApiPbpResponse);
 
@@ -332,6 +378,41 @@ test('transformNbaPbp seeds completed-game starters and carries substitutions ac
 	assert.ok(JSON.parse(secondPeriod.home_lineup_hash).includes('H6'));
 	assert.equal(JSON.parse(secondPeriod.home_lineup_hash).length, 5);
 	assert.equal(JSON.parse(secondPeriod.away_lineup_hash).length, 5);
+	assert.equal(stints.length, 3, 'two same-clock substitution rows should form one boundary, plus one close per period');
+	assert.ok(stints.every((stint) => stint.duration_seconds > 0), 'same-clock substitution batches should not create phantom zero-duration stints');
+});
+
+test('lineup reconstruction quarantines a game after an on-court roster actor contradicts the carried lineup', () => {
+	const starters = {
+		home: ['H1', 'H2', 'H3', 'H4', 'H5'],
+		away: ['A1', 'A2', 'A3', 'A4', 'A5'],
+		homeTeamId: 'HOME',
+		awayTeamId: 'AWAY',
+		rosterByTeam: {
+			HOME: ['H1', 'H2', 'H3', 'H4', 'H5'].map((id) => ({ id, name: id })),
+			AWAY: ['A1', 'A2', 'A3', 'A4', 'A5', 'A6'].map((id) => ({ id, name: id })),
+		},
+	};
+	const { stints } = transformNbaPbp('0022300997', {
+		actions: [
+			{ actionNumber: 1, period: 1, clock: '11:00', actionType: 'turnover', teamId: 'HOME', playerId: 'H1' },
+			{ actionNumber: 2, period: 1, clock: '00:00', actionType: 'period', subType: 'end' },
+			{ actionNumber: 3, period: 2, clock: '11:00', actionType: 'made shot', teamId: 'AWAY', playerId: 'A6' },
+			{ actionNumber: 4, period: 2, clock: '00:00', actionType: 'period', subType: 'end' },
+			{ actionNumber: 5, period: 3, clock: '11:00', actionType: 'turnover', teamId: 'HOME', playerId: 'H1' },
+			{ actionNumber: 6, period: 3, clock: '00:00', actionType: 'period', subType: 'end' },
+			{ actionNumber: 7, period: 4, clock: '00:00', actionType: 'game end', description: 'Game End' },
+			{ actionNumber: 8, period: 4, clock: '00:00', actionType: 'period', subType: 'end' },
+		],
+	}, 'NBA2024', starters);
+	const firstPeriod = stints.find((stint) => stint.period === 1);
+	const contradictedPeriod = stints.find((stint) => stint.period === 2);
+	const laterPeriod = stints.find((stint) => stint.period === 3);
+	assert.equal(JSON.parse(firstPeriod.home_lineup_hash).length, 5);
+	assert.deepEqual(JSON.parse(contradictedPeriod.home_lineup_hash), []);
+	assert.deepEqual(JSON.parse(contradictedPeriod.away_lineup_hash), []);
+	assert.deepEqual(JSON.parse(laterPeriod.home_lineup_hash), []);
+	assert.deepEqual(JSON.parse(laterPeriod.away_lineup_hash), []);
 });
 
 test('NBA PBP timeouts cover both stalled requests and stalled response bodies', async () => {

@@ -5,6 +5,81 @@ import os from 'node:os';
 import path from 'node:path';
 import { transformEurope } from '../src/scrapers/europe/europe_transform.mjs';
 import { transformEuroleaguePbp } from '../src/scrapers/europe/pbp/EuroleaguePbpTransformer.mjs';
+import { buildGamePlayerCrosswalk, summarizePlayerCrosswalk } from '../src/analysis/provider-player-crosswalk.mjs';
+import { DatabaseSync } from 'node:sqlite';
+import { applyVerifiedPlayerCrosswalk } from '../src/analysis/provider-player-crosswalk-sqlite.mjs';
+
+test('provider crosswalk matches only unique exact names in the supplied game and team scope', () => {
+	const input = {
+		leagueId: 'eurocup', providerNamespace: 'eurocup-official', gameId: 'U2026_1', seasonId: '2026', teamId: 'team-a',
+		canonicalRows: [{ playerId: 'browne-gary', playerName: 'BROWNE, GARY' }],
+		providerRows: [{ providerPlayerId: 'P009911', playerName: 'BROWNE, GARY', captureSha256: 'abc' }],
+	};
+	const [mapping] = buildGamePlayerCrosswalk(input);
+	assert.equal(mapping.mapping_status, 'verified_exact_name');
+	assert.equal(mapping.legacy_player_id, 'browne-gary');
+	assert.equal(mapping.canonical_player_id, 'eurocup-official:P009911');
+	assert.equal(mapping.source_capture_sha256, 'abc');
+});
+
+test('crosswalk preserves same-name provider identities and provider name changes as scoped aliases', () => {
+	const firstGame = buildGamePlayerCrosswalk({
+		leagueId: 'eurocup', providerNamespace: 'eurocup-official', gameId: 'U2026_1', seasonId: '2026', teamId: 'team-a',
+		canonicalRows: [{ playerId: 'browne-gary', playerName: 'BROWNE, GARY' }],
+		providerRows: [{ providerPlayerId: 'P009911', playerName: 'BROWNE, GARY', captureSha256: 'a' }],
+	});
+	const secondGame = buildGamePlayerCrosswalk({
+		leagueId: 'eurocup', providerNamespace: 'eurocup-official', gameId: 'U2026_2', seasonId: '2026', teamId: 'team-b',
+		canonicalRows: [{ playerId: 'browne-gary', playerName: 'BROWNE, GARY' }],
+		providerRows: [{ providerPlayerId: 'P015182', playerName: 'BROWNE, GARY', captureSha256: 'b' }],
+	});
+	const renamed = buildGamePlayerCrosswalk({
+		leagueId: 'eurocup', providerNamespace: 'eurocup-official', gameId: 'U2026_5', seasonId: '2026', teamId: 'team-c',
+		canonicalRows: [{ playerId: 'cisse-bamba', playerName: 'Cisse Bamba' }],
+		providerRows: [{ providerPlayerId: 'P014863', playerName: 'Cisse Bamba', captureSha256: 'c' }],
+	});
+	const priorName = buildGamePlayerCrosswalk({
+		leagueId: 'eurocup', providerNamespace: 'eurocup-official', gameId: 'U2026_4', seasonId: '2026', teamId: 'team-c',
+		canonicalRows: [{ playerId: 'tijani-bamba', playerName: 'Tijani Bamba' }],
+		providerRows: [{ providerPlayerId: 'P014863', playerName: 'Tijani Bamba', captureSha256: 'd' }],
+	});
+	const summary = summarizePlayerCrosswalk([...firstGame, ...secondGame, ...renamed, ...priorName]);
+	assert.equal(summary.legacyIdsWithMultipleProviderIds, 1);
+	assert.equal(summary.providerIdsWithMultipleLegacyIds, 1);
+	assert.equal(renamed[0].provider_player_id, 'P014863');
+});
+
+test('crosswalk rejects ambiguous duplicate names and records unmatched rows', () => {
+	const mappings = buildGamePlayerCrosswalk({
+		leagueId: 'eurocup', providerNamespace: 'eurocup-official', gameId: 'U2026_6', seasonId: '2026', teamId: 'team-a',
+		canonicalRows: [
+			{ playerId: 'same-name-a', playerName: 'Alex Smith' },
+			{ playerId: 'same-name-b', playerName: 'Alex Smith' },
+			{ playerId: 'not-in-provider', playerName: 'Missing Player' },
+		],
+		providerRows: [{ providerPlayerId: 'P000001', playerName: 'Alex Smith', captureSha256: 'abc' }],
+	});
+	assert.ok(mappings.some((row) => row.mapping_status === 'ambiguous'));
+	assert.ok(mappings.some((row) => row.mapping_status === 'unmatched'));
+	assert.equal(mappings.filter((row) => row.mapping_status === 'verified_exact_name').length, 0);
+});
+
+test('scratch crosswalk migration is additive and idempotent', () => {
+	const db = new DatabaseSync(':memory:');
+	try {
+		db.exec('CREATE TABLE player_game_stats (game_id TEXT, player_id TEXT, PRIMARY KEY(game_id, player_id)); INSERT INTO player_game_stats VALUES (\'U2026_1\', \'browne-gary\')');
+		const before = db.prepare('SELECT game_id, player_id FROM player_game_stats').all();
+		const reportRows = buildGamePlayerCrosswalk({
+			leagueId: 'eurocup', providerNamespace: 'eurocup-official', gameId: 'U2026_1', seasonId: '2026', teamId: 'team-a',
+			canonicalRows: [{ playerId: 'browne-gary', playerName: 'BROWNE, GARY' }],
+			providerRows: [{ providerPlayerId: 'P009911', playerName: 'BROWNE, GARY', captureSha256: 'abc' }],
+		});
+		assert.deepEqual(applyVerifiedPlayerCrosswalk(db, reportRows), { applied: 1, ignored: 0 });
+		assert.deepEqual(applyVerifiedPlayerCrosswalk(db, reportRows), { applied: 1, ignored: 0 });
+		assert.deepEqual(db.prepare('SELECT game_id, player_id FROM player_game_stats').all(), before);
+		assert.equal(db.prepare('SELECT COUNT(*) AS count FROM provider_player_identity_crosswalk').get().count, 1);
+	} finally { db.close(); }
+});
 
 test('EuroLeague and EuroCup box rows retain provider player IDs shared with PBP', async () => {
 	const rawDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'europe-pbp-identity-'));

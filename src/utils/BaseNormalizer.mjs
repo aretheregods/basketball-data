@@ -287,6 +287,32 @@ export class BaseNormalizer {
 	}
 
 	/**
+	 * @description Parses ISO-8601 duration strings or MM:SS values into minutes without rounding away exposure seconds.
+	 * @param {any} minStr - The minutes value to parse
+	 * @returns {number} The parsed minutes, retaining second-level precision
+	 */
+	static parseMinutesToExactFloat(minStr) {
+		if (minStr === null || minStr === undefined || minStr === '') return 0;
+		if (typeof minStr === 'number') return Number.isFinite(minStr) ? minStr : 0;
+		const cleaned = String(minStr).trim();
+		if (!cleaned) return 0;
+		if (cleaned.startsWith('PT')) {
+			const hours = Number(cleaned.match(/(\d+)H/)?.[1] ?? 0);
+			const minutes = Number(cleaned.match(/(\d+)M/)?.[1] ?? 0);
+			const seconds = Number(cleaned.match(/(\d+(?:\.\d+)?)S/)?.[1] ?? 0);
+			return (hours * 60) + minutes + (seconds / 60);
+		}
+		if (cleaned.includes(':')) {
+			const [minutePart, secondPart] = cleaned.split(':');
+			const minutes = Number(minutePart);
+			const seconds = Number(secondPart);
+			return Number.isFinite(minutes) && Number.isFinite(seconds) ? minutes + (seconds / 60) : 0;
+		}
+		const parsed = Number(cleaned);
+		return Number.isFinite(parsed) ? parsed : 0;
+	}
+
+	/**
 	 * @description Parses ISO-8601 duration strings or traditional MM:SS strings into a floating-point number representing minutes.
 	 * @param {any} minStr - The minutes value to parse
 	 * @returns {number} The parsed minutes as a float rounded to 1 decimal place

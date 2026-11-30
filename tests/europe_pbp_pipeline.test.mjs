@@ -375,9 +375,141 @@ test('BNXT League PBP Harvester & Transformer Unit Tests', async (t) => {
 		});
 		assert.deepEqual(result, { events: [], stints: [] });
 	});
+
+	await t.test('BNXT FIBA feed prefers display clock and anchors stint sides to the canonical game teams', () => {
+		const canonicalTeams = { homeTeamId: 'home-team', awayTeamId: 'away-team' };
+		const roster = (first, prefix) => Object.fromEntries(Array.from({ length: 5 }, (_, index) => [String(index + 1), {
+			name: index === 0 ? first : `${prefix}${index + 1}`, starter: 1,
+		}]));
+		const result = transformBnxtPbp('N2027_fixture', {
+			seasonYear: '2027', competitionId: 'BNXT2027', source: 'fiba_livestats',
+			data: { tm: { '1': { pl: roster('A. Home', 'H') }, '2': { pl: roster('B. Away', 'A') } }, pbp: [
+				{ gt: '00:11', clock: '00:11:60', period: 1, tno: 1, player: 'A. Home', actionType: '2pt', success: 1, s1: '2', s2: '0', actionNumber: 1 },
+				{ gt: '00:09', clock: '00:09:80', period: 1, tno: 2, player: 'B. Away', actionType: '2pt', success: 1, s1: '2', s2: '2', actionNumber: 2 },
+				{ gt: '00:08', clock: '00:08:70', period: 1, tno: 2, player: '', actionType: 'timeout', success: 1, s1: '2', s2: '2', actionNumber: 3 },
+			] },
+		}, canonicalTeams);
+		assert.equal(result.events[0].seconds_remaining, 11);
+		assert.equal(result.events[0].clock, '00:11');
+		assert.equal(result.events[0].team_id, 'home-team');
+		assert.equal(result.events[1].team_id, 'away-team');
+		assert.equal(JSON.parse(result.stints[0].home_lineup_hash).includes('a. home'), true);
+		assert.equal(JSON.parse(result.stints[0].away_lineup_hash).includes('b. away'), true);
+	});
+
+	await t.test('BNXT FIBA lineups seed from provider starters and carry over period breaks', () => {
+		const teamRoster = (prefix) => Object.fromEntries(Array.from({ length: 6 }, (_, index) => [String(index + 1), {
+			name: `${prefix}${index + 1}`, starter: index < 5 ? 1 : 0,
+		}]));
+		const result = transformBnxtPbp('N2027_starter_carry', {
+			seasonYear: '2027', competitionId: 'BNXT2027', source: 'fiba_livestats',
+			data: { tm: { '1': { pl: teamRoster('H') }, '2': { pl: teamRoster('A') } }, pbp: [
+				{ gt: '10:00', period: 1, tno: 0, player: '', actionType: 'period', subType: 'start', actionNumber: 1 },
+				{ gt: '09:00', period: 1, tno: 1, player: 'H1', actionType: '2pt', success: 1, s1: '2', s2: '0', actionNumber: 2 },
+				{ gt: '05:00', period: 1, tno: 1, player: 'H1', actionType: 'substitution', subType: 'OUT', actionNumber: 3 },
+				{ gt: '05:00', period: 1, tno: 1, player: 'H6', actionType: 'substitution', subType: 'IN', actionNumber: 4 },
+				{ gt: '00:00', period: 1, tno: 0, player: '', actionType: 'period', subType: 'end', actionNumber: 5 },
+				{ gt: '10:00', period: 2, tno: 0, player: '', actionType: 'period', subType: 'start', actionNumber: 6 },
+				{ gt: '09:30', period: 2, tno: 1, player: 'H6', actionType: '2pt', success: 1, s1: '4', s2: '0', actionNumber: 7 },
+			] } }, { homeTeamId: 'home-team', awayTeamId: 'away-team' });
+		const secondPeriod = result.stints.find((stint) => stint.period === 2);
+		assert.deepEqual(JSON.parse(secondPeriod.home_lineup_hash).sort(), ['h2', 'h3', 'h4', 'h5', 'h6']);
+		assert.deepEqual(JSON.parse(secondPeriod.away_lineup_hash).sort(), ['a1', 'a2', 'a3', 'a4', 'a5']);
+	});
+
+	await t.test('BNXT FIBA actor casing variants preserve one player identity across substitutions', () => {
+		const roster = (prefix) => Object.fromEntries(Array.from({ length: 6 }, (_, index) => [String(index + 1), {
+			name: index === 0 && prefix === 'H' ? 'J. Deloach' : `${prefix}${index + 1}`, starter: index < 5 ? 1 : 0,
+		}]));
+		const result = transformBnxtPbp('N2027_actor_casing', {
+			seasonYear: '2027', competitionId: 'BNXT2027', source: 'fiba_livestats',
+			data: { tm: { '1': { pl: roster('H') }, '2': { pl: roster('A') } }, pbp: [
+				{ gt: '10:00', period: 1, tno: 1, player: '', actionType: 'period', subType: 'start', actionNumber: 1 },
+				{ gt: '08:00', period: 1, tno: 1, player: 'J. DeLoach', actionType: '2pt', success: 1, s1: '2', s2: '0', actionNumber: 2 },
+				{ gt: '06:00', period: 1, tno: 1, player: 'J. Deloach', actionType: 'substitution', subType: 'out', actionNumber: 3 },
+				{ gt: '06:00', period: 1, tno: 1, player: 'H6', actionType: 'substitution', subType: 'in', actionNumber: 4 },
+				{ gt: '00:00', period: 1, tno: 0, player: '', actionType: 'period', subType: 'end', actionNumber: 5 },
+			] } });
+		const postSubstitution = result.stints.find((stint) => stint.start_clock === '06:00' && stint.duration_seconds > 0);
+		const lineup = JSON.parse(postSubstitution.home_lineup_hash);
+		assert.equal(lineup.length, 5);
+		assert.ok(!lineup.includes('j. deloach'));
+		assert.ok(lineup.includes('h6'));
+	});
+
+	await t.test('BNXT FIBA lineup inference fails closed when provider starter count is not five', () => {
+		const result = transformBnxtPbp('N2027_invalid_starters', {
+			seasonYear: '2027', competitionId: 'BNXT2027', source: 'fiba_livestats',
+			data: { tm: { '1': { pl: { 1: { name: 'H1', starter: 1 } } }, '2': { pl: { 1: { name: 'A1', starter: 1 } } } }, pbp: [
+				{ gt: '10:00', period: 1, tno: 1, player: 'H1', actionType: '2pt', success: 1, s1: '2', s2: '0', actionNumber: 1 },
+				{ gt: '09:00', period: 1, tno: 1, player: 'H2', actionType: '2pt', success: 1, s1: '4', s2: '0', actionNumber: 2 },
+			] } }, { homeTeamId: 'home-team', awayTeamId: 'away-team' });
+		assert.ok(result.stints.length > 0);
+		assert.ok(result.stints.every((stint) => JSON.parse(stint.home_lineup_hash).length === 0 && JSON.parse(stint.away_lineup_hash).length === 0));
+	});
+
+	await t.test('BNXT late clock corrections sort before period-end rows despite later action numbers', () => {
+		const result = transformBnxtPbp('N2027_order_fixture', {
+			seasonYear: '2027', competitionId: 'BNXT2027', actions: [
+				{ id: 1, actionNumber: 1, period: 1, gameTime: '10:00', type: 'GAME_START' },
+				{ id: 2, actionNumber: 99, period: 1, gameTime: '00:00', type: 'PERIOD_END' },
+				{ id: 3, actionNumber: 100, period: 1, gameTime: '09:30', type: 'SUBSTITUTION', teamId: 'away', playerId: 'B. Away', subType: 'IN' },
+			],
+		});
+		assert.deepEqual(result.events.map((event) => event.seconds_remaining), [600, 570, 0]);
+		assert.equal(result.stints.reduce((sum, stint) => sum + stint.duration_seconds, 0), 600);
+	});
 });
 
 test('Finnish Korisliiga PBP Harvester & Transformer Unit Tests', async (t) => {
+	await t.test('quarter totals are not emitted as fabricated event-level PBP', async () => {
+		const previousFetch = globalThis.fetch;
+		const previousNodeEnv = process.env.NODE_ENV;
+		const harvester = new KorisliigaPbpHarvester();
+		const gameCode = `test-game-${Date.now()}`;
+		const cachePath = path.resolve(`data/raw/europe/pbp/korisliiga/2026/F2026_${gameCode}.json`);
+		harvester.seasonMap.set('2026', 'season-test-id');
+		process.env.NODE_ENV = 'development';
+		await fs.mkdir(path.dirname(cachePath), { recursive: true });
+		await fs.writeFile(cachePath, JSON.stringify({
+			source: 'period_scores',
+			actions: [{ id: 1, period: 1, gameTime: '00:05:00', type: '2P', playerId: 'invented-actor' }],
+		}), 'utf8');
+		globalThis.fetch = async (input) => {
+			const url = String(input);
+			if (url.endsWith(`/games/${gameCode}`)) {
+				return new Response(JSON.stringify({
+					status: 'CONFIRMED', team_a_name_en: 'Home', team_b_name_en: 'Away',
+					team_a_period_1_score: 20, team_b_period_1_score: 18,
+					team_a_period_2_score: 21, team_b_period_2_score: 19,
+					team_a_period_3_score: 22, team_b_period_3_score: 17,
+					team_a_period_4_score: 19, team_b_period_4_score: 20,
+					team_a_overtime_1_score: null, team_b_overtime_1_score: null,
+					team_a_overtime_2_score: null, team_b_overtime_2_score: null,
+				}), { status: 200, headers: { 'content-type': 'application/json' } });
+			}
+			throw new Error(`Unexpected fetch: ${url}`);
+		};
+		try {
+			const payload = await harvester.fetchKorisliigaPbp(`F2026_${gameCode}`, '2026');
+			assert.equal(payload.source, 'period_scores');
+			assert.equal(payload.actions, undefined);
+			assert.equal(payload.periodScores.length, 4);
+			assert.deepEqual(transformKorisliigaPbp('F2026_test-game-id', payload), { events: [], stints: [] });
+		} finally {
+			globalThis.fetch = previousFetch;
+			if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+			else process.env.NODE_ENV = previousNodeEnv;
+			await fs.unlink(cachePath);
+		}
+	});
+	await t.test('an unavailable provider response does not return invented mock actors or clocks', async () => {
+		const harvester = new KorisliigaPbpHarvester({ bypassNetwork: true });
+		const payload = await harvester.fetchKorisliigaPbp(`F2026_no-feed-${Date.now()}`, '2026');
+		assert.equal(payload.source, 'unavailable');
+		assert.deepEqual(payload.actions, []);
+	});
+
 	await t.test('KorisliigaPbpHarvester parseGameId should parse game codes and season years', () => {
 		const harvester = new KorisliigaPbpHarvester();
 		assert.deepEqual(harvester.parseGameId('tampereen-pyrinto-vs-kataja-basket-F2024_431de40c-bebb-5f53-813d-66c80842ff20'), {

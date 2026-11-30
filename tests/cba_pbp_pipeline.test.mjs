@@ -112,6 +112,48 @@ test.describe('CBA PBP Unit Tests', () => {
 		assert.deepEqual(classifyCbaText('广东东阳光队换人，黄荣奇换下了胡明轩', names), [{ action: 'SUB', player: '黄荣奇', secondary: '胡明轩' }]);
 	});
 
+	test('transformCbaPbp resolves a full actor name to a unique roster suffix for substitutions', () => {
+		const players = [
+			...['甲', '乙', '丙', '丁', '戊'].map((cnAlias, index) => ({ playerId: `h${index + 1}`, cnAlias, gameStart: 1, side: 'home' })),
+			{ playerId: 'h6', cnAlias: '杨', gameStart: 0, side: 'home' },
+			...['A', 'B', 'C', 'D', 'E'].map((cnAlias, index) => ({ playerId: `a${index + 1}`, cnAlias, gameStart: 1, side: 'away' })),
+		];
+		const row = (minutes, seconds, text, playerCNNames, homeScore = 0) => ({
+			quarterNum: 1, minutes, seconds, textualFormat: text, playerCNNames, type: 1, homeScore, visitorScore: 0,
+		});
+		const result = transformCbaPbp('CBA2026_alias', {
+			homeTeamId: 'home', awayTeamId: 'away', players,
+			events: [
+				row(8, 0, '主队换人，卡梅隆·杨换下了甲', ['卡梅隆·杨', '甲']),
+				row(7, 0, '卡梅隆·杨带球上篮得分', ['卡梅隆·杨'], 2),
+				row(6, 0, '主队换人，甲换下了卡梅隆·杨', ['甲', '卡梅隆·杨'], 2),
+				row(5, 0, '乙带球上篮得分', ['乙'], 2),
+			],
+		});
+		const subs = result.events.filter((event) => event.event_type === 'SUB');
+		assert.deepEqual(subs.map((event) => [event.player_id, event.secondary_player_id]), [['h6', 'h1'], ['h1', 'h6']]);
+		const lineups = result.stints.map((stint) => JSON.parse(stint.home_lineup_hash));
+		assert.ok(lineups.some((lineup) => lineup.includes('h6') && !lineup.includes('h1')));
+		assert.ok(lineups.some((lineup) => !lineup.includes('h6') && lineup.includes('h1')));
+	});
+
+	test('transformCbaPbp leaves ambiguous roster suffixes unresolved', () => {
+		const players = [
+			...['甲', '乙', '丙', '丁', '戊'].map((cnAlias, index) => ({ playerId: `h${index + 1}`, cnAlias, gameStart: 1, side: 'home' })),
+			{ playerId: 'h6', cnAlias: '杨', gameStart: 0, side: 'home' },
+			{ playerId: 'h7', cnAlias: '隆杨', gameStart: 0, side: 'home' },
+			...['A', 'B', 'C', 'D', 'E'].map((cnAlias, index) => ({ playerId: `a${index + 1}`, cnAlias, gameStart: 1, side: 'away' })),
+		];
+		const result = transformCbaPbp('CBA2026_ambiguous_alias', {
+			homeTeamId: 'home', awayTeamId: 'away', players,
+			events: [{ quarterNum: 1, minutes: 8, seconds: 0, textualFormat: '主队换人，卡梅隆·杨换下了甲', playerCNNames: ['卡梅隆·杨', '甲'], type: 1, homeScore: 0, visitorScore: 0 }],
+		});
+		const substitution = result.events.find((event) => event.event_type === 'SUB');
+		assert.equal(substitution.player_id, null);
+		assert.equal(substitution.secondary_player_id, 'h1');
+		assert.equal(JSON.parse(result.stints.at(-1).home_lineup_hash).length, 4);
+	});
+
 	test('parseCbaClockToSeconds should parse feed split clocks', () => {
 		assert.equal(parseCbaClockToSeconds(9, 45), 585);
 		assert.equal(parseCbaClockToSeconds(0, 19), 19);

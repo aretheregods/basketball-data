@@ -8,6 +8,7 @@ import { BnxtScraper } from '../BnxtScraper.mjs';
 import { BnxtPbpHarvester } from '../pbp/BnxtPbpHarvester.mjs';
 import { BnxtHarvester } from './BnxtHarvester.mjs';
 import { parseBnxtPortalSchedule, getBnxtSeasonEndYear, mapBnxtPortalGame } from './BnxtPortalSchedule.mjs';
+import { mapBnxtSportpressGame } from './BnxtSchedule.mjs';
 import { EuropeScraper } from '../europe.mjs';
 
 test('BNXT Portal schedule parser filters the requested cross-calendar season', () => {
@@ -26,6 +27,26 @@ test('BNXT Portal schedule parser filters the requested cross-calendar season', 
 		gameId: '11753',
 		geniusMatchId: '2877801'
 	});
+});
+
+test('Sportpress schedule mapping preserves finished status and official score orientation', () => {
+	const fixture = mapBnxtSportpressGame({
+		id: 10569,
+		game_time: '2026-04-28 20:00:00',
+		status: 'finished',
+		competitors: [
+			{ side: 2, finalScore: 65, competition_team: { id: 502, name: 'Away Club', short_name: 'AWY' } },
+			{ side: 1, finalScore: 99, competition_team: { id: 506, name: 'Home Club', short_name: 'HOM' } },
+		],
+	}, '2026');
+	assert.equal(fixture.identifier, 'N2026_10569');
+	assert.equal(fixture.status, 'completed');
+	assert.equal(fixture.provider_status, 'finished');
+	assert.equal(fixture.home_team_id, 506);
+	assert.equal(fixture.away_team_id, 502);
+	assert.equal(fixture.home_score, 99);
+	assert.equal(fixture.away_score, 65);
+	assert.equal(fixture.localDate, '2026-04-28');
 });
 
 test('BnxtHarvester falls back to BNXT Portal when Sportpress rejects the season request', async () => {
@@ -83,9 +104,11 @@ test('BnxtHarvester enriches successful Sportpress schedules with Genius IDs', a
 			if (requestUrl.includes('/statistics-by-game/total/')) {
 				return { ok: true, json: async () => ({ data: [{
 					id: 11271,
+					game_time: '2026-10-02 20:30:00',
+					status: 'finished',
 					competitors: [
-						{ side: 1, competition_team: { name: 'House of Talents Spurs Kortrijk' } },
-						{ side: 2, competition_team: { name: 'Donar Groningen' } }
+						{ side: 1, finalScore: 82, competition_team: { id: 10, name: 'House of Talents Spurs Kortrijk', short_name: 'KOR' } },
+						{ side: 2, finalScore: 76, competition_team: { id: 11, name: 'Donar Groningen', short_name: 'DON' } }
 					]
 				}] }) };
 			}
@@ -98,6 +121,12 @@ test('BnxtHarvester enriches successful Sportpress schedules with Genius IDs', a
 		const slugs = await harvester.getSeasonGameSlugs('2027');
 		assert.equal(slugs.length, 1);
 		assert.equal(metadata.get('11271').geniusMatchId, 2873603);
+		assert.equal(harvester.scheduleSnapshot.games.length, 1);
+		assert.equal(harvester.scheduleSnapshot.games[0].identifier, 'N2027_11271');
+		assert.equal(harvester.scheduleSnapshot.games[0].status, 'completed');
+		assert.equal(harvester.scheduleSnapshot.games[0].provider_status, 'finished');
+		assert.equal(harvester.scheduleSnapshot.games[0].home_score, 82);
+		assert.equal(harvester.scheduleSnapshot.games[0].away_score, 76);
 	} finally {
 		globalThis.fetch = originalFetch;
 		if (originalNodeEnv === undefined) delete process.env.NODE_ENV;

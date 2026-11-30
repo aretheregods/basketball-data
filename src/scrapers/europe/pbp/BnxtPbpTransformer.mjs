@@ -50,6 +50,10 @@ export function parseBnxtClock(clockStr) {
 	return isNaN(numeric) ? 0 : numeric;
 }
 
+function normalizeFibaActorName(value) {
+	return typeof value === 'string' && value.trim() ? value.trim().toLocaleLowerCase('en-US') : value;
+}
+
 /**
  * @description Normalizes BNXT/FIBA action descriptions or type codes to standard event codes.
  * @param {string} actionType
@@ -134,11 +138,11 @@ export function normalizeBnxtAction(actionType = '', isSuccessful = false, subTy
  * @param {Object[]} events
  * @returns {Object[]}
  */
-function buildStintsFromEvents(gameId, competitionId, events) {
+function buildStintsFromEvents(gameId, competitionId, events, canonicalTeams = null, sourceStarters = null) {
 	const stints = [];
 
-	let homeTeamId = null;
-	let awayTeamId = null;
+	let homeTeamId = canonicalTeams?.homeTeamId ? String(canonicalTeams.homeTeamId) : null;
+	let awayTeamId = canonicalTeams?.awayTeamId ? String(canonicalTeams.awayTeamId) : null;
 
 	for (const evt of events) {
 		if (evt.team_id) {
@@ -159,10 +163,18 @@ function buildStintsFromEvents(gameId, competitionId, events) {
 		periodMap.get(evt.period).push(evt);
 	}
 
+	let homeLineup = new Set(sourceStarters?.home || []);
+	let awayLineup = new Set(sourceStarters?.away || []);
+	const hasSourceStarterRoster = sourceStarters !== null;
+	const validSourceStarters = !hasSourceStarterRoster || (homeLineup.size === 5 && awayLineup.size === 5);
+	const trackLineups = validSourceStarters;
+	if (!validSourceStarters) {
+		homeLineup.clear();
+		awayLineup.clear();
+	}
+
 	for (const [period, pEvents] of periodMap.entries()) {
 		let stintIndex = 1;
-		let homeLineup = new Set();
-		let awayLineup = new Set();
 
 		let stintStartClock = pEvents[0]?.clock || (period <= 4 ? "10:00" : "05:00");
 		let stintStartSecs = pEvents[0]?.seconds_remaining ?? (period <= 4 ? 600 : 300);
@@ -232,7 +244,7 @@ function buildStintsFromEvents(gameId, competitionId, events) {
 				stintTov = 0;
 			}
 
-			if (evt.player_id) {
+			if (trackLineups && evt.player_id) {
 				const isHome = evt.team_id ? evt.team_id === homeTeamId : homeLineup.has(evt.player_id);
 				const isAway = evt.team_id ? evt.team_id === awayTeamId : awayLineup.has(evt.player_id);
 
@@ -267,12 +279,33 @@ function buildStintsFromEvents(gameId, competitionId, events) {
 }
 
 /**
+ * Extract the provider's declared starting five by FIBA LiveStats team side.
+ * A present roster with a non-five starter set is an explicit unusable lineup source;
+ * callers must not silently rebuild starters from later box minutes or first actors.
+ * @param {Object|null} payload - Raw FIBA LiveStats payload.
+ * @returns {{home: string[], away: string[]}|null}
+ */
+function getFibaStartingLineups(payload) {
+	const teams = payload?.data?.tm;
+	if (!teams || typeof teams !== 'object') return null;
+	const homeRoster = teams['1']?.pl;
+	const awayRoster = teams['2']?.pl;
+	const hasProviderRoster = (homeRoster && Object.keys(homeRoster).length > 0) || (awayRoster && Object.keys(awayRoster).length > 0);
+	if (!hasProviderRoster) return null;
+	const starterNames = (roster) => Object.values(roster || {})
+		.filter((player) => Number(player?.starter) === 1)
+		.map((player) => normalizeFibaActorName(String(player?.name || player?.scoreboardName || '').trim()))
+		.filter(Boolean);
+	return { home: starterNames(homeRoster), away: starterNames(awayRoster) };
+}
+
+/**
  * @description Transforms raw BNXT play-by-play payload into standardized event rows and stint intervals.
  * @param {string} gameId - Game identifier
  * @param {Object} rawPayload - Raw BNXT play-by-play payload object
  * @returns {{ events: Object[], stints: Object[] }}
  */
-export function transformBnxtPbp(gameId, rawPayload) {
+export function transformBnxtPbp(gameId, rawPayload, canonicalTeams = null) {
 	if (!rawPayload) return { events: [], stints: [] };
 	// Period score summaries are not play-by-play. Keep their raw payload archived,
 	// but don't manufacture event rows or lineup stints from quarter totals.
@@ -296,21 +329,20 @@ export function transformBnxtPbp(gameId, rawPayload) {
 		return { events: [], stints: [] };
 	}
 
-	// Sort actions chronologically
+	// Provider action numbers are generally chronological, but late corrections can be
+	// appended after a period-end row with an earlier game clock. Use period and remaining
+	// clock as the primary order; retain action number for same-clock provider sequence.
 	const actions = rawActions.slice().sort((a, b) => {
-		if (a.actionNumber !== undefined && b.actionNumber !== undefined) {
-			return (a.actionNumber ?? 0) - (b.actionNumber ?? 0);
-		}
-		if (a.id !== undefined && b.id !== undefined && typeof a.id === 'number' && typeof b.id === 'number') {
-			return a.id - b.id;
-		}
 		const pA = parseInt(a.period || 1, 10);
 		const pB = parseInt(b.period || 1, 10);
 		if (pA !== pB) return pA - pB;
 
-		const clockA = parseBnxtClock(a.gameTime || a.clock || a.gt || a.time);
-		const clockB = parseBnxtClock(b.gameTime || b.clock || b.gt || b.time);
-		return clockB - clockA;
+		const clockA = parseBnxtClock(a.gameTime || a.gt || a.clock || a.time);
+		const clockB = parseBnxtClock(b.gameTime || b.gt || b.clock || b.time);
+		if (clockA !== clockB) return clockB - clockA;
+		const sequenceA = Number(a.actionNumber ?? a.id ?? 0);
+		const sequenceB = Number(b.actionNumber ?? b.id ?? 0);
+		return Number.isFinite(sequenceA) && Number.isFinite(sequenceB) ? sequenceA - sequenceB : 0;
 	});
 
 	const events = [];
@@ -321,9 +353,9 @@ export function transformBnxtPbp(gameId, rawPayload) {
 		const action = actions[i];
 
 		const period = parseInt(action.period || 1, 10);
-		const rawClock = action.gameTime || action.clock || action.gt || action.time || "10:00";
+		const rawClock = action.gameTime || action.gt || action.clock || action.time || "10:00";
 		let clockStr = String(rawClock);
-		if (clockStr.startsWith("00:")) {
+		if (clockStr.startsWith("00:") && clockStr.split(':').length === 3) {
 			clockStr = clockStr.substring(3);
 		}
 
@@ -354,9 +386,27 @@ export function transformBnxtPbp(gameId, rawPayload) {
 		const eventType = normalizeBnxtAction(actionType, isSuccess, subType, desc);
 		const isScoring = ['2FGM', '3FGM', 'FTM'].includes(eventType) ? 1 : 0;
 
-		const teamId = action.teamId ? String(action.teamId) : (action.tno ? String(action.tno) : null);
-		const playerId = action.playerId ? String(action.playerId) : (action.player ? String(action.player) : (action.personId ? String(action.personId) : null));
-		const secondaryPlayerId = action.secondaryPlayerId ? String(action.secondaryPlayerId) : (action.assistPlayer ? String(action.assistPlayer) : null);
+		let teamId = action.teamId ? String(action.teamId) : (action.tno ? String(action.tno) : null);
+		if (rawPayload.source === 'fiba_livestats' && canonicalTeams) {
+			// FIBA team numbers are payload-local (1/2), not canonical home/away.
+			// Derive the mapping from provider team names against the catalog when possible;
+			// if unavailable, retain the prior 1=home/2=away convention explicitly.
+			const teamOne = String(rawPayload.data?.tm?.['1']?.name || '').trim().toLowerCase();
+			const teamTwo = String(rawPayload.data?.tm?.['2']?.name || '').trim().toLowerCase();
+			const homeName = String(canonicalTeams.homeTeamName || '').trim().toLowerCase();
+			const awayName = String(canonicalTeams.awayTeamName || '').trim().toLowerCase();
+			const teamOneIsHome = homeName
+				? (teamOne === homeName || homeName.includes(teamOne) || teamOne.includes(homeName))
+				: awayName ? !(teamTwo === awayName || awayName.includes(teamTwo) || teamTwo.includes(awayName)) : true;
+			if (teamId === '1') teamId = String(teamOneIsHome ? canonicalTeams.homeTeamId : canonicalTeams.awayTeamId);
+			else if (teamId === '2') teamId = String(teamOneIsHome ? canonicalTeams.awayTeamId : canonicalTeams.homeTeamId);
+		}
+		let playerId = action.playerId ? String(action.playerId) : (action.player ? String(action.player) : (action.personId ? String(action.personId) : null));
+		let secondaryPlayerId = action.secondaryPlayerId ? String(action.secondaryPlayerId) : (action.assistPlayer ? String(action.assistPlayer) : null);
+		if (rawPayload.source === 'fiba_livestats') {
+			playerId = normalizeFibaActorName(playerId);
+			secondaryPlayerId = normalizeFibaActorName(secondaryPlayerId);
+		}
 
 		const actionId = action.actionNumber || action.id || i;
 
@@ -383,7 +433,10 @@ export function transformBnxtPbp(gameId, rawPayload) {
 		});
 	}
 
-	const stints = buildStintsFromEvents(cleanGameId, competitionId, events);
+	const sourceStarters = rawPayload.source === 'fiba_livestats'
+		? (getFibaStartingLineups(rawPayload) || { home: [], away: [] })
+		: null;
+	const stints = buildStintsFromEvents(cleanGameId, competitionId, events, canonicalTeams, sourceStarters);
 
 	return { events, stints };
 }

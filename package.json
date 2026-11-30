@@ -1,33 +1,63 @@
 {
-  "name": "basketball-data",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
-  "scripts": {
-    "test": "node --test --test-concurrency=1",
-    "audit:player-features": "node scripts/audit_player_feature_readiness.mjs"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "devEngines": {
-    "packageManager": {
-      "name": "pnpm",
-      "version": "^11.10.0",
-      "onFail": "download"
-    }
-  },
-  "type": "module",
-  "imports": {
-    "#utils": "./src/utils/index.mjs"
-  },
-  "devDependencies": {
-    "playwright": "^1.62.1",
-    "typescript": "^7.0.2"
-  },
-  "dependencies": {
-    "ajv": "^8.20.0",
-    "sqlite": "^5.1.1",
-    "sqlite3": "^6.0.1"
-  }
+	"name": "basketball-data",
+	"version": "1.0.0",
+	"description": "",
+	"main": "index.js",
+	"scripts": {
+		"test": "node --test --test-concurrency=1",
+		"audit:player-features": "node scripts/audit_player_feature_readiness.mjs",
+		"audit:analysis-metric-inputs": "node scripts/audit_analysis_metric_inputs.mjs",
+		"audit:nba-scratch-rebuild": "node scripts/rebuild_nba_scratch.mjs",
+		"audit:europe-scratch-rebuild": "node scripts/rebuild_europe_scratch.mjs",
+		"audit:nbl-pbp-reconciliation": "node scripts/audit_nbl_pbp_reconciliation.mjs",
+		"audit:nbl-provider-possessions": "node scripts/audit_nbl_provider_possessions.mjs",
+		"audit:nbl-shot-context": "node scripts/audit_nbl_shot_context.mjs",
+		"audit:nbl-possession-review-sample": "node scripts/build_nbl_possession_review_sample.mjs",
+		"audit:cba-pbp-reconciliation": "node scripts/audit_cba_pbp_reconciliation.mjs",
+		"audit:cba-lineup-minutes": "node scripts/audit_cba_lineup_minutes.mjs",
+		"audit:cba-transition-cases": "node scripts/audit_cba_transition_cases.mjs",
+		"audit:cba-roster-lineup-rebuild": "node scripts/audit_cba_roster_lineup_rebuild.mjs",
+		"audit:bnxt-pbp-identity": "node scripts/audit_bnxt_pbp_identity.mjs",
+		"capture:bnxt-season-schedule": "node scripts/capture_bnxt_season_schedule.mjs",
+		"build:bnxt-lifecycle-candidate": "node scripts/build_bnxt_lifecycle_candidate.mjs",
+		"audit:bnxt-box-pbp-minutes": "node scripts/audit_bnxt_boxscore_pbp_minutes.mjs",
+		"verify:bnxt-official-candidate": "node scripts/verify_bnxt_official_candidate.mjs",
+		"audit:bnxt-isolated-pbp": "node scripts/audit_bnxt_isolated_pbp.mjs",
+		"audit:nbl-historical-schedule-linkage": "node scripts/audit_nbl_historical_schedule_linkage.mjs",
+		"audit:europe-player-box-reconciliation": "node scripts/audit_europe_player_box_reconciliation.mjs",
+		"verify:europe-player-box-scratch": "node scripts/verify_europe_player_box_scratch_rebuild.mjs",
+		"build:europe-player-crosswalk": "node scripts/build_europe_player_crosswalk.mjs",
+		"import:europe-player-crosswalk:scratch": "node scripts/import_europe_player_crosswalk_scratch.mjs",
+		"probe:nba-game-rotation": "node scripts/probe_nba_game_rotation.mjs",
+		"capture:nba-pbp-audit-sample": "node scripts/capture_nba_pbp_audit_sample.mjs",
+		"audit:nba-pbp-source-refresh": "node scripts/audit_nba_pbp_source_refresh.mjs",
+		"audit:nba-pbp-rotation-sample": "node scripts/audit_nba_pbp_rotation_sample.mjs",
+		"audit:nba-possession-state": "node scripts/audit_nba_possession_state.mjs",
+		"audit:nbl-pbp-candidate": "node scripts/audit_nbl_pbp_candidate_transform.mjs",
+		"capture:nbl-missing-pbp": "node scripts/capture_nbl_missing_pbp.mjs",
+		"verify:nbl-missing-pbp": "node scripts/verify_nbl_missing_pbp_candidate.mjs"
+	},
+	"keywords": [],
+	"author": "",
+	"license": "ISC",
+	"devEngines": {
+		"packageManager": {
+			"name": "pnpm",
+			"version": "^11.10.0",
+			"onFail": "download"
+		}
+	},
+	"type": "module",
+	"imports": {
+		"#utils": "./src/utils/index.mjs"
+	},
+	"devDependencies": {
+		"playwright": "^1.62.1",
+		"typescript": "^7.0.2"
+	},
+	"dependencies": {
+		"ajv": "^8.20.0",
+		"sqlite": "^5.1.1",
+		"sqlite3": "^6.0.1"
+	}
 }

@@ -23,7 +23,7 @@ const USAGE_TEAM_FIELDS = ['fga', 'fta', 'tov', 'min'];
 /** @typedef {{ total: number, positiveMinutes: number, fic40Available: number, usageEstimateAvailable: number, positionPresent: number, playerIdsPresent: number }} PlayerCoverage */
 /** @typedef {{ season: string, total: number, positiveMinutes: number, fic40Available: number, usageEstimateAvailable: number }} SeasonPlayerCoverage */
 /** @typedef {{ totalEvents: number, actorIds: number, actorIdsMatchingGameRoster: number, actorIdsInCatalogGames: number, actorIdsInCatalogGamesMatchingRoster: number, secondaryIds: number, secondaryIdsMatchingGameRoster: number, secondaryIdsInCatalogGames: number, secondaryIdsInCatalogGamesMatchingRoster: number, teamIds: number, teamIdsMatchingCatalogSides: number }} EventIdentityCoverage */
-/** @typedef {{ total: number, fiveOnFive: number, resolvedFiveOnFive: number, positivePossessions: number, positiveDuration: number, validImpactStints: number, validImpactGames: number, invalidPoints: number }} StintCoverage */
+/** @typedef {{ total: number, fiveOnFive: number, resolvedFiveOnFive: number, positivePossessions: number, positiveDuration: number, lineupPossessionCandidates: number, lineupPossessionCandidateGames: number, validImpactStints: number, validImpactGames: number, zeroDurationWithPoints: number, nonFiveWithPoints: number, nonFiveWithPositiveDuration: number, lineupShapeCounts: Record<string, number>, invalidPoints: number }} StintCoverage */
 /** @typedef {{ malformedLineup: number, nonFivePlayerLineup: number, unresolvedRoster: number, missingCatalog: number, missingPbp: number, missingBox: number, nonPositiveDuration: number, nonPositivePossessions: number, invalidPoints: number }} StintFailureReasons */
 /** @typedef {{ league: string, database: string, player: PlayerCoverage, seasons: SeasonPlayerCoverage[], events: EventIdentityCoverage, stints: StintCoverage, games: number, teamGameStats: number, pbpGames: number, pbpAndCatalogGames: number, pbpAndBoxScoreGames: number }} LeagueAudit */
 
@@ -264,8 +264,9 @@ export function auditDatabase(db, league, database = '<memory>') {
 	const stintRows = tables.has('game_stints')
 		? db.prepare('SELECT game_id,home_lineup_hash,away_lineup_hash,duration_seconds,possessions,home_pts,away_pts FROM game_stints').all()
 		: [];
-	const stints = /** @type {StintCoverage & { failureReasons: StintFailureReasons }} */ ({ total: stintRows.length, fiveOnFive: 0, resolvedFiveOnFive: 0, positivePossessions: 0, positiveDuration: 0, validImpactStints: 0, validImpactGames: 0, invalidPoints: 0, failureReasons: { malformedLineup: 0, nonFivePlayerLineup: 0, unresolvedRoster: 0, missingCatalog: 0, missingPbp: 0, missingBox: 0, nonPositiveDuration: 0, nonPositivePossessions: 0, invalidPoints: 0 } });
+	const stints = /** @type {StintCoverage & { failureReasons: StintFailureReasons, exclusionReasonCombinations: Record<string, number> }} */ ({ total: stintRows.length, fiveOnFive: 0, resolvedFiveOnFive: 0, positivePossessions: 0, positiveDuration: 0, lineupPossessionCandidates: 0, lineupPossessionCandidateGames: 0, validImpactStints: 0, validImpactGames: 0, zeroDurationWithPoints: 0, nonFiveWithPoints: 0, nonFiveWithPositiveDuration: 0, lineupShapeCounts: {}, invalidPoints: 0, failureReasons: { malformedLineup: 0, nonFivePlayerLineup: 0, unresolvedRoster: 0, missingCatalog: 0, missingPbp: 0, missingBox: 0, nonPositiveDuration: 0, nonPositivePossessions: 0, invalidPoints: 0 }, exclusionReasonCombinations: {} });
 	const impactGames = new Set();
+	const lineupPossessionCandidateGames = new Set();
 	for (const row of stintRows) {
 		let homeLineup;
 		let awayLineup;
@@ -276,8 +277,13 @@ export function auditDatabase(db, league, database = '<memory>') {
 			stints.failureReasons.malformedLineup++;
 			continue;
 		}
+		const lineupShape = `${Array.isArray(homeLineup) ? homeLineup.length : 'invalid'}v${Array.isArray(awayLineup) ? awayLineup.length : 'invalid'}`;
+		stints.lineupShapeCounts[lineupShape] = (stints.lineupShapeCounts[lineupShape] || 0) + 1;
 		if (!isFivePlayerLineup(homeLineup) || !isFivePlayerLineup(awayLineup)) {
 			stints.failureReasons.nonFivePlayerLineup++;
+			if (finiteNumber(row.home_pts) !== null && finiteNumber(row.away_pts) !== null
+				&& (Number(row.home_pts) > 0 || Number(row.away_pts) > 0)) stints.nonFiveWithPoints++;
+			if (finiteNumber(row.duration_seconds) !== null && Number(row.duration_seconds) > 0) stints.nonFiveWithPositiveDuration++;
 			continue;
 		}
 		stints.fiveOnFive++;
@@ -295,7 +301,10 @@ export function auditDatabase(db, league, database = '<memory>') {
 		const pointsValid = finiteNumber(row.home_pts) !== null && finiteNumber(row.away_pts) !== null
 			&& Number(row.home_pts) >= 0 && Number(row.away_pts) >= 0;
 		if (duration !== null && duration > 0) stints.positiveDuration++;
-		else stints.failureReasons.nonPositiveDuration++;
+		else {
+			stints.failureReasons.nonPositiveDuration++;
+			if (pointsValid && (Number(row.home_pts) > 0 || Number(row.away_pts) > 0)) stints.zeroDurationWithPoints++;
+		}
 		if (possessions !== null && possessions > 0) stints.positivePossessions++;
 		else stints.failureReasons.nonPositivePossessions++;
 		if (!pointsValid) {
@@ -306,14 +315,33 @@ export function auditDatabase(db, league, database = '<memory>') {
 		if (!gameIds.has(gameId)) stints.failureReasons.missingCatalog++;
 		if (!pbpGameIds.has(gameId)) stints.failureReasons.missingPbp++;
 		if (!playerBoxGames.has(gameId)) stints.failureReasons.missingBox++;
+		// This is only a roster-resolved interval candidate. Duration is deliberately not
+		// required because provider clocks can be frozen during free throws/substitutions;
+		// actual possession boundaries/outcomes must still be reconstructed before RAPM.
+		if (possessions !== null && possessions > 0 && pointsValid
+			&& gameIds.has(gameId) && pbpGameIds.has(gameId) && playerBoxGames.has(gameId)) {
+			stints.lineupPossessionCandidates++;
+			lineupPossessionCandidateGames.add(gameId);
+		}
 		if (lineupsResolved && duration !== null && duration > 0
 			&& possessions !== null && possessions > 0 && pointsValid
 			&& gameIds.has(gameId) && pbpGameIds.has(gameId) && playerBoxGames.has(gameId)) {
 			stints.validImpactStints++;
 			impactGames.add(gameId);
+		} else {
+			const reasons = [];
+			if (duration === null || duration <= 0) reasons.push('nonPositiveDuration');
+			if (possessions === null || possessions <= 0) reasons.push('nonPositivePossessions');
+			if (!pointsValid) reasons.push('invalidPoints');
+			if (!gameIds.has(gameId)) reasons.push('missingCatalog');
+			if (!pbpGameIds.has(gameId)) reasons.push('missingPbp');
+			if (!playerBoxGames.has(gameId)) reasons.push('missingBox');
+			const combination = reasons.sort().join('+');
+			stints.exclusionReasonCombinations[combination] = (stints.exclusionReasonCombinations[combination] || 0) + 1;
 		}
 	}
 	stints.validImpactGames = impactGames.size;
+	stints.lineupPossessionCandidateGames = lineupPossessionCandidateGames.size;
 	const pbpAndCatalogGames = [...pbpGameIds].filter((gameId) => gameIds.has(gameId)).length;
 	return {
 		league, database, player, seasons: [...seasonCoverage.values()], events, stints,

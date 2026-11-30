@@ -328,6 +328,27 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 		assert.equal(pbp.isSpecialEvent, true);
 	});
 
+	test('CbaScraper routes regular CBA play-by-play requests through the low-level API client', async () => {
+		const scraper = new CbaScraper();
+		scraper.bypassNetwork = false;
+		const endpoints = [];
+		scraper.harvester.request = async (endpoint) => {
+			endpoints.push(endpoint);
+			if (endpoint.includes('schedule-eventses')) return { records: [{ quarterNum: 1, textualFormat: '测试事件' }] };
+			if (endpoint.includes('schedule-other-data')) return {
+				homePlayers: [{ playerId: 'h1', cnAlias: '主队球员', gameStart: 1 }],
+				visitingPlayers: [{ playerId: 'a1', cnAlias: '客队球员', gameStart: 1 }],
+			};
+			throw new Error(`Unexpected endpoint ${endpoint}`);
+		};
+		scraper.fetchTeamIds = async () => ({ homeTeamId: 'home', awayTeamId: 'away' });
+		const pbp = await scraper.fetchPbp('CBA2026_100110698');
+		assert.ok(endpoints.some((endpoint) => endpoint.includes('schedule-eventses/filterPage')));
+		assert.ok(endpoints.some((endpoint) => endpoint.includes('schedule-other-data')));
+		assert.equal(pbp.events.length, 1);
+		assert.deepEqual(pbp.players.map((player) => player.playerId), ['h1', 'a1']);
+	});
+
 	test('CbaHarvester should month pre-filter the day walk and mark non-final fixtures as unplayed', async () => {
 		const originalNodeEnv = process.env.NODE_ENV;
 		process.env.NODE_ENV = 'development';

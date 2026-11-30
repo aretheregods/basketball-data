@@ -201,11 +201,13 @@ export class CbaScraper extends CbaEncryptedApiClient {
 	/**
 	 * @description Selects the official API host associated with a harvested game.
 	 * @param {string|number} scheduleId - Official CBA schedule ID
-	 * @returns {HTTPClient|CbaClubCupClient} API client for the game
+	 * @returns {CbaHarvester|CbaClubCupClient} Low-level API client for game endpoints
 	 */
 	getGameApiClient(scheduleId) {
 		const game = this.gameIndex instanceof Map ? this.gameIndex.get(String(scheduleId)) : null;
-		return game?.competitionId === 'cba_club_cup' ? this.clubCupClient : this;
+		// `CbaScraper.request()` is intentionally the unified box-score entrypoint. Game API
+		// endpoints must use the dedicated low-level client or their URLs are misread as game IDs.
+		return game?.competitionId === 'cba_club_cup' ? this.clubCupClient : this.harvester;
 	}
 
 	/**
@@ -411,7 +413,7 @@ export class CbaScraper extends CbaEncryptedApiClient {
 	async fetchPbp(gameId, year = null) {
 		const { scheduleKey } = this.parseGameId(gameId);
 		const scheduleMeta = this.gameIndex instanceof Map ? this.gameIndex.get(scheduleKey) : null;
-		const apiClient = scheduleMeta?.competitionId === 'cba_club_cup' ? this.clubCupClient : this;
+		const apiClient = this.getGameApiClient(scheduleKey);
 
 		// Test mode bypasses the network entirely.
 		if (this.bypassNetwork) {

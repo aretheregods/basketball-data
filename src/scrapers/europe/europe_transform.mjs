@@ -299,7 +299,11 @@ export async function transformEurope(rawDir, year, options = {}) {
 				home_team_id: resolvedHomeId,
 				away_team_id: resolvedAwayId,
 				home_score: homeTeam.score,
-				away_score: awayTeam.score
+				away_score: awayTeam.score,
+				// A box score proves that a result snapshot exists, but does not prove
+				// whether its lifecycle is final, live, or corrected. Schedule ingestion
+				// supplies that independent lifecycle evidence when available.
+				game_state: 'unknown'
 			});
 
 			// Helper to process team boxscore

@@ -136,7 +136,7 @@ const mockNBANextData = {
 							position: "F",
 							comment: "",
 							statistics: {
-								minutes: "PT35M00.00S", // ISO-8601 format to test parser
+								minutes: "PT35M01.00S", // ISO-8601 format includes one second of exposure.
 								points: 21,
 								fieldGoalsMade: 8,
 								fieldGoalsAttempted: 16,
@@ -477,7 +477,7 @@ test.describe('NBAScraper & Pipeline Integration', () => {
 
 			const lebronPlayer = transformed.players.find(p => p.player_id === 2544);
 			assert.equal(lebronPlayer.player_name, "LeBron James");
-			assert.equal(lebronPlayer.min, "35"); // PT35M00.00S converted to 35
+			assert.ok(Math.abs(Number(lebronPlayer.min) - (35 + 1 / 60)) < 1e-12); // Preserve source second-level exposure.
 
 			// Check team minutes parsed correctly
 			const homeTeam = transformed.teams.find(t => t.team_id === 1610612738);
@@ -494,6 +494,7 @@ test.describe('NBAScraper & Pipeline Integration', () => {
 				assert.equal(playerRows[0].player_name, "LeBron James");
 				assert.equal(playerRows[1].player_name, "Kevin Durant");
 				assert.equal(playerRows[1].min, "36.2");
+				assert.ok(Math.abs(Number(playerRows[0].min) - (35 + 1 / 60)) < 1e-12);
 
 				const teamRows = db.prepare(`SELECT * FROM team_game_stats WHERE league = ? AND season = ? ORDER BY team_id`)
 					.all('nba', testYear);

@@ -46,6 +46,11 @@ function formatSecondsToClock(totalSeconds) {
  * @param {Record<string, number>} [headerMap] - Optional map if action is Stats API array row
  * @returns {Object}
  */
+function normalizeOptionalId(value) {
+	if (value === null || value === undefined || String(value).trim() === '' || String(value).trim() === '0') return null;
+	return String(value);
+}
+
 function parseRawAction(gameId, action, index, headerMap = null, competitionId = null) {
 	let actionNumber, period, clock, eventType, subType, teamId, playerId, secondaryPlayerId;
 	let description, homeScore, awayScore, locX, locY, shotDistance, isScoringPlay;
@@ -59,13 +64,13 @@ function parseRawAction(gameId, action, index, headerMap = null, competitionId =
 		subType = action[headerMap['EVENTMSGACTIONTYPE']] ?? action[headerMap['SUBTYPE']] ?? action[headerMap['ACTIONSUBTYPE']];
 
 		const rawTeamId = action[headerMap['PLAYER1_TEAM_ID']] ?? action[headerMap['TEAM_ID']] ?? action[headerMap['TEAMID']];
-		teamId = (rawTeamId !== null && rawTeamId !== undefined) ? String(rawTeamId) : null;
+		teamId = normalizeOptionalId(rawTeamId);
 
 		const rawPlayerId = action[headerMap['PLAYER1_ID']] ?? action[headerMap['PERSON_ID']] ?? action[headerMap['PLAYERID']] ?? action[headerMap['PERSONID']];
-		playerId = (rawPlayerId !== null && rawPlayerId !== undefined) ? String(rawPlayerId) : null;
+		playerId = normalizeOptionalId(rawPlayerId);
 
 		const rawSecondaryPlayerId = action[headerMap['PLAYER2_ID']] ?? action[headerMap['PERSON2_ID']] ?? action[headerMap['ASSIST_PLAYER_ID']] ?? action[headerMap['BLOCK_PLAYER_ID']];
-		secondaryPlayerId = (rawSecondaryPlayerId !== null && rawSecondaryPlayerId !== undefined) ? String(rawSecondaryPlayerId) : null;
+		secondaryPlayerId = normalizeOptionalId(rawSecondaryPlayerId);
 
 		const homeDesc = action[headerMap['HOMEDESCRIPTION']] || action[headerMap['HOMEDESC']] || '';
 		const neutralDesc = action[headerMap['NEUTRALDESCRIPTION']] || action[headerMap['NEUTRALDESC']] || '';
@@ -136,13 +141,13 @@ function parseRawAction(gameId, action, index, headerMap = null, competitionId =
 		subType = action.subType ?? action.actionSubtype ?? action.eventMsgActionType ?? action.sub_type ?? null;
 
 		const rawTeamId = action.teamId ?? action.team_id ?? action.player1TeamId ?? action.player1_team_id;
-		teamId = (rawTeamId !== null && rawTeamId !== undefined) ? String(rawTeamId) : null;
+		teamId = normalizeOptionalId(rawTeamId);
 
 		const rawPlayerId = action.personId ?? action.playerId ?? action.player_id ?? action.person1Id ?? action.player1Id ?? action.player1_id;
-		playerId = (rawPlayerId !== null && rawPlayerId !== undefined) ? String(rawPlayerId) : null;
+		playerId = normalizeOptionalId(rawPlayerId);
 
 		const rawSecondaryPlayerId = action.assistPersonId || action.blockPersonId || action.foulPersonId || action.person2Id || action.player2Id || action.secondaryPlayerId || action.player2_id || null;
-		secondaryPlayerId = (rawSecondaryPlayerId !== null && rawSecondaryPlayerId !== undefined) ? String(rawSecondaryPlayerId) : null;
+		secondaryPlayerId = normalizeOptionalId(rawSecondaryPlayerId);
 
 		description = action.description || action.desc || action.homeDescription || action.visitorDescription || action.neutralDescription || '';
 
@@ -187,8 +192,9 @@ function parseRawAction(gameId, action, index, headerMap = null, competitionId =
 	const parsedPeriod = Number(period);
 	const safePeriod = (!isNaN(parsedPeriod) && period !== null && period !== undefined) ? parsedPeriod : 1;
 
-	const parsedSubType = Number(subType);
-	const safeSubType = (!isNaN(parsedSubType) && subType !== null && subType !== undefined) ? parsedSubType : null;
+	const subTypeText = subType === null || subType === undefined ? '' : String(subType).trim();
+	const parsedSubType = Number(subTypeText);
+	const safeSubType = !subTypeText ? null : Number.isFinite(parsedSubType) ? parsedSubType : subTypeText;
 
 	const secsRemaining = parseClockToSeconds(clock, safePeriod);
 
@@ -214,119 +220,183 @@ function parseRawAction(gameId, action, index, headerMap = null, competitionId =
 	};
 }
 
-/**
- * @description Lineup State Machine: processes actions chronologically to partition game into 5-on-5 stints.
- * @param {string} gameId
- * @param {Object[]} events - Cleaned event records sorted by period & time
- * @returns {Object[]} - Array of derived stint records
- */
-function buildStintsFromEvents(gameId, events, competitionId = null) {
-	const stints = [];
+function normalizePlayerAlias(value) {
+	return String(value ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
 
-	// Group events by period
-	const periodMap = new Map();
-	for (const evt of events) {
-		if (!periodMap.has(evt.period)) {
-			periodMap.set(evt.period, []);
+function resolveSubstitutionPlayers(events, lineupContext) {
+	const rosterByTeam = lineupContext?.rosterByTeam || {};
+	const aliasesByTeam = new Map();
+	for (const [teamId, players] of Object.entries(rosterByTeam)) {
+		const aliases = new Map();
+		for (const player of Array.isArray(players) ? players : []) {
+			const id = normalizeOptionalId(player?.player_id ?? player?.id);
+			const name = String(player?.player_name ?? player?.name ?? '').trim();
+			if (!id || !name) continue;
+			const parts = name.split(/[\s,]+/).filter(Boolean);
+			const adjacentPairs = parts.slice(0, -1).map((part, index) => `${part} ${parts[index + 1]}`);
+			for (const candidate of [name, ...parts, ...adjacentPairs, parts.length > 1 ? `${parts[0]} ${parts.at(-1)}` : '']) {
+				const alias = normalizePlayerAlias(candidate);
+				if (!alias) continue;
+				if (!aliases.has(alias)) aliases.set(alias, new Set());
+				aliases.get(alias).add(id);
+			}
 		}
-		periodMap.get(evt.period).push(evt);
+		aliasesByTeam.set(String(teamId), aliases);
+	}
+	for (const event of events) {
+		if (event.event_type !== 8 || event.secondary_player_id || ['in', 'out'].includes(String(event.sub_type || '').toLowerCase())) continue;
+		const match = String(event.description || '').match(/\bSUB(?:STITUTION)?\s*:\s*(.+?)\s+FOR\s+(.+)$/i);
+		if (!match) continue;
+		const candidates = aliasesByTeam.get(String(event.team_id ?? ''))?.get(normalizePlayerAlias(match[1]));
+		if (candidates?.size === 1) event.secondary_player_id = [...candidates][0];
+	}
+}
+
+function clearTeamActors(events, lineupContext) {
+	const teamIds = new Set([lineupContext?.homeTeamId, lineupContext?.awayTeamId]
+		.map(normalizeOptionalId).filter(Boolean));
+	if (teamIds.size === 0) return;
+	for (const event of events) {
+		if (teamIds.has(String(event.player_id ?? ''))) event.player_id = null;
+		if (teamIds.has(String(event.secondary_player_id ?? ''))) event.secondary_player_id = null;
+	}
+}
+
+function clearUnrosteredTeamTechnicalActors(events, lineupContext) {
+	const rosterIds = new Set(Object.values(lineupContext?.rosterByTeam || {})
+		.flatMap((players) => Array.isArray(players) ? players : [])
+		.map((player) => normalizeOptionalId(player?.player_id ?? player?.id)).filter(Boolean));
+	if (rosterIds.size === 0) return;
+	for (const event of events) {
+		if (event.event_type === 6 && String(event.description || '').trim().toLowerCase() === 'team foul technical'
+			&& event.player_id && !rosterIds.has(String(event.player_id))) event.player_id = null;
+	}
+}
+
+/** Reconstruct stints only from verified starters and team-scoped substitutions. */
+function buildStintsFromEvents(gameId, events, competitionId = null, lineupContext = null) {
+	const stints = [];
+	const homeTeamId = String(lineupContext?.homeTeamId ?? '');
+	const awayTeamId = String(lineupContext?.awayTeamId ?? '');
+	const rosterByTeam = lineupContext?.rosterByTeam || {};
+	const rosterIds = (players) => new Set((Array.isArray(players) ? players : [])
+		.map((player) => normalizeOptionalId(player?.player_id ?? player?.id)).filter(Boolean));
+	const homeRoster = rosterIds(rosterByTeam[homeTeamId]);
+	const awayRoster = rosterIds(rosterByTeam[awayTeamId]);
+	const validLineup = (ids, roster) => Array.isArray(ids) && ids.length === 5 && new Set(ids.map(String)).size === 5
+		&& (roster.size === 0 || ids.every((id) => roster.has(String(id))));
+	let homeLineup = new Set(validLineup(lineupContext?.home, homeRoster) ? lineupContext.home.map(String) : []);
+	let awayLineup = new Set(validLineup(lineupContext?.away, awayRoster) ? lineupContext.away.map(String) : []);
+	let lineupStateTrusted = homeLineup.size === 5 && awayLineup.size === 5;
+
+	const periodMap = new Map();
+	for (const event of events) {
+		if (!periodMap.has(event.period)) periodMap.set(event.period, []);
+		periodMap.get(event.period).push(event);
 	}
 
-	for (const [period, pEvents] of periodMap.entries()) {
+	for (const [period, periodEvents] of periodMap.entries()) {
+		const periodLineups = lineupContext?.lineupsByPeriod?.[String(period)];
+		if (periodLineups) {
+			if (validLineup(periodLineups.home, homeRoster) && validLineup(periodLineups.away, awayRoster)) {
+				homeLineup = new Set(periodLineups.home.map(String));
+				awayLineup = new Set(periodLineups.away.map(String));
+				lineupStateTrusted = true;
+			} else {
+				homeLineup.clear();
+				awayLineup.clear();
+				lineupStateTrusted = false;
+			}
+		}
+
 		let stintIndex = 1;
-		let homeLineup = new Set();
-		let awayLineup = new Set();
+		let startClock = periodEvents[0]?.clock || (period <= 4 ? '10:00' : '05:00');
+		let startSeconds = periodEvents[0]?.seconds_remaining ?? (period <= 4 ? 600 : 300);
+		let startHomeScore = periodEvents[0]?.home_score || 0;
+		let startAwayScore = periodEvents[0]?.away_score || 0;
+		let runningHomeScore = startHomeScore;
+		let runningAwayScore = startAwayScore;
+		let fga = 0, fta = 0, oreb = 0, tov = 0;
+		let previousSubAtSameClock = false;
+		let previousSubSeconds = null;
 
-		let stintStartClock = pEvents[0]?.clock || (period <= 4 ? "10:00" : "05:00");
-		let stintStartSecs = pEvents[0]?.seconds_remaining ?? (period <= 4 ? 600 : 300);
-		let stintStartHomePts = pEvents[0]?.home_score || 0;
-		let stintStartAwayPts = pEvents[0]?.away_score || 0;
-		let stintFga = 0;
-		let stintFta = 0;
-		let stintOreb = 0;
-		let stintTov = 0;
+		for (let index = 0; index < periodEvents.length; index++) {
+			const event = periodEvents[index];
+			const isSub = event.event_type === 8;
+			const isPeriodEnd = event.event_type === 13;
+			const isGameEnd = event.event_type === 0 && /^game end$/i.test(String(event.description || '').trim());
+			const sameClockSubRun = isSub && previousSubAtSameClock && previousSubSeconds === Number(event.seconds_remaining);
 
-		let runningHomeScore = stintStartHomePts;
-		let runningAwayScore = stintStartAwayPts;
-
-		for (let i = 0; i < pEvents.length; i++) {
-			const evt = pEvents[i];
-
-			if (evt.home_score > 0) runningHomeScore = evt.home_score;
-			if (evt.away_score > 0) runningAwayScore = evt.away_score;
-
-			// Track possessions indicators
-			if (evt.event_type === 1 || evt.event_type === 2) { // Made or Missed Field Goal
-				stintFga++;
-			} else if (evt.event_type === 3) { // Free Throw
-				stintFta++;
-			} else if (evt.event_type === 4 && evt.sub_type === 1) { // Offensive Rebound (approx)
-				stintOreb++;
-			} else if (evt.event_type === 5) { // Turnover
-				stintTov++;
+			if ([1, 2, 3, 4, 5].includes(Number(event.event_type)) && event.player_id) {
+				const actorId = String(event.player_id), actorTeamId = String(event.team_id ?? '');
+				if (actorTeamId === homeTeamId && homeRoster.has(actorId) && !homeLineup.has(actorId)) lineupStateTrusted = false;
+				if (actorTeamId === awayTeamId && awayRoster.has(actorId) && !awayLineup.has(actorId)) lineupStateTrusted = false;
 			}
 
-			// Track substitutions (Event type 8)
-			const isSub = (evt.event_type === 8);
+			if (event.home_score > 0) runningHomeScore = event.home_score;
+			if (event.away_score > 0) runningAwayScore = event.away_score;
+			if (event.event_type === 1 || event.event_type === 2) fga++;
+			else if (event.event_type === 3) fta++;
+			else if (event.event_type === 4 && ['1', 'offensive', 'offensive rebound'].includes(String(event.sub_type).toLowerCase())) oreb++;
+			else if (event.event_type === 5) tov++;
 
-			if (isSub || i === pEvents.length - 1) {
-				const durationSecs = Math.max(0, stintStartSecs - evt.seconds_remaining);
-
-				// Calculate estimated stint possessions: FGA + 0.44 * FTA - OREB + TOV
-				const possEst = Math.max(0, Number((stintFga + (0.44 * stintFta) - stintOreb + stintTov).toFixed(1)));
-
-				const homeArray = Array.from(homeLineup).sort();
-				const awayArray = Array.from(awayLineup).sort();
-
+			const shouldClose = (isSub && !sameClockSubRun) || isPeriodEnd
+				|| (index === periodEvents.length - 1 && !isGameEnd && !sameClockSubRun);
+			if (shouldClose) {
+				const homeArray = lineupStateTrusted && homeLineup.size === 5 ? [...homeLineup].sort() : [];
+				const awayArray = lineupStateTrusted && awayLineup.size === 5 ? [...awayLineup].sort() : [];
 				stints.push({
 					stint_id: `${gameId}_${period}_${stintIndex}`,
 					game_id: String(gameId),
 					competition_id: competitionId ? String(competitionId) : null,
 					period: Number(period),
-					start_clock: stintStartClock,
-					end_clock: evt.clock,
-					duration_seconds: durationSecs,
+					start_clock: startClock,
+					end_clock: event.clock,
+					duration_seconds: Math.max(0, startSeconds - event.seconds_remaining),
 					home_lineup_hash: JSON.stringify(homeArray),
 					away_lineup_hash: JSON.stringify(awayArray),
-					home_pts: runningHomeScore - stintStartHomePts,
-					away_pts: runningAwayScore - stintStartAwayPts,
-					possessions: possEst
+					home_pts: runningHomeScore - startHomeScore,
+					away_pts: runningAwayScore - startAwayScore,
+					possessions: Math.max(0, Number((fga + (0.44 * fta) - oreb + tov).toFixed(1))),
 				});
-
 				stintIndex++;
-				stintStartClock = evt.clock;
-				stintStartSecs = evt.seconds_remaining;
-				stintStartHomePts = runningHomeScore;
-				stintStartAwayPts = runningAwayScore;
-				stintFga = 0;
-				stintFta = 0;
-				stintOreb = 0;
-				stintTov = 0;
+				startClock = event.clock;
+				startSeconds = event.seconds_remaining;
+				startHomeScore = runningHomeScore;
+				startAwayScore = runningAwayScore;
+				fga = 0; fta = 0; oreb = 0; tov = 0;
 			}
 
-			// Update lineup state
-			if (evt.player_id) {
-				if (evt.event_type === 8) {
-					// Sub out player_id, sub in secondary_player_id if available
-					if (homeLineup.has(evt.player_id)) {
-						homeLineup.delete(evt.player_id);
-						if (evt.secondary_player_id) homeLineup.add(evt.secondary_player_id);
-					} else if (awayLineup.has(evt.player_id)) {
-						awayLineup.delete(evt.player_id);
-						if (evt.secondary_player_id) awayLineup.add(evt.secondary_player_id);
-					}
+			if (isSub) {
+				const role = String(event.sub_type || '').toLowerCase();
+				const teamId = String(event.team_id ?? '');
+				const lineup = teamId === homeTeamId ? homeLineup : teamId === awayTeamId ? awayLineup : null;
+				const roster = teamId === homeTeamId ? homeRoster : teamId === awayTeamId ? awayRoster : null;
+				const playerId = String(event.player_id ?? '');
+				if (!lineup || !roster || !playerId) {
+					lineupStateTrusted = false;
+				} else if (role === 'out') {
+					if (!lineup.delete(playerId)) lineupStateTrusted = false;
+				} else if (role === 'in') {
+					if (roster.size > 0 && !roster.has(playerId)) lineupStateTrusted = false;
+					lineup.add(playerId);
+				} else if (lineup.delete(playerId) && event.secondary_player_id) {
+					const incoming = String(event.secondary_player_id);
+					if (roster.size > 0 && !roster.has(incoming)) lineupStateTrusted = false;
+					lineup.add(incoming);
 				} else {
-					// Add active player to on-court set if not already present
-					if (homeLineup.size < 5) {
-						homeLineup.add(evt.player_id);
-					} else if (awayLineup.size < 5 && !homeLineup.has(evt.player_id)) {
-						awayLineup.add(evt.player_id);
-					}
+					lineupStateTrusted = false;
 				}
+				const nextEvent = periodEvents[index + 1];
+				const nextIsSameClockSub = nextEvent?.event_type === 8
+					&& Number(nextEvent.seconds_remaining) === Number(event.seconds_remaining);
+				if (!nextIsSameClockSub && (homeLineup.size !== 5 || awayLineup.size !== 5)) lineupStateTrusted = false;
 			}
+			previousSubAtSameClock = isSub;
+			previousSubSeconds = isSub ? Number(event.seconds_remaining) : null;
 		}
 	}
-
 	return stints;
 }
 
@@ -336,7 +406,7 @@ function buildStintsFromEvents(gameId, events, competitionId = null) {
  * @param {Object} rawJson
  * @returns {{ events: Object[], stints: Object[] }}
  */
-export function transformWnbaPbp(gameId, rawJson, competitionId = null) {
+export function transformWnbaPbp(gameId, rawJson, competitionId = null, lineupContext = null) {
 	let rawActions = [];
 	let headerMap = null;
 
@@ -405,7 +475,10 @@ export function transformWnbaPbp(gameId, rawJson, competitionId = null) {
 		else evt.away_score = currentAwayScore;
 	}
 
-	const stints = buildStintsFromEvents(gameId, events, compId);
+	clearTeamActors(events, lineupContext);
+	clearUnrosteredTeamTechnicalActors(events, lineupContext);
+	resolveSubstitutionPlayers(events, lineupContext);
+	const stints = buildStintsFromEvents(gameId, events, compId, lineupContext);
 
 	return { events, stints };
 }

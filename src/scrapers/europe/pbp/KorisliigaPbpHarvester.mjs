@@ -5,8 +5,8 @@ import { KorisliigaHarvester } from '../harvesters/KorisliigaHarvester.mjs';
 
 /**
  * @description Harvester for Finnish Korisliiga Play-by-Play data.
- * Implements a multi-tiered ingestion engine targeting basket.fi Pena REST API endpoints,
- * period-by-period quarter scores, and test mocking fallbacks.
+ * Retrieves provider-native events when available. The Basket.fi game endpoint currently
+ * exposes period totals only; those are retained as summaries and never fabricated into events.
  */
 export class KorisliigaPbpHarvester extends HTTPClient {
 	/**
@@ -103,8 +103,8 @@ export class KorisliigaPbpHarvester extends HTTPClient {
 
 	/**
 	 * @description Fetches Finnish Korisliiga raw play-by-play data using multi-tier retrieval.
-	 * Checks local disk cache first, then queries Pena API match endpoints and period scores,
-	 * or falls back to mock data in test mode.
+	 * Checks local disk cache first, then queries Pena API match details. Period totals are
+	 * returned as summary-only data; they cannot support event, actor, or lineup analysis.
 	 *
 	 * @param {string} gameId - Game identifier
 	 * @param {string|number} [seasonYear='2024'] - Season year
@@ -121,7 +121,8 @@ export class KorisliigaPbpHarvester extends HTTPClient {
 			const parsed = JSON.parse(cached);
 			if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
 				const actions = parsed.actions || parsed.events || parsed.data?.pbp || parsed.pbp;
-				if (Array.isArray(actions) && actions.length > 0) {
+				const ineligibleSource = ['period_scores', 'mock', 'unavailable'].includes(parsed.source);
+				if (!ineligibleSource && Array.isArray(actions) && actions.length > 0) {
 					return parsed;
 				}
 			}
@@ -143,82 +144,35 @@ export class KorisliigaPbpHarvester extends HTTPClient {
 					const t2Name = gData.team_b_name_en || gData.team_b_name_fi || 'AWAY';
 
 					// Check period scores
-					const periods = [
-						{ p: 1, s1: gData.team_a_period_1_score, s2: gData.team_b_period_1_score },
-						{ p: 2, s1: gData.team_a_period_2_score, s2: gData.team_b_period_2_score },
-						{ p: 3, s1: gData.team_a_period_3_score, s2: gData.team_b_period_3_score },
-						{ p: 4, s1: gData.team_a_period_4_score, s2: gData.team_b_period_4_score }
-					];
-
-					if (gData.team_a_overtime_1_score !== null || gData.team_b_overtime_1_score !== null) {
-						periods.push({ p: 5, s1: gData.team_a_overtime_1_score ?? 0, s2: gData.team_b_overtime_1_score ?? 0 });
-					}
-					if (gData.team_a_overtime_2_score !== null || gData.team_b_overtime_2_score !== null) {
-						periods.push({ p: 6, s1: gData.team_a_overtime_2_score ?? 0, s2: gData.team_b_overtime_2_score ?? 0 });
-					}
-
-					let runningH = 0;
-					let runningA = 0;
-					let actionIdx = 1;
-					const syntheticActions = [];
-
-					for (const item of periods) {
-						const s1 = Number(item.s1 ?? 0);
-						const s2 = Number(item.s2 ?? 0);
-
-						runningH += s1;
-						runningA += s2;
-
-						// Period Start
-						syntheticActions.push({
-							id: actionIdx++,
-							period: item.p,
-							gameTime: item.p <= 4 ? "00:10:00" : "00:05:00",
-							type: "JAKSON_ALKU",
-							teamId: t1Name.substring(0, 4).toUpperCase(),
-							homeScore: runningH - s1,
-							awayScore: runningA - s2,
-							description: `Jakso ${item.p} alkaa`
-						});
-
-						// Home score in period
-						if (s1 > 0) {
-							syntheticActions.push({
-								id: actionIdx++,
-								period: item.p,
-								gameTime: item.p <= 4 ? "00:05:00" : "00:02:30",
-								type: "2P",
-								isSuccessful: true,
-								teamId: t1Name.substring(0, 4).toUpperCase(),
-								homeScore: runningH,
-								awayScore: runningA - s2,
-								description: `${t1Name} ${s1} pistettä jaksossa ${item.p}`
-							});
-						}
-
-						// Away score in period
-						if (s2 > 0) {
-							syntheticActions.push({
-								id: actionIdx++,
-								period: item.p,
-								gameTime: "00:00:01",
-								type: "2P",
-								isSuccessful: true,
-								teamId: t2Name.substring(0, 4).toUpperCase(),
-								homeScore: runningH,
-								awayScore: runningA,
-								description: `${t2Name} ${s2} pistettä jaksossa ${item.p}`
-							});
+					const periods = [1, 2, 3, 4].map((period) => ({
+						period,
+						home: gData[`team_a_period_${period}_score`],
+						away: gData[`team_b_period_${period}_score`],
+					}));
+					for (const [period, index] of [[5, 1], [6, 2]]) {
+						const home = gData[`team_a_overtime_${index}_score`];
+						const away = gData[`team_b_overtime_${index}_score`];
+						if (home !== null && home !== undefined || away !== null && away !== undefined) {
+							periods.push({ period, home, away });
 						}
 					}
+					const periodScores = periods.map((item) => ({
+						period: item.period,
+						home: item.home === null || item.home === undefined ? null : Number(item.home),
+						away: item.away === null || item.away === undefined ? null : Number(item.away),
+					}));
+					const completePeriodScores = periodScores.length >= 4 && periodScores.every((item) =>
+						Number.isInteger(item.home) && Number.isInteger(item.away) && item.home >= 0 && item.away >= 0
+					);
 
-					if (syntheticActions.length > 0) {
+					if (completePeriodScores) {
 						payload = {
 							gameId: String(gameId),
 							competitionId,
 							seasonYear: year,
 							source: 'period_scores',
-							actions: syntheticActions
+							periodScores,
+							teams: { home: t1Name, away: t2Name },
 						};
 					}
 				}
@@ -227,39 +181,14 @@ export class KorisliigaPbpHarvester extends HTTPClient {
 			}
 		}
 
-		// Mock payload in test mode or when bypassNetwork is set
+		// Missing event data is unavailable, not a license to generate mock player events.
 		if (!payload && (process.env.NODE_ENV === 'test' || this.bypassNetwork)) {
 			payload = {
 				gameId: String(gameId),
 				competitionId,
 				seasonYear: year,
-				source: 'mock',
-				actions: [
-					{
-						id: 1,
-						period: 1,
-						gameTime: "00:09:50",
-						type: "3P",
-						isSuccessful: true,
-						teamId: "PYR",
-						playerId: "topias-palmi",
-						homeScore: 3,
-						awayScore: 0,
-						description: "Topias Palmi onnistunut 3p hypäri"
-					},
-					{
-						id: 2,
-						period: 1,
-						gameTime: "00:09:30",
-						type: "VAIHTO",
-						teamId: "KAT",
-						playerId: "tuomas-hirvonen",
-						subType: "IN",
-						homeScore: 3,
-						awayScore: 0,
-						description: "Vaihto: Tuomas Hirvonen sisään"
-					}
-				]
+				source: 'unavailable',
+				actions: [],
 			};
 		}
 
@@ -269,6 +198,7 @@ export class KorisliigaPbpHarvester extends HTTPClient {
 				gameId: String(gameId),
 				competitionId,
 				seasonYear: year,
+				source: 'unavailable',
 				actions: []
 			};
 		}

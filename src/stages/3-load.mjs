@@ -499,9 +499,9 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 
 				if (leagueData.europe_games && leagueData.europe_games.length > 0) {
 					console.log(`📥 Inserting ${leagueData.europe_games.length} rows into 'games' for ${leagueId.toUpperCase()}...`);
-					const insertStmt = db.prepare(`INSERT INTO games (id, competition_id, season_id, game_date, home_team_id, away_team_id, home_score, away_score, game_state, scheduled_start) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET competition_id=excluded.competition_id,season_id=excluded.season_id,game_date=excluded.game_date,home_team_id=excluded.home_team_id,away_team_id=excluded.away_team_id,home_score=COALESCE(excluded.home_score,games.home_score),away_score=COALESCE(excluded.away_score,games.away_score),game_state=CASE WHEN excluded.game_state='final' THEN 'final' ELSE excluded.game_state END,scheduled_start=COALESCE(excluded.scheduled_start,games.scheduled_start)`);
+					const insertStmt = db.prepare(`INSERT INTO games (id, competition_id, season_id, game_date, home_team_id, away_team_id, home_score, away_score, game_state, scheduled_start) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET competition_id=excluded.competition_id,season_id=excluded.season_id,game_date=excluded.game_date,home_team_id=excluded.home_team_id,away_team_id=excluded.away_team_id,home_score=COALESCE(excluded.home_score,games.home_score),away_score=COALESCE(excluded.away_score,games.away_score),game_state=CASE WHEN excluded.game_state='unknown' AND games.game_state IN ('final','live','postponed','cancelled') THEN games.game_state ELSE excluded.game_state END,scheduled_start=COALESCE(excluded.scheduled_start,games.scheduled_start)`);
 					for (const g of leagueData.europe_games) {
-						insertStmt.run(g.id, g.competition_id, g.season_id, g.game_date, g.home_team_id, g.away_team_id, g.home_score, g.away_score, g.game_state || 'scheduled', g.scheduled_start ?? null);
+						insertStmt.run(g.id, g.competition_id, g.season_id, g.game_date, g.home_team_id, g.away_team_id, g.home_score, g.away_score, g.game_state ?? 'unknown', g.scheduled_start ?? null);
 					}
 				}
 
@@ -653,9 +653,9 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 
 		if (data && data.europe_games && data.europe_games.length > 0) {
 			console.log(`📥 Inserting ${data.europe_games.length} rows into 'games'...`);
-			const insertStmt = db.prepare(`INSERT OR REPLACE INTO games (id, competition_id, season_id, game_date, home_team_id, away_team_id, home_score, away_score) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+			const insertStmt = db.prepare(`INSERT OR REPLACE INTO games (id, competition_id, season_id, game_date, home_team_id, away_team_id, home_score, away_score, game_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
 			for (const g of data.europe_games) {
-				insertStmt.run(g.id, g.competition_id, g.season_id, g.game_date, g.home_team_id, g.away_team_id, g.home_score, g.away_score);
+				insertStmt.run(g.id, g.competition_id, g.season_id, g.game_date, g.home_team_id, g.away_team_id, g.home_score, g.away_score, g.game_state ?? 'unknown');
 			}
 		}
 

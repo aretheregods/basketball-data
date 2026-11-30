@@ -218,12 +218,14 @@ export function transformBLeaguePbp(gameId, rawJson, competitionId = null, canon
 	if (!rawJson || typeof rawJson !== 'object') {
 		return { events: [], stints: [] };
 	}
-	// The official feed can append corrections and overtime rows after regulation rows, so its
-	// array order is not always game order. Period + official No is the stable chronology key.
+	// The official feed can append edited actions after game-end rows. Period + descending
+	// remaining clock establishes game chronology; official No preserves order at a shared clock.
 	const rows = Array.isArray(rawJson.PlayByPlays)
 		? [...rawJson.PlayByPlays].sort((left, right) => {
 			const periodDelta = (Number(left.Period) || 0) - (Number(right.Period) || 0);
 			if (periodDelta !== 0) return periodDelta;
+			const clockDelta = parseBLeagueClockToSeconds(right.RestTime) - parseBLeagueClockToSeconds(left.RestTime);
+			if (clockDelta !== 0) return clockDelta;
 			return (Number(left.No) || 0) - (Number(right.No) || 0);
 		})
 		: null;
@@ -310,10 +312,22 @@ export function transformBLeaguePbp(gameId, rawJson, competitionId = null, canon
 		const eventType = BLEAGUE_ACTION_TYPES[row.ActionCD1] ?? `ACTION_${row.ActionCD1}`;
 		const isSub = eventType === 'SUB_IN' || eventType === 'SUB_OUT';
 		const isAdmin = BLEAGUE_ADMIN_EVENT_TYPES.has(eventType);
+		const parsedScore = parseBLeagueScore(row.Score);
+		const periodStartSeconds = period <= 4 ? 600 : 300;
+		const isPeriodStartScoreCorrection = curPeriod !== null && period !== curPeriod
+			&& isAdmin && secs === periodStartSeconds && parsedScore !== null;
 		const teamId = row.TeamID !== null && row.TeamID !== undefined && row.TeamID !== '' ? String(row.TeamID) : null;
 		const playerId = row.PlayerID1 !== null && row.PlayerID1 !== undefined && row.PlayerID1 !== ''
 			? String(row.PlayerID1) : null;
 		const side = resolveSide(row, teamId, homeTeamId, awayTeamId);
+
+		// The official feed sometimes publishes a corrected cumulative score on the first
+		// administrative row at a new period's full clock. There was no live play at that
+		// timestamp, so include the correction in the closing stint before closing it.
+		if (isPeriodStartScoreCorrection) {
+			runningHome = parsedScore.home;
+			runningAway = parsedScore.away;
+		}
 
 		// 1. Period boundary: close the previous period's final stint on its last row, before
 		//    the current (new period) row mutates the running score.
@@ -328,8 +342,7 @@ export function transformBLeaguePbp(gameId, rawJson, competitionId = null, canon
 		}
 
 		// 2. Apply this row's post-action score to the running totals.
-		const parsedScore = parseBLeagueScore(row.Score);
-		if (parsedScore) {
+		if (parsedScore && !isPeriodStartScoreCorrection) {
 			runningHome = parsedScore.home;
 			runningAway = parsedScore.away;
 		}

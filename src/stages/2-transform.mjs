@@ -8,6 +8,7 @@ import { transformBLeague } from '../scrapers/bleague/bleague_transform.mjs';
 import { transformCBA } from '../scrapers/cba/cba_transform.mjs';
 import { getEuropeGamePrefix } from '../scrapers/europe/europe.mjs';
 import { EUROPE_LEAGUE_REGISTRY, resolveLeagueForCompetition } from '../db/europe_league_registry.mjs';
+import { resolveBnxtPbpIdentities } from '../scrapers/europe/pbp/BnxtPbpIdentityResolver.mjs';
 
 /**
  * @description Map helper to convert a Stats API result set (headers + rowSet) to objects.
@@ -34,6 +35,12 @@ function nullableRate(made, attempts) {
 	return BaseNormalizer.calculateNullableRate(made, attempts);
 }
 
+/** @param {unknown} value @returns {string|null} */
+function normalizeNullableMinutes(value) {
+	if (value === null || value === undefined || String(value).trim() === '') return null;
+	return String(BaseNormalizer.parseMinutesToFloat(value));
+}
+
 /** @param {Record<string, any>[]} players @param {string} field @param {string} [fallbackField] @returns {number|null} */
 function sumNullablePlayerStat(players, field, fallbackField) {
 	if (players.length === 0) return null;
@@ -43,6 +50,14 @@ function sumNullablePlayerStat(players, field, fallbackField) {
 			(fallbackField ? BaseNormalizer.toNullableNumber(stats[fallbackField]) : null);
 	});
 	return BaseNormalizer.sumNullableNumbers(values);
+}
+
+/** Compare the transformer's final chronological event with the catalog score. */
+export function terminalScoreMatchesCatalog(events, catalogGame) {
+	const terminal = events.at(-1);
+	return Boolean(terminal)
+		&& Number(terminal.home_score) === Number(catalogGame.home_score)
+		&& Number(terminal.away_score) === Number(catalogGame.away_score);
 }
 
 function addPbpTeamAlias(aliasMap, sourceId, canonicalId) {
@@ -211,15 +226,23 @@ export async function transformStage(league, year, options = {}) {
 		const allArchives = [];
 		const canonicalTeamsByGame = new Map();
 		const catalogGamesById = new Map();
+		const playersByGame = new Map();
 		const nbaStartingLineupsByGame = new Map();
+		const wnbaStartingLineupsByGame = new Map();
 		let canonicalCatalogAvailable = false;
 		try {
 			const catalogPath = path.resolve('data/transformed', league.toLowerCase(), String(year), 'transformed.json');
 			const catalog = JSON.parse(await fs.readFile(catalogPath, 'utf8'));
 			canonicalCatalogAvailable = true;
+			for (const player of catalog.players || []) {
+				const gameKey = String(player.game_id);
+				playersByGame.set(gameKey, [...(playersByGame.get(gameKey) || []), player]);
+			}
 			for (const game of (catalog.games?.length ? catalog.games : catalog.europe_games || [])) {
 				catalogGamesById.set(String(game.id), game);
-				canonicalTeamsByGame.set(String(game.id), { homeTeamId: game.home_team_id, awayTeamId: game.away_team_id });
+				canonicalTeamsByGame.set(String(game.id), {
+					homeTeamId: game.home_team_id, awayTeamId: game.away_team_id,
+				});
 			}
 		} catch {
 			console.warn(`⚠️ Canonical ${league.toUpperCase()} schedule catalog unavailable; PBP team IDs will retain provider identifiers.`);
@@ -297,11 +320,37 @@ export async function transformStage(league, year, options = {}) {
 				}
 			}
 		}
+		if (league.toLowerCase().startsWith('wnba')) {
+			for (const [gameId, game] of catalogGamesById) {
+				const players = playersByGame.get(gameId) || [];
+				const homeTeamId = String(game.home_team_id ?? '');
+				const awayTeamId = String(game.away_team_id ?? '');
+				const homePlayers = players.filter((player) => String(player.team_id) === homeTeamId);
+				const awayPlayers = players.filter((player) => String(player.team_id) === awayTeamId);
+				const starters = (teamPlayers) => teamPlayers.filter((player) => String(player.start_position || '').trim());
+				const homeStarters = starters(homePlayers).map((player) => String(player.player_id));
+				const awayStarters = starters(awayPlayers).map((player) => String(player.player_id));
+				if (homeStarters.length !== 5 || awayStarters.length !== 5
+					|| new Set(homeStarters).size !== 5 || new Set(awayStarters).size !== 5) continue;
+				wnbaStartingLineupsByGame.set(gameId, {
+					homeTeamId, awayTeamId, home: homeStarters, away: awayStarters,
+					rosterByTeam: {
+						[homeTeamId]: homePlayers.map((player) => ({ id: String(player.player_id), name: String(player.player_name || '') })),
+						[awayTeamId]: awayPlayers.map((player) => ({ id: String(player.player_id), name: String(player.player_name || '') })),
+					},
+				});
+			}
+		}
 
 		let transformFn;
 		if (league.toLowerCase().startsWith('wnba')) {
 			const { transformWnbaPbp } = await import('../scrapers/wnba/pbp/WnbaPbpTransformer.mjs');
-			transformFn = (gameId, rawData) => transformWnbaPbp(gameId, rawData, `WNBA${year}`);
+			transformFn = (gameId, rawData) => {
+				const lineupContext = wnbaStartingLineupsByGame.get(String(gameId)) || null;
+				const result = transformWnbaPbp(gameId, rawData, `WNBA${year}`, lineupContext);
+				if (!lineupContext) result.stints = [];
+				return result;
+			};
 		} else if (league.toLowerCase().startsWith('nba')) {
 			const { transformNbaPbp } = await import('../scrapers/nba/pbp/NbaPbpTransformer.mjs');
 			transformFn = (gameId, rawData) => {
@@ -360,7 +409,7 @@ export async function transformStage(league, year, options = {}) {
 					return transformAbaPbp(gameId, rawData);
 				}
 				if (prefix === 'N' || clean.includes('_bnxt_') || compId.includes('bnxt')) {
-					return transformBnxtPbp(gameId, rawData);
+					return transformBnxtPbp(gameId, rawData, canonicalTeamsByGame.get(String(gameId)) || null);
 				}
 				if (prefix === 'F' || clean.includes('_korisliiga_') || compId.includes('korisliiga') || compId.includes('finnish_korsiliiga')) {
 					return transformKorisliigaPbp(gameId, rawData);
@@ -401,15 +450,28 @@ export async function transformStage(league, year, options = {}) {
 				if (catalogGame) {
 					({ unmappedCount: unmappedPbpTeamCount } = normalizePbpTeamIdentities(league, rawData, canonicalTeamsByGame.get(String(gameId)), events));
 				}
+				if (catalogGame?.competition_id === 'bnxt' && events.length && unmappedPbpTeamCount === 0) {
+					const teams = canonicalTeamsByGame.get(String(gameId));
+					const roster = playersByGame.get(String(gameId)) || [];
+					if (teams && roster.length > 0) {
+						const resolved = resolveBnxtPbpIdentities(gameId, events, stints, roster, teams);
+						events = resolved.events;
+						stints = resolved.stints;
+						if (resolved.summary.ambiguous || resolved.summary.unmatched || resolved.summary.quarantinedLineupSides) {
+							console.warn(`⚠️ BNXT identity resolution for ${gameId}: ${JSON.stringify(resolved.summary)}`);
+						}
+					}
+				}
 				if (unmappedPbpTeamCount > 0) {
 					events = [];
 					stints = [];
 					archiveSource = { source: `source_unavailable:unmapped_team_identity:${rawData?.source || 'provider'}:${unmappedPbpTeamCount}` };
 				}
 				if (events.length && catalogGame?.game_state === 'final') {
-					const orderedEvents = [...events].sort((left, right) => left.period - right.period || right.seconds_remaining - left.seconds_remaining || String(left.event_id).localeCompare(String(right.event_id)));
-					const terminal = orderedEvents.at(-1);
-					if (Number(terminal?.home_score) !== Number(catalogGame.home_score) || Number(terminal?.away_score) !== Number(catalogGame.away_score)) {
+					// Each league transformer has already normalized chronological order while
+					// preserving its source sequence for same-clock plays. Re-sorting event IDs
+					// lexically here can reverse numeric provider sequence values (e.g. 9 vs 60).
+					if (!terminalScoreMatchesCatalog(events, catalogGame)) {
 						events = [];
 						stints = [];
 						archiveSource = { source: `source_unavailable:partial_or_score_mismatch:${rawData?.source || 'provider'}` };
@@ -771,7 +833,7 @@ export async function transformStage(league, year, options = {}) {
 						allTeams.push({
 							game_id: gameId, team_id: Number(team.TEAM_ID), team_name: teamName,
 							team_abbreviation: BaseNormalizer.cleanString(team.TEAM_ABBREVIATION || ''),
-							team_city: BaseNormalizer.cleanString(team.TEAM_CITY || ''), min: team.MIN ? String(team.MIN) : null,
+							team_city: BaseNormalizer.cleanString(team.TEAM_CITY || ''), min: normalizeNullableMinutes(team.MIN),
 							fgm: BaseNormalizer.toNullableNumber(team.FGM), fga: BaseNormalizer.toNullableNumber(team.FGA), fg_pct: BaseNormalizer.toNullableNumber(team.FG_PCT),
 							fg3m: BaseNormalizer.toNullableNumber(team.FG3M), fg3a: BaseNormalizer.toNullableNumber(team.FG3A), fg3_pct: BaseNormalizer.toNullableNumber(team.FG3_PCT),
 							ftm: BaseNormalizer.toNullableNumber(team.FTM), fta: BaseNormalizer.toNullableNumber(team.FTA), ft_pct: BaseNormalizer.toNullableNumber(team.FT_PCT),
@@ -799,7 +861,7 @@ export async function transformStage(league, year, options = {}) {
 							team_city: BaseNormalizer.cleanString(player.TEAM_CITY || ''),
 							start_position: BaseNormalizer.cleanString(player.START_POSITION || ''),
 							comment: BaseNormalizer.cleanString(player.COMMENT || ''),
-							min: player.MIN ? String(player.MIN) : null, fgm, fga,
+							min: normalizeNullableMinutes(player.MIN), fgm, fga,
 							fg_pct: BaseNormalizer.toNullableNumber(player.FG_PCT), fg3m, fg3a, fg3_pct: BaseNormalizer.toNullableNumber(player.FG3_PCT),
 							ftm, fta, ft_pct: BaseNormalizer.toNullableNumber(player.FT_PCT), oreb, dreb,
 							reb: BaseNormalizer.toNullableNumber(player.REB), ast, stl, blk, tov, pf, pts,
@@ -1835,7 +1897,7 @@ export async function transformStage(league, year, options = {}) {
 							team_city: teamCity,
 							start_position: p.position ? BaseNormalizer.cleanString(p.position) : '',
 							comment: p.comment ? BaseNormalizer.cleanString(p.comment) : '',
-							min: pStats.minutes ? String(BaseNormalizer.parseMinutesToFloat(pStats.minutes)) : null,
+							min: pStats.minutes ? String(BaseNormalizer.parseMinutesToExactFloat(pStats.minutes)) : null,
 							fgm: pFgm,
 							fga: pFga,
 						fg_pct: BaseNormalizer.toNullableNumber(pStats.fieldGoalsPercentage),

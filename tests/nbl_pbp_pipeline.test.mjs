@@ -319,6 +319,68 @@ test.describe('NBL Play-by-Play Unit Tests', () => {
 		assert.equal(result.events.find(e => e.event_id === 'O2026_reversed-andone_pbp_1_1').player_id, 'scorer');
 	});
 
+	test('transformNblPbp carries a delayed period-start scoreboard correction into the prior period stint', () => {
+		const actions = [
+			{ action_id: 100, period: 3, clock: '10:00', action_type: 'period', sub_type: 'Start', score_1: 48, score_2: 49 },
+			{ action_id: 900, period: 3, clock: '00:00', action_type: 'period', sub_type: 'End', score_1: 70, score_2: 75 },
+			{ action_id: 901, period: 4, clock: '10:00', action_type: 'period', sub_type: 'Start', score_1: 70, score_2: 75 },
+			{ action_id: 9, period: 4, clock: '10:00', action_type: 'possession', score_1: 72, score_2: 79 },
+			{ action_id: 20, period: 4, clock: '09:00', action_type: '2pt', success: true, team: 'home', player: 'h1', score_1: 74, score_2: 79 },
+			{ action_id: 902, period: 4, clock: '00:00', action_type: 'period', sub_type: 'End', score_1: 95, score_2: 97 },
+		];
+		const result = transformNblPbp('O2026_period-correction', { play_by_play: actions }, 'NBL2026');
+		const pointsByPeriod = new Map();
+		for (const stint of result.stints) {
+			const points = pointsByPeriod.get(stint.period) || [0, 0];
+			points[0] += stint.home_pts;
+			points[1] += stint.away_pts;
+			pointsByPeriod.set(stint.period, points);
+		}
+		assert.deepEqual(pointsByPeriod.get(3), [24, 30]);
+		assert.deepEqual(pointsByPeriod.get(4), [23, 18]);
+		assert.ok(result.stints.filter(stint => stint.period === 4).every(stint => stint.home_pts >= 0 && stint.away_pts >= 0));
+		assert.deepEqual([result.events.at(-1).home_score, result.events.at(-1).away_score], [95, 97]);
+	});
+
+	test('NBL stint possession estimate ignores team-level duplicate rebound and turnover records', () => {
+		const actions = [
+			{ action_id: 1, period: 1, clock: '10:00', action_type: 'period', sub_type: 'Start' },
+			{ action_id: 2, period: 1, clock: '09:50', action_type: '2pt', success: true, team: 'home', player: 'h1', score_1: 2, score_2: 0 },
+			{ action_id: 3, period: 1, clock: '09:40', action_type: 'ORB', sub_type: 'Offensive', team: 'home' },
+			{ action_id: 5, period: 1, clock: '09:10', action_type: 'TOV', team: 'away', player: 'a1' },
+			{ action_id: 6, period: 1, clock: '00:00', action_type: 'period', sub_type: 'End' },
+		];
+		const result = transformNblPbp('O2026_team-stat-duplicates', { data: {
+			home_team: { id: 'home' }, away_team: { id: 'away' },
+			player_match_statistics: [
+				...['h1', 'h2', 'h3', 'h4', 'h5'].map((id) => ({ period: '0', starter: true, player: { external_id: id }, team: { external_id: 'home' } })),
+				...['a1', 'a2', 'a3', 'a4', 'a5'].map((id) => ({ period: '0', starter: true, player: { external_id: id }, team: { external_id: 'away' } })),
+			], play_by_play: actions,
+		} }, 'NBL2026');
+
+		assert.equal(result.stints.length, 1);
+		assert.equal(result.stints[0].possessions, 2, 'the team-only ORB must not be counted as a second offensive rebound');
+		const teamTurnoverOnly = transformNblPbp('O2026_team-tov', { play_by_play: [
+			{ action_id: 1, period: 1, clock: '10:00', action_type: 'period', sub_type: 'Start' },
+			{ action_id: 2, period: 1, clock: '09:00', action_type: 'TOV', team: 'away' },
+			{ action_id: 3, period: 1, clock: '00:00', action_type: 'period', sub_type: 'End' },
+		] }, 'NBL2026');
+		assert.equal(teamTurnoverOnly.stints[0].possessions, 0, 'team-only duplicate TOV must not enter player-stat possession inputs');
+	});
+
+	test('transformNblPbp ignores a stale score decrease on a non-scoring action', () => {
+		const result = transformNblPbp('O2026_stale-score', { play_by_play: [
+			{ action_id: 1, period: 1, clock: '10:00', action_type: 'period', sub_type: 'Start', score_1: 0, score_2: 0 },
+			{ action_id: 2, period: 1, clock: '00:00', action_type: '2pt', success: true, team: 'away', player: 'a1', score_1: 0, score_2: 2 },
+			{ action_id: 3, period: 1, clock: '00:00', action_type: '2pt', success: false, team: 'home', player: 'h1', score_1: 0, score_2: 0 },
+			{ action_id: 4, period: 1, clock: '00:00', action_type: 'period', sub_type: 'End', score_1: 0, score_2: 0 },
+			{ action_id: 5, period: 2, clock: '10:00', action_type: 'period', sub_type: 'Start', score_1: 0, score_2: 2 },
+			{ action_id: 6, period: 2, clock: '00:00', action_type: 'period', sub_type: 'End', score_1: 0, score_2: 2 },
+		] }, 'NBL2026');
+		assert.deepEqual([result.events.at(-1).home_score, result.events.at(-1).away_score], [0, 2]);
+		assert.equal(result.stints.filter(stint => stint.period === 1).reduce((total, stint) => total + stint.away_pts, 0), 2);
+	});
+
 	test('transformNblPbp should handle Tier 1 API payload and Tier 2 Webflow payload formats', () => {
 		const t1Result = transformNblPbp('O2024_10002', mockTier1ApiPayload);
 		assert.equal(t1Result.events.length, 2);

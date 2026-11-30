@@ -365,10 +365,15 @@ function buildStintsFromEvents(gameId, events, competitionId = null, payloadHome
 			const isTurnover = typeStr.includes('turnover') || typeStr === '5' || typeStr.includes('tov');
 			const isSub = typeStr.includes('sub') || typeStr === '8';
 
-			if (isFieldGoal) stintFga++;
-			else if (isFreeThrow) stintFta++;
-			else if (isRebound && String(evt.sub_type || '').toLowerCase().includes('off')) stintOreb++;
-			else if (isTurnover) stintTov++;
+			// Team-level events can duplicate player box-score components (notably team ORBs
+			// and team turnovers). Match the player-stat possession inputs by counting only
+			// events with a resolved player actor; the source event itself remains preserved.
+			if (evt.player_id) {
+				if (isFieldGoal) stintFga++;
+				else if (isFreeThrow) stintFta++;
+				else if (isRebound && String(evt.sub_type || '').toLowerCase().includes('off')) stintOreb++;
+				else if (isTurnover) stintTov++;
+			}
 
 			// Substitutions recorded at the same clock happen together during a dead ball, so
 			// they must be applied as one batch: emit the stint boundary before the first sub of
@@ -453,6 +458,52 @@ function buildStintsFromEvents(gameId, events, competitionId = null, payloadHome
 }
 
 /**
+ * Reassigns a non-scoring scoreboard correction published at a new period's full clock to
+ * the preceding period's closing score, while keeping the source event stream untouched.
+ * @param {Object[]} events - Chronologically transformed source events.
+ * @returns {Object[]} Cloned events with stint-only boundary score normalization applied.
+ */
+function normalizePeriodStartScoreCorrectionsForStints(events) {
+	const normalized = events.map(event => ({ ...event }));
+	const periods = [...new Set(normalized.map(event => Number(event.period)))].sort((a, b) => a - b);
+	for (const period of periods) {
+		if (period <= 1) continue;
+		const startSeconds = period <= 4 ? 600 : 300;
+		const startEvents = normalized.filter(event => Number(event.period) === period
+			&& Number(event.seconds_remaining) === startSeconds);
+		const periodStart = startEvents.find(event => String(event.event_type).toLowerCase() === 'period'
+			&& String(event.sub_type || '').toLowerCase().includes('start'));
+		if (!periodStart) continue;
+		const corrected = { home: Number(periodStart.home_score), away: Number(periodStart.away_score) };
+		if (!Number.isFinite(corrected.home) || !Number.isFinite(corrected.away)) continue;
+		const previousPeriod = period === 11 ? 4 : period - 1;
+		const previousEndEvents = normalized.filter(event => Number(event.period) === previousPeriod
+			&& Number(event.seconds_remaining) === 0);
+		const previousEnd = previousEndEvents.at(-1);
+		if (!previousEnd) continue;
+		const previousHome = Number(previousEnd.home_score), previousAway = Number(previousEnd.away_score);
+		if (!Number.isFinite(previousHome) || !Number.isFinite(previousAway)
+			|| (previousHome === corrected.home && previousAway === corrected.away)) continue;
+		const hasNonScoringCorrectionRow = startEvents.some(event => String(event.event_type).toLowerCase() !== 'period'
+			&& Number(event.is_scoring_play) !== 1
+			&& Number(event.home_score) === corrected.home && Number(event.away_score) === corrected.away);
+		if (!hasNonScoringCorrectionRow) continue;
+
+		// The first non-scoring rows of a new period can publish a corrected cumulative score
+		// after the preceding period has already closed. Apply that score to both boundaries so
+		// the correction is included in the prior period and is not attributed to a zero-time
+		// lineup in the new period.
+		previousEnd.home_score = corrected.home;
+		previousEnd.away_score = corrected.away;
+		for (const event of startEvents) {
+			event.home_score = corrected.home;
+			event.away_score = corrected.away;
+		}
+	}
+	return normalized;
+}
+
+/**
  * @description Main transformer for NBL play-by-play raw JSON data.
  * Supports payloads from Rosetta Live API, Genius Sports FIBA LiveStats, and Webflow formats.
  * @param {string} gameId
@@ -519,21 +570,23 @@ export function transformNblPbp(gameId, rawJson, competitionId = null) {
 		const secondsRemaining = parseFibaClockToSeconds(clockRaw, period);
 		const gameSecondsRemaining = calculateGameSecondsRemaining(period, secondsRemaining);
 
-		// Handle score extraction across FIBA (s1/s2), Rosetta (score_1/score_2), NBL API (scoreHome/scoreAway), and Webflow/DOM (score string "10 - 8")
-		if (action.score_1 !== undefined && action.score_1 !== null) runningHomeScore = parseInt(action.score_1, 10);
-		else if (action.s1 !== undefined && action.s1 !== null) runningHomeScore = parseInt(action.s1, 10);
-		else if (action.scoreHome !== undefined) runningHomeScore = parseInt(action.scoreHome, 10);
-		else if (action.homeScore !== undefined) runningHomeScore = parseInt(action.homeScore, 10);
+		// Parse cumulative scores without applying them until this row's scoring status is known.
+		let nextHomeScore = runningHomeScore;
+		let nextAwayScore = runningAwayScore;
+		if (action.score_1 !== undefined && action.score_1 !== null) nextHomeScore = parseInt(action.score_1, 10);
+		else if (action.s1 !== undefined && action.s1 !== null) nextHomeScore = parseInt(action.s1, 10);
+		else if (action.scoreHome !== undefined) nextHomeScore = parseInt(action.scoreHome, 10);
+		else if (action.homeScore !== undefined) nextHomeScore = parseInt(action.homeScore, 10);
 
-		if (action.score_2 !== undefined && action.score_2 !== null) runningAwayScore = parseInt(action.score_2, 10);
-		else if (action.s2 !== undefined && action.s2 !== null) runningAwayScore = parseInt(action.s2, 10);
-		else if (action.scoreAway !== undefined) runningAwayScore = parseInt(action.scoreAway, 10);
-		else if (action.awayScore !== undefined) runningAwayScore = parseInt(action.awayScore, 10);
+		if (action.score_2 !== undefined && action.score_2 !== null) nextAwayScore = parseInt(action.score_2, 10);
+		else if (action.s2 !== undefined && action.s2 !== null) nextAwayScore = parseInt(action.s2, 10);
+		else if (action.scoreAway !== undefined) nextAwayScore = parseInt(action.scoreAway, 10);
+		else if (action.awayScore !== undefined) nextAwayScore = parseInt(action.awayScore, 10);
 
 		if ((action.scoreHome === undefined && action.s1 === undefined && action.score_1 === undefined) && typeof action.score === 'string' && action.score.includes('-')) {
 			const parts = action.score.split('-').map(s => parseInt(s.trim(), 10));
-			if (!isNaN(parts[0])) runningHomeScore = parts[0];
-			if (!isNaN(parts[1])) runningAwayScore = parts[1];
+			if (Number.isFinite(parts[0])) nextHomeScore = parts[0];
+			if (Number.isFinite(parts[1])) nextAwayScore = parts[1];
 		}
 
 		const isSuccess = action.success === true || action.success === 1 || action.scoring === 1;
@@ -542,6 +595,16 @@ export function transformNblPbp(gameId, rawJson, competitionId = null) {
 
 		const normalizedType = normalizeNblAction(textDesc, eventTypeRaw, isSuccess);
 		const isScoring = isSuccess || action.isFieldGoal === 1 || action.isScoringPlay === 1 || ['2FGM', '3FGM', 'FTM'].includes(normalizedType);
+		// NBL payloads can attach an older cumulative scoreboard to a later miss/administrative
+		// row at the same clock. Such a row is not evidence that previously recorded points
+		// were rescinded; keep the last known score unless a scoring action or explicit correction
+		// row supplies the update. Score decreases on scoring actions remain visible for audit.
+		if (!isScoring) {
+			if (Number.isFinite(nextHomeScore)) nextHomeScore = Math.max(runningHomeScore, nextHomeScore);
+			if (Number.isFinite(nextAwayScore)) nextAwayScore = Math.max(runningAwayScore, nextAwayScore);
+		}
+		if (Number.isFinite(nextHomeScore)) runningHomeScore = nextHomeScore;
+		if (Number.isFinite(nextAwayScore)) runningAwayScore = nextAwayScore;
 
 		// Rosetta embeds full objects on `team`/`player`; extract their scalar IDs so events
 		// never store "[object Object]". Unattributed makes recover the scorer via and-one.
@@ -562,6 +625,7 @@ export function transformNblPbp(gameId, rawJson, competitionId = null) {
 
 		events.push({
 			event_id: `${gameId}_pbp_${actionNum}_${i}`,
+			source_action_id: action.action_id ?? action.actionNumber ?? action.actionId ?? action.eventNum ?? null,
 			game_id: String(gameId),
 			competition_id: compId ? String(compId) : null,
 			period,
@@ -586,7 +650,8 @@ export function transformNblPbp(gameId, rawJson, competitionId = null) {
 	// Rosetta boxscores identify the true starting five; seeding lineups with them prevents
 	// early bench scorers from displacing starters and inflating lineups past five players.
 	const startingLineups = extractStartingLineups(rawJson, payloadHomeTeamId, payloadAwayTeamId);
-	const stints = buildStintsFromEvents(gameId, events, compId, payloadHomeTeamId, payloadAwayTeamId, startingLineups);
+	const stintEvents = normalizePeriodStartScoreCorrectionsForStints(events);
+	const stints = buildStintsFromEvents(gameId, stintEvents, compId, payloadHomeTeamId, payloadAwayTeamId, startingLineups);
 
 	return { events, stints };
 }

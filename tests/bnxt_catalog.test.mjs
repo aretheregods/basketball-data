@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { transformEurope } from '../src/scrapers/europe/europe_transform.mjs';
+import { initDatabase, loadStage } from '../src/stages/3-load.mjs';
 
 const statLine = {
 	min: '20:00', pts: 10, fgm: 4, fga: 8, fg3m: 1, fg3a: 3, ftm: 1, fta: 2,
@@ -89,6 +90,37 @@ test('BNXT box-score result replaces a completed portal fixture placeholder scor
 		assert.equal(result.europe_games[0].home_score, 84);
 		assert.equal(result.europe_games[0].away_score, 89);
 		assert.deepEqual(result.teams.filter(row => row.game_id === 'N2027_11395').map(row => row.pts).sort((a, b) => a - b), [84, 89]);
+	} finally {
+		await fs.rm(root, { recursive: true, force: true });
+	}
+});
+
+test('BNXT box-score-only history keeps lifecycle unknown instead of inventing scheduled state', async () => {
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), 'bnxt-unknown-state-'));
+	try {
+		const rawDir = path.join(root, 'raw');
+		await fs.mkdir(rawDir, { recursive: true });
+		await fs.writeFile(path.join(rawDir, 'N2026_11185.json'), JSON.stringify({
+			gameId: 'N2026_11185', competitionId: 'bnxt', seasonId: '2026', gameDate: '2026-04-28',
+			homeTeam: { teamId: 'ANT', teamName: 'Antwerp Giants', score: 99, players: [{ playerId: 'A1', playerName: 'Home Player', statistics: statLine }] },
+			awayTeam: { teamId: 'SPI', teamName: 'Spirou Basket', score: 65, players: [{ playerId: 'S1', playerName: 'Away Player', statistics: statLine }] },
+		}));
+
+		const result = await transformEurope(rawDir, '2026', { competitions: ['bnxt'] });
+		assert.equal(result.europe_games.length, 1);
+		assert.equal(result.europe_games[0].game_state, 'unknown');
+		assert.equal(result.europe_games[0].home_score, 99);
+		assert.equal(result.europe_games[0].away_score, 65);
+
+		const databaseDirectory = path.join(root, 'sql');
+		await loadStage('europe', '2026', result, { databaseDirectory });
+		const db = await initDatabase('europe', 'bnxt', databaseDirectory);
+		try {
+			const loaded = db.prepare('SELECT game_state FROM games WHERE id = ?').get('N2026_11185');
+			assert.equal(loaded.game_state, 'unknown');
+		} finally {
+			db.close();
+		}
 	} finally {
 		await fs.rm(root, { recursive: true, force: true });
 	}

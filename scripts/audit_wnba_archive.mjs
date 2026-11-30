@@ -1,15 +1,15 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-const season = String(process.argv[2] || '');
-if (!/^\d{4}$/.test(season)) throw new Error('Usage: node scripts/audit_wnba_archive.mjs <season-year>');
+const [season = '', catalogPathArg, pbpPathArg] = process.argv.slice(2);
+if (!/^\d{4}$/.test(season)) throw new Error('Usage: node scripts/audit_wnba_archive.mjs <season-year> [transformed-catalog.json] [transformed-pbp.json]');
 
 const rawRoot = path.resolve('data/raw/wnba');
 const schedulePath = path.join(rawRoot, `schedule_${season}.json`);
 const boxRoot = path.join(rawRoot, season);
 const pbpRoot = path.join(rawRoot, 'pbp', season);
-const transformedRoot = path.resolve('data/transformed/wnba', season);
-const pbpTransformedPath = path.join(path.resolve('data/transformed/wnba/pbp/all', season), 'transformed.json');
+const transformedCatalogPath = path.resolve(catalogPathArg || path.join('data/transformed/wnba', season, 'transformed.json'));
+const pbpTransformedPath = path.resolve(pbpPathArg || path.join('data/transformed/wnba/pbp/all', season, 'transformed.json'));
 const schedulePayload = JSON.parse(await fs.readFile(schedulePath, 'utf8'));
 const scheduleGames = Array.isArray(schedulePayload?.leagueSchedule?.gameDates)
 	? schedulePayload.leagueSchedule.gameDates.flatMap((date) => date?.games || [])
@@ -37,7 +37,7 @@ async function readJsonFiles(directory, idOf) {
 
 const rawBoxscores = await readJsonFiles(boxRoot, (value) => value.parameters?.GameID || value.gameId);
 const rawPbp = await readJsonFiles(pbpRoot, (value) => value.gameId || value.game?.gameId);
-const transformed = JSON.parse(await fs.readFile(path.join(transformedRoot, 'transformed.json'), 'utf8'));
+const transformed = JSON.parse(await fs.readFile(transformedCatalogPath, 'utf8'));
 const transformedPbp = JSON.parse(await fs.readFile(pbpTransformedPath, 'utf8'));
 const transformedGames = new Map((transformed.games || []).map((game) => [String(game.id), game]));
 const teamRows = new Map();
@@ -52,6 +52,88 @@ for (const event of transformedPbp.events || []) {
 	const list = eventsByGame.get(id) || [];
 	list.push(event);
 	eventsByGame.set(id, list);
+}
+const stintsByGame = new Map();
+for (const stint of transformedPbp.stints || []) {
+	const id = String(stint.game_id);
+	const list = stintsByGame.get(id) || [];
+	list.push(stint);
+	stintsByGame.set(id, list);
+}
+const rosterIdsByGameTeam = new Map();
+for (const player of transformed.players || []) {
+	const key = `${player.game_id}:${player.team_id}`;
+	rosterIdsByGameTeam.set(key, [...(rosterIdsByGameTeam.get(key) || []), String(player.player_id)]);
+}
+const lineupAudit = {
+	stintsChecked: 0, exactFiveRosterResolved: 0, emptyQuarantined: 0,
+	invalidNonempty: 0, gamesWithStints: stintsByGame.size, gamesWithQuarantinedStints: [],
+	positiveDurationStints: 0, positiveDurationExactFive: 0, positiveDurationQuarantined: 0,
+	playerActorEvents: 0, playerActorIds: 0, rosterMatchedPlayerActorIds: 0,
+	teamIdsInPlayerField: 0, unmatchedPlayerActorIds: 0,
+};
+for (const [id, stints] of stintsByGame) {
+	const game = transformedGames.get(id);
+	let quarantinedInGame = false;
+	for (const stint of stints) {
+		lineupAudit.stintsChecked++;
+		const positiveDuration = Number(stint.duration_seconds) > 0;
+		if (positiveDuration) lineupAudit.positiveDurationStints++;
+		let homeLineup = [], awayLineup = [];
+		try {
+			homeLineup = JSON.parse(stint.home_lineup_hash || '[]');
+			awayLineup = JSON.parse(stint.away_lineup_hash || '[]');
+		} catch {
+			lineupAudit.invalidNonempty++;
+			quarantinedInGame = true;
+			continue;
+		}
+		if (!homeLineup.length && !awayLineup.length) {
+			lineupAudit.emptyQuarantined++;
+			if (positiveDuration) lineupAudit.positiveDurationQuarantined++;
+			quarantinedInGame = true;
+			continue;
+		}
+		const homeRoster = new Set(rosterIdsByGameTeam.get(`${id}:${game?.home_team_id}`) || []);
+		const awayRoster = new Set(rosterIdsByGameTeam.get(`${id}:${game?.away_team_id}`) || []);
+		const valid = homeLineup.length === 5 && awayLineup.length === 5
+			&& new Set(homeLineup).size === 5 && new Set(awayLineup).size === 5
+			&& homeLineup.every((playerId) => homeRoster.has(String(playerId)))
+			&& awayLineup.every((playerId) => awayRoster.has(String(playerId)));
+		if (valid) {
+			lineupAudit.exactFiveRosterResolved++;
+			if (positiveDuration) lineupAudit.positiveDurationExactFive++;
+		}
+		else {
+			lineupAudit.invalidNonempty++;
+			if (positiveDuration) lineupAudit.positiveDurationQuarantined++;
+			quarantinedInGame = true;
+		}
+	}
+	if (quarantinedInGame) lineupAudit.gamesWithQuarantinedStints.push(id);
+}
+lineupAudit.exactFiveRosterResolvedRate = lineupAudit.stintsChecked
+	? Number((lineupAudit.exactFiveRosterResolved / lineupAudit.stintsChecked).toFixed(6)) : null;
+lineupAudit.positiveDurationExactFiveRate = lineupAudit.positiveDurationStints
+	? Number((lineupAudit.positiveDurationExactFive / lineupAudit.positiveDurationStints).toFixed(6)) : null;
+lineupAudit.zeroSentinelIdentityEvents = (transformedPbp.events || []).filter((event) =>
+	[event.team_id, event.player_id, event.secondary_player_id].some((value) => String(value ?? '') === '0'),
+).length;
+for (const event of transformedPbp.events || []) {
+	if (![1, 2, 3, 4, 5, 6, 7, 10, 11].includes(Number(event.event_type))) continue;
+	lineupAudit.playerActorEvents++;
+	if (!event.player_id) continue;
+	lineupAudit.playerActorIds++;
+	const id = String(event.game_id);
+	const game = transformedGames.get(id);
+	const playerId = String(event.player_id);
+	if ([game?.home_team_id, game?.away_team_id].some((teamId) => String(teamId) === playerId)) {
+		lineupAudit.teamIdsInPlayerField++;
+	} else if ([...(rosterIdsByGameTeam.get(`${id}:${game?.home_team_id}`) || []), ...(rosterIdsByGameTeam.get(`${id}:${game?.away_team_id}`) || [])].includes(playerId)) {
+		lineupAudit.rosterMatchedPlayerActorIds++;
+	} else {
+		lineupAudit.unmatchedPlayerActorIds++;
+	}
 }
 
 const missingRawBoxscore = [];
@@ -142,6 +224,8 @@ for (const [id, official] of officialById) {
 
 const result = {
 	season,
+	transformedCatalogPath,
+	transformedPbpPath: pbpTransformedPath,
 	scheduleGames: officialById.size,
 	finalGames: finals.length,
 	duplicateScheduleIds,
@@ -163,12 +247,14 @@ const result = {
 	missingTransformedCatalog,
 	identityProblems: [...new Set(identityProblems)],
 	statLineage,
+	lineupAudit,
 };
 console.log(JSON.stringify(result, null, 2));
 
 if (duplicateScheduleIds.length || boxscoreScoreMismatches.length || pbpScoreMismatches.length ||
 	missingRawBoxscore.length || missingRawPbp.length || missingTransformedCatalog.length || result.identityProblems.length ||
 	statLineage.missingTransformedPlayers || Object.keys(statLineage.playerValueMismatches).length ||
-	Object.keys(statLineage.teamValueMismatches).length || Object.keys(statLineage.missingBecameValue).length) {
+	Object.keys(statLineage.teamValueMismatches).length || Object.keys(statLineage.missingBecameValue).length ||
+	lineupAudit.invalidNonempty || lineupAudit.zeroSentinelIdentityEvents || lineupAudit.teamIdsInPlayerField) {
 	process.exitCode = 1;
 }
