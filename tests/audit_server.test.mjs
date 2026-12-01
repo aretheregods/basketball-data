@@ -1,22 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs/promises';
+import os from 'os';
 import path from 'path';
-import { fileURLToPath } from 'url';
+import { EventEmitter } from 'events';
 import { startServer } from '../src/audit/server.mjs';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const PROJECT_ROOT = path.resolve(__dirname, '../');
 
 test.describe('Audit Server API - /api/unplayed/delete Integration Tests', () => {
 	let server;
 	let port;
 	const league = 'audit_server_test';
 	const season = '2026';
-	const rawDir = path.resolve(PROJECT_ROOT, 'data/raw', league, season);
+	let testRoot;
+	let rawDir;
+	let spawnCalls;
 
 	test.before(async () => {
+		testRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'basketball-data-audit-server-'));
+		rawDir = path.resolve(testRoot, 'data/raw', league, season);
+		spawnCalls = [];
 		// Clean up and create mock raw unplayed files
 		await fs.mkdir(rawDir, { recursive: true });
 
@@ -52,20 +54,33 @@ test.describe('Audit Server API - /api/unplayed/delete Integration Tests', () =>
 		);
 
 		// Start server
-		server = startServer(0);
-		await new Promise((resolve) => server.once('listening', resolve));
+		server = startServer(0, {
+			projectRoot: testRoot,
+			host: '127.0.0.1',
+			spawnProcess: (...args) => {
+				spawnCalls.push(args);
+				const child = new EventEmitter();
+				child.stdout = new EventEmitter();
+				child.stderr = new EventEmitter();
+				process.nextTick(() => child.emit('close', 0));
+				return child;
+			}
+		});
+		await new Promise((resolve, reject) => {
+			server.once('listening', resolve);
+			server.once('error', reject);
+		});
 		port = server.address().port;
 	});
 
 	test.after(async () => {
 		// Close server
 		if (server) {
+			server.closeAllConnections();
 			await new Promise((resolve) => server.close(resolve));
 		}
 		// Clean up files
-		await fs.rm(path.resolve(PROJECT_ROOT, 'data/raw', league), { recursive: true, force: true });
-		// Also clean up any transformed files generated during rerun
-		await fs.rm(path.resolve(PROJECT_ROOT, 'data/transformed', league), { recursive: true, force: true });
+		if (testRoot) await fs.rm(testRoot, { recursive: true, force: true });
 	});
 
 	test('should delete an individual unplayed game and skip non-matching/non-unplayed games', async () => {
@@ -80,6 +95,8 @@ test.describe('Audit Server API - /api/unplayed/delete Integration Tests', () =>
 		assert.equal(data.success, true);
 		assert.equal(data.deletedCount, 1);
 		assert.deepEqual(data.deletedGames, ['game_1']);
+		assert.equal(spawnCalls.length, 1, 'delete route should trigger one pipeline rerun');
+		assert.equal(spawnCalls[0][2].cwd, testRoot, 'pipeline should use the isolated fixture root');
 
 		// Verify game_1.json is deleted
 		const exists1 = await fs.access(path.join(rawDir, 'game_1.json')).then(() => true).catch(() => false);
@@ -117,7 +134,7 @@ test.describe('Audit Server API - /api/unplayed/delete Integration Tests', () =>
 	});
 
 	test('should filter out test databases containing _test in /api/audit', async () => {
-		const dbDir = path.resolve(PROJECT_ROOT, 'data/SQL');
+		const dbDir = path.resolve(testRoot, 'data/SQL');
 		await fs.mkdir(dbDir, { recursive: true });
 
 		// Create a test database file

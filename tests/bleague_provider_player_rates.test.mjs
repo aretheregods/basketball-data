@@ -3,7 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { auditBLeaguePlayerRates } from '../scripts/audit_bleague_player_box_rate_parity.mjs';
+import { auditBLeaguePlayerRates, getDefaultInputDirectory } from '../scripts/audit_bleague_player_box_rate_parity.mjs';
+
+test('B.League provider rate audit default input resolves inside basketball-data', () => {
+	assert.equal(
+		getDefaultInputDirectory(),
+		path.resolve(import.meta.dirname, '../data/raw/bleague/pbp/2026'),
+	);
+});
 
 function team(name, overrides = {}) {
 	return {

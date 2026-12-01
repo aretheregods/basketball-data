@@ -11,8 +11,6 @@ const __dirname = path.dirname(__filename);
 const PROJECT_ROOT = path.resolve(__dirname, '../../');
 
 const PORT = process.env.PORT || 3000;
-const DB_DIR = path.join(PROJECT_ROOT, 'data/SQL');
-const UNMAPPED_PATH = path.join(PROJECT_ROOT, 'data/unmapped_entities.json');
 
 /**
  * @description Helper to parse JSON request body from an incoming stream.
@@ -38,7 +36,11 @@ function parseJsonBody(req) {
 /**
  * @description Native Node HTTP server for hosting the local health audit dashboard & JSON API.
  */
-export function startServer(port = PORT) {
+export function startServer(port = PORT, options = {}) {
+	const projectRoot = options.projectRoot ?? PROJECT_ROOT;
+	const dbDir = path.join(projectRoot, 'data/SQL');
+	const unmappedPath = path.join(projectRoot, 'data/unmapped_entities.json');
+	const spawnProcess = options.spawnProcess ?? spawn;
 	const server = http.createServer(async (req, res) => {
 		// Security: Restrict CORS to localhost to prevent external malicious websites from hitting local endpoints
 		const origin = req.headers.origin || '';
@@ -64,9 +66,9 @@ export function startServer(port = PORT) {
 			};
 
 			// 1. Scan and audit local SQLite databases
-			if (fs.existsSync(DB_DIR)) {
+			if (fs.existsSync(dbDir)) {
 				try {
-					const files = fs.readdirSync(DB_DIR);
+					const files = fs.readdirSync(dbDir);
 					for (const file of files) {
 						if (file.endsWith('.sqlite')) {
 							if (file.toLowerCase().includes('_test')) {
@@ -75,7 +77,7 @@ export function startServer(port = PORT) {
 							const leagueKey = file.replace('.sqlite', '').toLowerCase();
 							// Ignore the obsolete aggregate file if it remains in a user's local data directory.
 							if (leagueKey === 'europe') continue;
-							const dbPath = path.join(DB_DIR, file);
+							const dbPath = path.join(dbDir, file);
 							try {
 								const engine = new AuditEngine(dbPath);
 								results.databases[leagueKey] = engine.runFullAudit();
@@ -91,9 +93,9 @@ export function startServer(port = PORT) {
 			}
 
 			// 2. Fetch unmapped entities if any exist
-			if (fs.existsSync(UNMAPPED_PATH)) {
+			if (fs.existsSync(unmappedPath)) {
 				try {
-					const content = fs.readFileSync(UNMAPPED_PATH, 'utf8');
+					const content = fs.readFileSync(unmappedPath, 'utf8');
 					results.unmappedEntities = JSON.parse(content);
 				} catch (err) {
 					console.error('❌ Failed to parse unmapped entities file:', err.message);
@@ -113,7 +115,7 @@ export function startServer(port = PORT) {
 					return res.end(JSON.stringify({ error: 'Missing league, alias, or teamId in request body.' }));
 				}
 
-				const configPath = path.join(PROJECT_ROOT, 'config', `${league.toLowerCase()}_team_mappings.json`);
+				const configPath = path.join(projectRoot, 'config', `${league.toLowerCase()}_team_mappings.json`);
 				let mappings = {};
 
 				if (fs.existsSync(configPath)) {
@@ -146,7 +148,7 @@ export function startServer(port = PORT) {
 					return res.end(JSON.stringify({ error: 'Missing league, gameId, teamId, or score in request body.' }));
 				}
 
-				const configPath = path.join(PROJECT_ROOT, 'config', `${league.toLowerCase()}_overrides.json`);
+				const configPath = path.join(projectRoot, 'config', `${league.toLowerCase()}_overrides.json`);
 				let overrides = {};
 
 				if (fs.existsSync(configPath)) {
@@ -209,7 +211,7 @@ export function startServer(port = PORT) {
 					}
 				}
 
-				const child = spawn(process.execPath, args, { cwd: PROJECT_ROOT, env: cleanEnv });
+				const child = spawnProcess(process.execPath, args, { cwd: projectRoot, env: cleanEnv });
 
 				let stdout = '';
 				let stderr = '';
@@ -264,7 +266,7 @@ export function startServer(port = PORT) {
 					return res.end(JSON.stringify({ error: 'Invalid input parameters. Only alphanumeric, hyphen, and underscore characters are allowed.' }));
 				}
 
-				const rawSeasonDir = path.resolve(PROJECT_ROOT, 'data/raw', league.toLowerCase(), String(season));
+				const rawSeasonDir = path.resolve(projectRoot, 'data/raw', league.toLowerCase(), String(season));
 				let deletedCount = 0;
 				const deletedGames = [];
 
@@ -312,7 +314,7 @@ export function startServer(port = PORT) {
 					}
 				}
 
-				const child = spawn(process.execPath, args, { cwd: PROJECT_ROOT, env: cleanEnv });
+				const child = spawnProcess(process.execPath, args, { cwd: projectRoot, env: cleanEnv });
 
 				let stdout = '';
 				let stderr = '';
@@ -393,7 +395,7 @@ export function startServer(port = PORT) {
 		res.end('404 Not Found');
 	});
 
-	server.listen(port, '0.0.0.0', () => {
+	server.listen(port, options.host ?? '0.0.0.0', () => {
 		const address = server.address();
 		const listeningPort = address && typeof address === 'object' ? address.port : port;
 		console.log(`📊 Audit Dashboard live at http://localhost:${listeningPort}`);

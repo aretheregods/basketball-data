@@ -2,8 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_INPUT = path.join(ROOT, 'data/raw/bleague/pbp/2026');
+
+export function getDefaultInputDirectory() {
+	return DEFAULT_INPUT;
+}
 
 function finite(value) {
 	return typeof value === 'number' && Number.isFinite(value);
