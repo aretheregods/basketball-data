@@ -1,8 +1,8 @@
 # basketball-data project status and work register
 
-**Checkpoint:** 2026-11-30  
-**Repository:** standalone `basketball-data` Git repository nested in the application monorepo.  
-**Status:** the repeatable offline ETL-to-local-D1/API foundation is accepted for the application's nine target leagues. Work is now focused on source/transform fidelity and analysis-grade data. Event-level impact readiness is not accepted uniformly; some league-season capabilities remain blocked.  
+**Checkpoint:** 2026-11-30
+**Repository:** standalone `basketball-data` Git repository nested in the application monorepo.
+**Status:** the repeatable offline ETL-to-local-D1/API foundation is accepted for the application's nine target leagues. Work is now focused on source/transform fidelity and analysis-grade data. Event-level impact readiness is not accepted uniformly; some league-season capabilities remain blocked.
 **Next resume point:** finish the descriptive-rate source/denominator audit, then continue the league-specific PBP and possession queue below.
 
 ## 1. Why this repository exists
