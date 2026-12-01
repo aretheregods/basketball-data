@@ -119,7 +119,7 @@ This table is an operational summary, not blanket league acceptance. Detailed, d
 1. After ETL metric inputs pass, publish accepted box-derived historical profiles and role inputs with denominator/coverage metadata.
 2. RAPM requires accepted lineups and possessions. xRAPM further requires validated shot coordinates/context and a frozen model definition. If the required source cannot be obtained after official and fallback audits, disapprove only that capability and season; retain useful box-score features.
 3. Predictive model fitting, chronological backtests, IBAMS rule ablations, Cloudflare analysis/API contracts, web/mobile implementation, authentication/paid access, and production deployment are application-level work, not new ETL responsibilities.
-4. Revisit each non-NBA live ingestion independently when real fixtures are available. B.League is scheduled first around Dec 1, other active non-NBA leagues around Dec 3–4, and WNBA at season restart. Do not run scheduled live jobs before that league's gate passes.
+4. Revisit each non-NBA live ingestion independently when real fixtures are available. B.League is on the FIBA break and resumes Dec 4, so it falls in the same Dec 3–4 window as other active non-NBA leagues; WNBA resumes at season restart. Do not run scheduled live jobs before that league's gate passes.
 
 ## 7. Execution rules for future updates
 
