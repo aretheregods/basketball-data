@@ -190,6 +190,8 @@ export async function transformBLeague(rawDir, year, options = {}) {
 					plus_minus: pts === null || otherScore === null ? null : pts - otherScore,
 					ts_pct: BaseNormalizer.calculateTSPct(pts, fga, fta),
 					efg_pct: BaseNormalizer.calculateEFGPct(fgm, fg3m, fga),
+					// Preserve provider measurements with provenance; don't mix them with player-summed box stats.
+					provider_metrics: teamObj.providerMetrics ? JSON.stringify(teamObj.providerMetrics) : null,
 					season: String(year),
 					league: 'bleague',
 					synced: 0

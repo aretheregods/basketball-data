@@ -13,6 +13,18 @@
         "teamId": { "type": "string" },
         "teamName": { "type": "string" },
         "score": { "type": "integer" },
+        "providerMetrics": {
+          "type": ["object", "null"],
+          "properties": {
+            "source": { "type": "string" },
+            "possScope": { "type": "string" },
+            "poss": { "type": ["number", "null"] },
+            "offRtg": { "type": ["number", "null"] },
+            "defRtg": { "type": ["number", "null"] },
+            "netRtg": { "type": ["number", "null"] }
+          },
+          "required": ["source", "possScope", "poss", "offRtg", "defRtg", "netRtg"]
+        },
         "players": {
           "type": "array",
           "items": {
@@ -56,6 +68,18 @@
         "teamId": { "type": "string" },
         "teamName": { "type": "string" },
         "score": { "type": "integer" },
+        "providerMetrics": {
+          "type": ["object", "null"],
+          "properties": {
+            "source": { "type": "string" },
+            "possScope": { "type": "string" },
+            "poss": { "type": ["number", "null"] },
+            "offRtg": { "type": ["number", "null"] },
+            "defRtg": { "type": ["number", "null"] },
+            "netRtg": { "type": ["number", "null"] }
+          },
+          "required": ["source", "possScope", "poss", "offRtg", "defRtg", "netRtg"]
+        },
         "players": {
           "type": "array",
           "items": {

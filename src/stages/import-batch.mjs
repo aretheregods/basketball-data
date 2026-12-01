@@ -13,7 +13,8 @@ export function buildImportBatch(input) {
 	if (!Number.isInteger(maxRows) || maxRows < 1) throw new Error('maxRows must be a positive integer');
 	if (!Number.isInteger(maxBytes) || maxBytes < 256) throw new Error('maxBytes must be at least 256');
 	const groups = Object.fromEntries(RECORD_TYPES.map((type) => [type, (input.groups[type] ?? []).map((row) =>
-		Object.fromEntries(Object.entries(row).filter(([key]) => key !== 'synced')))]));
+		Object.fromEntries(Object.entries(row).filter(([key, value]) => key !== 'synced'
+			&& !(type === 'team_game_stats' && key === 'provider_metrics' && (value === null || value === undefined || value === '')))))]));
 	for (const [type, rows] of Object.entries(groups)) {
 		if (!Array.isArray(rows) || rows.some((row) => !row || typeof row !== 'object' || Array.isArray(row))) {
 			throw new Error(`${type} rows must be objects`);

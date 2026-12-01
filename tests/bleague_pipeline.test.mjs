@@ -109,7 +109,8 @@ function buildGamePayload() {
 		{
 			Code: 550, PeriodCategory: 18, ScheduleKey: 506601, Category: 3,
 			TeamID: '2488', TeamNameE: 'NAGASAKI VELCA',
-			PlayerID: '', PlayerNameE: '', PlayTime: '200:00', Point: 86
+			PlayerID: '', PlayerNameE: '', PlayTime: '200:00', Point: 86,
+			POSS: 72.5, OFFRTG: 118.6, DEFRTG: 95.2, NETRTG: 23.4
 		}
 	];
 
@@ -156,7 +157,8 @@ function buildGamePayload() {
 		{
 			Code: 553, PeriodCategory: 18, ScheduleKey: 506601, Category: 3,
 			TeamID: '2479', TeamNameE: 'SEAHORSES MIKAWA',
-			PlayerID: '', PlayerNameE: '', PlayTime: '200:00', Point: 69
+			PlayerID: '', PlayerNameE: '', PlayTime: '200:00', Point: 69,
+			POSS: 72.5, OFFRTG: 95.2, DEFRTG: 118.6, NETRTG: -23.4
 		}
 	];
 
@@ -473,6 +475,14 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 		assert.equal(boxscore.homeTeam.teamId, 'NAGA');
 		assert.equal(boxscore.homeTeam.teamName, 'NAGASAKI VELCA');
 		assert.equal(boxscore.homeTeam.score, 86);
+		assert.deepEqual(boxscore.homeTeam.providerMetrics, {
+			source: 'bleague_official_boxscore',
+			possScope: 'shared_game_estimate',
+			poss: 72.5,
+			offRtg: 118.6,
+			defRtg: 95.2,
+			netRtg: 23.4
+		});
 		assert.equal(boxscore.awayTeam.teamId, 'MIKA');
 		assert.equal(boxscore.awayTeam.teamName, 'SEAHORSES MIKAWA');
 		assert.equal(boxscore.awayTeam.score, 69);
@@ -659,6 +669,7 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 		const rawDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bleague-transform-schedule-'));
 		try {
 			const finalGame = await new BLeagueScraper().request('BLEAGUE2024_20001');
+			finalGame.homeTeam.providerMetrics = { source: 'bleague_official_boxscore', possScope: 'shared_game_estimate', poss: 72.5, offRtg: 118.6, defRtg: 95.2, netRtg: 23.4 };
 			await fs.writeFile(path.join(rawDir, `${finalGame.gameId}.json`), JSON.stringify(finalGame));
 			const transformed = await transformBLeague(rawDir, '2024', { schedule: { data: [
 				{ scheduleKey: '20001', gameDate: finalGame.gameDate, homeTeamName: '長崎', awayTeamName: '三河', isFinal: true },
@@ -668,6 +679,9 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 			const completed = transformed.games.find(game => game.id === 'BLEAGUE2024_20001');
 			assert.equal(completed.game_state, 'final');
 			assert.equal(completed.home_score, 86);
+			const providerMetricsRow = transformed.teams.find(row => row.team_id === 'nagasaki-velca');
+			assert.ok(providerMetricsRow);
+			assert.deepEqual(JSON.parse(providerMetricsRow.provider_metrics), finalGame.homeTeam.providerMetrics);
 			assert.equal(transformed.catalog_teams.find(team => team.id === 'nagasaki-velca').canonical_name, 'NAGASAKI VELCA');
 			assert.ok(transformed.team_aliases.some(alias => alias.alias === '長崎' && alias.team_id === 'nagasaki-velca'));
 			const scheduled = transformed.games.find(game => game.id === 'BLEAGUE2024_900099');
@@ -701,6 +715,7 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 		assert.equal(transformed.catalog_teams.length, 4);
 		assert.equal(transformed.games.length, 2);
 		assert.equal(transformed.games[0].competition_id, 'bleague');
+		const providerMetricFixture = { source: 'bleague_official_boxscore', possScope: 'shared_game_estimate', poss: 72.5, offRtg: 118.6, defRtg: 95.2, netRtg: 23.4 };
 
 		const okada = transformed.players.find(p => p.game_id === 'BLEAGUE2024_20001' && p.player_id === '50001');
 		assert.ok(okada);
@@ -777,6 +792,9 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 			const teamStats = db.prepare('SELECT * FROM team_game_stats WHERE league = ? AND season = ?').all('bleague', year);
 			assert.equal(teamStats.length, 4);
 			assert.ok(teamStats.some(t => t.team_id === 'nagasaki-velca' && t.pts === 86));
+			const persistedProviderMetrics = teamStats.find(t => t.game_id === 'BLEAGUE2024_20001' && t.team_id === 'nagasaki-velca');
+			assert.ok(persistedProviderMetrics);
+			assert.deepEqual(JSON.parse(persistedProviderMetrics.provider_metrics), providerMetricFixture);
 			assert.ok(teamStats.some(t => t.team_id === 'seahorses-mikawa' && t.pts === 69));
 			assert.ok(teamStats.some(t => t.team_id === 'sendai-89ers' && t.pts === 78));
 			assert.ok(teamStats.some(t => t.team_id === 'yokohama-b-corsairs' && t.pts === 85));

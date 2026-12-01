@@ -38,7 +38,8 @@ function generateInsertStatements(tableName, rows) {
 	const sqlLines = [];
 	for (const row of rows) {
 		// Filter out 'synced' column for production DB sync
-		const cols = Object.keys(row).filter(k => k !== 'synced');
+		// Provider-specific JSON belongs in immutable stat observations, not the fixed D1 projection schema.
+		const cols = Object.keys(row).filter(k => k !== 'synced' && !(tableName === 'team_game_stats' && k === 'provider_metrics'));
 		const vals = cols.map(c => escapeSqlValue(row[c]));
 		sqlLines.push(`INSERT OR REPLACE INTO ${tableName} (${cols.join(', ')}) VALUES (${vals.join(', ')});`);
 	}

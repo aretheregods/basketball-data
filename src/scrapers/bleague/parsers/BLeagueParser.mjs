@@ -37,6 +37,36 @@ function toNumber(value) {
 }
 
 /**
+ * @description Preserves missing provider fields as null rather than treating them as zero.
+ * @param {any} value - Raw provider value
+ * @returns {number|null} Finite numeric value or null
+ */
+function toNullableNumber(value) {
+	if (value === null || value === undefined || String(value).trim() === '') return null;
+	const parsed = Number(value);
+	return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * @description Reads the official full-game team summary row. It is kept separate from player
+ * rows because these provider estimates cannot be attributed to individual player stints.
+ * @param {Object[]} rows - Raw boxscore rows for a team
+ * @returns {Object|null} Provider-reported summary metrics or null when absent
+ */
+function parseProviderTeamMetrics(rows) {
+	const summary = rows.find(row => toNumber(row.Category) === 3 && toNumber(row.PeriodCategory) === FULL_GAME_PERIOD);
+	if (!summary) return null;
+	return {
+		source: 'bleague_official_boxscore',
+		possScope: 'shared_game_estimate',
+		poss: toNullableNumber(summary.POSS),
+		offRtg: toNullableNumber(summary.OFFRTG),
+		defRtg: toNullableNumber(summary.DEFRTG),
+		netRtg: toNullableNumber(summary.NETRTG)
+	};
+}
+
+/**
  * @description Converts a `/Date(<epochMs><±HHMM>)/` string into a `YYYY-MM-DD` date in the
  * embedded league timezone (JST for B.League).
  * @param {any} gameDateTime - Raw `Game.GameDateTime` value
@@ -208,12 +238,14 @@ export function parseBLeaguePayload(payload, gameId, season) {
 			teamId: String(game.HomeTeamShortNameE || game.HomeTeamID || '').trim(),
 			teamName: String(game.HomeTeamNameE || game.HomeTeamNameJ || '').trim(),
 			score: homeScore,
+			providerMetrics: parseProviderTeamMetrics(payload.HomeBoxscores || []),
 			players: homePlayers
 		},
 		awayTeam: {
 			teamId: String(game.AwayTeamShortNameE || game.AwayTeamID || '').trim(),
 			teamName: String(game.AwayTeamNameE || game.AwayTeamNameJ || '').trim(),
 			score: awayScore,
+			providerMetrics: parseProviderTeamMetrics(payload.AwayBoxscores || []),
 			players: awayPlayers
 		}
 	};

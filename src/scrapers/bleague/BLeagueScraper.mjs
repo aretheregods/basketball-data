@@ -337,6 +337,7 @@ export class BLeagueScraper extends HTTPClient {
 					teamId: 'NAGA',
 					teamName: 'NAGASAKI VELCA',
 					score: 86,
+					providerMetrics: { source: 'bleague_official_boxscore', possScope: 'shared_game_estimate', poss: 72.5, offRtg: 118.6, defRtg: 95.2, netRtg: 23.4 },
 					players: [
 						{
 							playerId: '50001',
@@ -376,6 +377,7 @@ export class BLeagueScraper extends HTTPClient {
 					teamId: 'MIKA',
 					teamName: 'SEAHORSES MIKAWA',
 					score: 69,
+					providerMetrics: { source: 'bleague_official_boxscore', possScope: 'shared_game_estimate', poss: 72.5, offRtg: 95.2, defRtg: 118.6, netRtg: -23.4 },
 					players: [
 						{
 							playerId: '50005',

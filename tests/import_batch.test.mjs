@@ -73,6 +73,37 @@ test('rejects duplicate stable ETL row identities before writing chunks', () => 
 	}), /Duplicate stable row key/);
 });
 
+test('preserves provider-specific team metrics in the immutable import record', () => {
+	const providerMetrics = {
+		source: 'bleague_official_boxscore',
+		possScope: 'shared_game_estimate',
+		poss: 72.5,
+		offRtg: 118.6,
+		defRtg: 95.2,
+		netRtg: 23.4,
+	};
+	const batch = buildImportBatch({
+		...input,
+		leagueId: 'bleague',
+		groups: { team_game_stats: [{ game_id: 'BLEAGUE2026_1', team_id: 'nagasaki-velca', provider_metrics: JSON.stringify(providerMetrics) }] },
+	});
+	const statChunk = batch.chunks.find((file) => file.file.includes('team_game_stats'));
+	assert.ok(statChunk);
+	const record = JSON.parse(statChunk.content).rows[0].record;
+	assert.deepEqual(JSON.parse(record.provider_metrics), providerMetrics);
+});
+
+test('omits unavailable provider metrics from team-stat import rows', () => {
+	const batch = buildImportBatch({
+		...input,
+		groups: { team_game_stats: [{ game_id: '0022600055', team_id: '1610612755', pts: 100, provider_metrics: null }] },
+	});
+	const statChunk = batch.chunks.find((file) => file.file.includes('team_game_stats'));
+	assert.ok(statChunk);
+	const record = JSON.parse(statChunk.content).rows[0].record;
+	assert.equal(Object.hasOwn(record, 'provider_metrics'), false);
+});
+
 test('splits a chunk when its byte limit is reached without misclassifying the next row as a duplicate', () => {
 	const groups = { teams: input.groups.teams.slice(0, 2).map((team, index) => ({ ...team, note: `${index}-${'x'.repeat(120)}` })) };
 	const oneRowBatch = buildImportBatch({ ...input, groups, maxRows: 1 });

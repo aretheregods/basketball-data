@@ -71,6 +71,7 @@ export function up(db) {
 			plus_minus REAL,
 			ts_pct REAL,
 			efg_pct REAL,
+			provider_metrics TEXT,
 			season TEXT,
 			league TEXT,
 			synced INTEGER DEFAULT 0,
