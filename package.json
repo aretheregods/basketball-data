@@ -6,6 +6,7 @@
 	"scripts": {
 		"test": "node --test --test-concurrency=1",
 		"audit:player-features": "node scripts/audit_player_feature_readiness.mjs",
+		"audit:bleague-provider-player-rates": "node scripts/audit_bleague_player_box_rate_parity.mjs",
 		"audit:analysis-metric-inputs": "node scripts/audit_analysis_metric_inputs.mjs",
 		"audit:nba-scratch-rebuild": "node scripts/rebuild_nba_scratch.mjs",
 		"audit:europe-scratch-rebuild": "node scripts/rebuild_europe_scratch.mjs",
