@@ -6,6 +6,8 @@ This project implements a modular, high-performance ETL pipeline to scrape, clea
 
 ## Supported Leagues & Competitions
 
+The scraper list below describes ETL runner coverage, not product inclusion or analysis acceptance. The application currently targets NBA, WNBA, EuroLeague, EuroCup, BNXT, Korisliiga, B.League, CBA, and NBL. A league appearing below may still be outside the application scope or blocked for particular metrics. Likewise, “includes PBP” means a provider adapter exists; actual detailed-feed coverage varies by league, season, and game, and period-score summaries are not event-level PBP. See [`docs/project-status.md`](docs/project-status.md) before treating any source as analysis-ready.
+
 The ETL pipeline supports box scores, play-by-play (PBP) events, and advanced statistical computations across **11 global league categories**:
 
 1. **NBA (`nba`)**: North American Men's Professional Basketball (includes Play-by-Play and 5-on-5 stint tracking).
