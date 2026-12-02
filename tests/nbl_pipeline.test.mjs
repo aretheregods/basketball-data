@@ -188,6 +188,35 @@ test.describe('Oceania NBL Scraper & Pipeline Integration', () => {
 		}
 	});
 
+	test('NBL transform includes finals fixtures but drops practice and test season types', async () => {
+		const fixtureLeague = 'nbl_test_finals_catalog';
+		const fixtureYear = '2026';
+		const rawDir = path.resolve('data/raw', fixtureLeague, fixtureYear);
+		const outputDirectory = path.resolve('data/transformed_test_nbl_finals_catalog');
+		await fs.rm(path.join(outputDirectory, fixtureLeague), { recursive: true, force: true });
+		await fs.mkdir(rawDir, { recursive: true });
+		const team = (name, code) => ({ id: `schedule-${code}`, team_code: code, name });
+		const schedule = { data: [
+			{ id: 'fixture-final', match_type: 'final', match_status: 'complete', start_time_datetime: '2026-03-05T08:30:00', home_score: '96', away_score: '88', home_team: team('Melbourne United', 'MEL'), away_team: team('Sydney Kings', 'SYD'), season: { name: 'NBL27 Finals', season_type: 'finals' } },
+			{ id: 'fixture-playoffs', match_type: 'playoffs', match_status: 'scheduled', start_time_datetime: '2026-03-08T08:30:00', home_team: team('Perth Wildcats', 'PER'), away_team: team('Illawarra Hawks', 'ILL'), season: { name: 'NBL27 Playoffs', season_type: 'postseason' } },
+			{ id: 'fixture-practice', match_type: 'practice', match_status: 'complete', start_time_datetime: '2026-09-20T08:30:00', home_team: team('Melbourne United', 'MEL'), away_team: team('Sydney Kings', 'SYD'), season: { name: 'NBL practice', season_type: 'practice' } },
+			{ id: 'fixture-test', match_type: 'test', match_status: 'complete', start_time_datetime: '2026-09-21T08:30:00', home_team: team('Melbourne United', 'MEL'), away_team: team('Sydney Kings', 'SYD'), season: { name: 'NBL test', season_type: 'test' } },
+		] };
+		try {
+			const result = await transformStage(fixtureLeague, fixtureYear, { schedule, outputDirectory });
+			const ids = result.games.map(game => game.id);
+			assert.ok(ids.includes('O2026_fixture-final'), 'the finals game belongs in the season catalog');
+			assert.ok(ids.includes('O2026_fixture-playoffs'), 'the playoffs game belongs in the season catalog');
+			assert.ok(!ids.includes('O2026_fixture-practice'), 'practice fixtures are not league games');
+			assert.ok(!ids.includes('O2026_fixture-test'), 'test fixtures are not league games');
+			assert.equal(result.games.find(game => game.id === 'O2026_fixture-final').event_type, 'league_game');
+			assert.deepEqual(result.authoritative_catalog_scopes, [{ competition_id: 'nbl', season_id: '2026' }]);
+		} finally {
+			await fs.rm(rawDir, { recursive: true, force: true });
+			await fs.rm(path.join(outputDirectory, fixtureLeague), { recursive: true, force: true });
+		}
+	});
+
 	test('extractStage should skip explicitly scheduled NBL games before scraper.request', async () => {
 		const scraper = {
 			gameSlugs: [],

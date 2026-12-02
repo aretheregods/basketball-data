@@ -9,6 +9,7 @@
 		"audit:bleague-provider-player-rates": "node scripts/audit_bleague_player_box_rate_parity.mjs",
 		"audit:analysis-metric-inputs": "node scripts/audit_analysis_metric_inputs.mjs",
 		"audit:descriptive-metrics": "node scripts/audit_descriptive_metric_acceptance.mjs",
+		"audit:provider-native-ratings": "node scripts/audit_provider_native_ratings.mjs",
 		"audit:nba-scratch-rebuild": "node scripts/rebuild_nba_scratch.mjs",
 		"audit:europe-scratch-rebuild": "node scripts/rebuild_europe_scratch.mjs",
 		"audit:nbl-pbp-reconciliation": "node scripts/audit_nbl_pbp_reconciliation.mjs",
