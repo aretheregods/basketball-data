@@ -12,6 +12,7 @@
 		"audit:provider-native-ratings": "node scripts/audit_provider_native_ratings.mjs",
 		"audit:native-field-inventory": "node scripts/audit_native_field_inventory.mjs",
 		"capture:provider-native-ratings": "node scripts/capture_provider_native_ratings.mjs",
+		"reconcile:completed-games": "node scripts/reconcile_completed_games.mjs",
 		"audit:nba-scratch-rebuild": "node scripts/rebuild_nba_scratch.mjs",
 		"audit:europe-scratch-rebuild": "node scripts/rebuild_europe_scratch.mjs",
 		"audit:nbl-pbp-reconciliation": "node scripts/audit_nbl_pbp_reconciliation.mjs",

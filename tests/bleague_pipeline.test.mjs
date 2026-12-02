@@ -301,6 +301,9 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 		const scraper = { unplayedGameIds: null };
 		const harvester = new BLeagueHarvester(scraper);
 		harvester.requestDelayMs = 0; // Keep the ~366-day walk fast in tests
+		// Pin "today" in JST to a date before the scheduled fixture so the
+		// past/future boundary never expires with the real calendar.
+		harvester.nowMs = () => Date.parse('2026-11-20T00:00:00Z');
 		const scheduleDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bleague-schedule-test-'));
 		harvester.schedulePath = path.join(scheduleDir, 'schedule.json');
 
@@ -365,6 +368,7 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 		const harvester = new BLeagueHarvester(scraper);
 		harvester.schedulePath = schedulePath;
 		harvester.requestDelayMs = 0;
+		harvester.nowMs = () => Date.parse('2026-11-20T00:00:00Z');
 		harvester.request = async () => { throw new Error('provider unavailable'); };
 		try {
 			const slugs = await harvester.getSeasonGameSlugs('2026');

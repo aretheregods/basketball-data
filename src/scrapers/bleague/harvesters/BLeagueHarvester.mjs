@@ -53,6 +53,12 @@ export class BLeagueHarvester extends HTTPClient {
 		 * @type {number}
 		 */
 		this.requestDelayMs = SCHEDULE_REQUEST_DELAY_MS;
+		/**
+		 * @description Source of the current epoch time in milliseconds. Tests pin this so the
+		 * "future fixture" boundary never expires on a real calendar date.
+		 * @type {() => number}
+		 */
+		this.nowMs = () => Date.now();
 	}
 
 	/**
@@ -155,7 +161,7 @@ export class BLeagueHarvester extends HTTPClient {
 		}
 
 		// Compare fixture dates against "today" in JST so future games are never requested.
-		const todayJst = new Date(Date.now() + (9 * 60 * 60 * 1000)).toISOString().slice(0, 10);
+		const todayJst = new Date(this.nowMs() + (9 * 60 * 60 * 1000)).toISOString().slice(0, 10);
 		const schedulePath = this.schedulePath || path.resolve('data/raw/bleague', `schedule_${seasonStart}.json`);
 		let cachedSchedule = null;
 		try {
