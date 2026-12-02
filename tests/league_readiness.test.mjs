@@ -94,3 +94,46 @@ describe('league readiness audit', () => {
 		assert.equal(summary.readiness.boxModel, false);
 	});
 });
+
+describe('league readiness team-row pairing', () => {
+	/**
+	 * @description Writes a catalog whose seasons pair different shares of their finals.
+	 * @param {string} name - File name inside the temporary `data/SQL` directory.
+	 * @returns {DatabaseSync} Open database (caller closes).
+	 */
+	function createPairingDatabase(name) {
+		const db = createDatabase(name);
+		const insertGame = db.prepare('INSERT INTO games VALUES (?,?,?,?,?,?,?,?)');
+		const insertTeam = db.prepare('INSERT INTO team_game_stats VALUES (?,?,?,?,?)');
+		// 2024: every final paired, 2025: 19/20 paired (95%), 2026: 17/20 paired (85%).
+		const seasons = [
+			{ season: '2024', paired: 20 },
+			{ season: '2025', paired: 19 },
+			{ season: '2026', paired: 17 },
+		];
+		for (const { season, paired } of seasons) {
+			for (let index = 0; index < 20; index += 1) {
+				const gameId = `${season}-${index}`;
+				insertGame.run(gameId, season, `${season}-06-01`, 'final', '1', '2', 80, 75);
+				if (index < paired) {
+					insertTeam.run(gameId, '1', season, 80, null);
+					insertTeam.run(gameId, '2', season, 75, null);
+				}
+			}
+		}
+		return db;
+	}
+
+	it('counts a season usable at the 95% pairing rule and reports the unpaired finals', () => {
+		const db = createPairingDatabase('PAIRING.sqlite');
+		db.close();
+		const summary = summarizeLeague(path.join(root, 'data/SQL/PAIRING.sqlite'), '2026-12-02');
+		const season2025 = summary.seasons.find((entry) => entry.season === '2025');
+		const season2026 = summary.seasons.find((entry) => entry.season === '2026');
+		assert.equal(season2025.finalsWithBothTeamRows, 19);
+		assert.equal(season2026.finalsWithBothTeamRows, 17);
+		// 2024 and 2025 are usable; 2026 at 85% is not, so the league is still measurable.
+		assert.equal(summary.usableSeasons, 2);
+		assert.equal(summary.readiness.boxModel, true);
+	});
+});

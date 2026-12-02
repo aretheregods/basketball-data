@@ -46,7 +46,8 @@
 		"audit:nba-possession-state": "node scripts/audit_nba_possession_state.mjs",
 		"audit:nbl-pbp-candidate": "node scripts/audit_nbl_pbp_candidate_transform.mjs",
 		"capture:nbl-missing-pbp": "node scripts/capture_nbl_missing_pbp.mjs",
-		"verify:nbl-missing-pbp": "node scripts/verify_nbl_missing_pbp_candidate.mjs"
+		"verify:nbl-missing-pbp": "node scripts/verify_nbl_missing_pbp_candidate.mjs",
+		"audit:league-capabilities": "node scripts/audit_league_capabilities.mjs"
 	},
 	"keywords": [],
 	"author": "",

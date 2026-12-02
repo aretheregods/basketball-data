@@ -31,6 +31,13 @@ export const SUPPORTED_LEAGUES = [
 /** Minimum completed games before a league-season is treated as having a usable sample. */
 export const MINIMUM_SEASON_GAMES = 10;
 
+/**
+ * Share of a season's completed games that must carry a team row on both sides.
+ * This is the project-wide 95% acceptance rule (§4 of the checkpoint), applied here so that one
+ * unpaired final does not hide a whole season while a genuinely broken one still fails.
+ */
+export const MINIMUM_TEAM_ROW_COVERAGE = 0.95;
+
 const root = path.resolve(import.meta.dirname, '..');
 const args = process.argv.slice(2);
 /**
@@ -116,8 +123,8 @@ export function summarizeLeague(databasePath, today) {
 			// `season` value, because leagues label that column in their own vocabulary (the
 			// WNBA's `games.season_id` is `WNBA2026` while its team rows say `2026`).
 			const teamRows = teamColumns.size === 0
-				? { teamRows: 0, rowsWithPoints: 0, teams: 0, gamesPerTeam: 0 }
-				: readSeasonTeamRows(db, season, teamColumns);
+				? { teamRows: 0, rowsWithPoints: 0, teams: 0, gamesPerTeam: 0, finalsWithBothTeamRows: 0 }
+				: readSeasonTeamRows(db, season, teamColumns, finalFilter);
 			const providerRows = teamColumns.has('provider_metrics')
 				? Number(db.prepare(`
 					SELECT COUNT(*) AS n FROM team_game_stats t JOIN games g ON g.id = t.game_id
@@ -163,7 +170,9 @@ export function summarizeLeague(databasePath, today) {
 		}
 
 		const usableSeasons = seasons.filter(
-			(season) => season.finalGames >= MINIMUM_SEASON_GAMES && season.teamRows >= season.finalGames * 2,
+			(season) =>
+				season.finalGames >= MINIMUM_SEASON_GAMES
+				&& season.finalsWithBothTeamRows >= season.finalGames * MINIMUM_TEAM_ROW_COVERAGE,
 		);
 		return {
 			emptyCatalog: false,
@@ -176,8 +185,8 @@ export function summarizeLeague(databasePath, today) {
 			},
 			playByPlay,
 			readiness: {
-				// Two completed seasons with a team row on both sides is the minimum the
-				// chronological harness needs; it is a data statement, not an accuracy claim.
+				// Two completed seasons with a paired team row on at least 95% of finals is the
+				// minimum the chronological harness needs; it is a data statement, not an accuracy claim.
 				boxModel: usableSeasons.length >= 2,
 				providerSeries: seasonsWithMetrics >= 2,
 				playByPlay: finalGames > 0 && playByPlay.finalGamesWithEvents >= finalGames * 0.95,
@@ -195,9 +204,10 @@ export function summarizeLeague(databasePath, today) {
  * @param {DatabaseSync} db - League database.
  * @param {string} season - Canonical team-row season value.
  * @param {Set<string>} columns - `team_game_stats` columns.
- * @returns {{teamRows: number, rowsWithPoints: number, teams: number, gamesPerTeam: number}} Coverage.
+ * @param {string} [finalFilter] - SQL predicate selecting completed games.
+ * @returns {{teamRows: number, rowsWithPoints: number, teams: number, gamesPerTeam: number, finalsWithBothTeamRows: number}} Coverage.
  */
-function readSeasonTeamRows(db, season, columns) {
+function readSeasonTeamRows(db, season, columns, finalFilter = "g.game_state = 'final'") {
 	const pointsColumn = columns.has('pts') ? 't.pts' : null;
 	const row = db.prepare(`
 		SELECT COUNT(*) AS teamRows,
@@ -207,11 +217,19 @@ function readSeasonTeamRows(db, season, columns) {
 	`).get(season);
 	const teamRows = Number(row?.teamRows ?? 0);
 	const teams = Number(row?.teams ?? 0);
+	// A completed game with only one team row (or none) cannot enter the chronological harness;
+	// counting the paired finals makes that loss visible instead of hiding it inside a ratio.
+	const paired = db.prepare(`
+		SELECT COUNT(*) AS n FROM games g
+		WHERE g.season_id = ? AND ${finalFilter}
+			AND (SELECT COUNT(*) FROM team_game_stats t WHERE t.game_id = g.id) >= 2
+	`).get(season);
 	return {
 		teamRows,
 		rowsWithPoints: Number(row?.rowsWithPoints ?? 0),
 		teams,
 		gamesPerTeam: teams > 0 ? Number((teamRows / teams).toFixed(2)) : 0,
+		finalsWithBothTeamRows: Number(paired?.n ?? 0),
 	};
 }
 

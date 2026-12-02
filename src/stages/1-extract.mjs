@@ -31,6 +31,64 @@ export function hasPbpContent(payload) {
 }
 
 /**
+ * @description Reads the season year encoded in a harvested game slug.
+ * Every league stamps the season into the slug immediately before the identifier
+ * suffix (e.g. `CBA2026_100110655`, `matchup-N2024_7161`, `club-vs-club-F2026_<uuid>`).
+ * NBA and WNBA use bare numeric ids that embed a two-digit season, so they have no
+ * four-digit token and return null (those leagues are validated by season-aware ids).
+ * @param {string} slug - Harvested game slug or id
+ * @returns {number|null} Four-digit season year, or null when the slug carries none
+ */
+export function extractSlugSeason(slug) {
+	const clean = String(slug || '').trim();
+	if (!clean) return null;
+	const idPart = clean.split('_')[0];
+	const tail = idPart.split('-').pop() || '';
+	const tailMatch = tail.match(/(20\d{2})/);
+	if (tailMatch) return Number(tailMatch[1]);
+	const anyMatch = idPart.match(/(20\d{2})/);
+	return anyMatch ? Number(anyMatch[1]) : null;
+}
+
+/**
+ * @description Fails a harvest whose game slugs belong to a different season than the one
+ * requested. A day-scoped or season-agnostic provider feed silently returns its current
+ * season when asked for an old one (the B.League 2025 spillover), so extraction must assert
+ * the requested season rather than trusting the request.
+ * @param {string[]} slugs - Harvested game slugs
+ * @param {string|number} year - Requested season year
+ * @param {string} league - League identifier, used in the error message
+ * @returns {{ checked: number, skipped: number }} Counts of asserted and unassertable slugs
+ * @throws {Error} When any slug encodes a season other than the requested year
+ */
+export function assertSlugsMatchSeason(slugs, year, league) {
+	const requested = Number(String(year).trim());
+	const list = Array.isArray(slugs) ? slugs : [];
+	if (!Number.isFinite(requested)) return { checked: 0, skipped: list.length };
+	const mismatched = [];
+	let checked = 0;
+	let skipped = 0;
+	for (const slug of list) {
+		const season = extractSlugSeason(slug);
+		if (season == null) {
+			skipped++;
+			continue;
+		}
+		checked++;
+		if (season !== requested) mismatched.push(`${slug} (season ${season})`);
+	}
+	if (mismatched.length > 0) {
+		const examples = mismatched.slice(0, 5).join(', ');
+		throw new Error(
+			`Season mismatch for ${String(league).toUpperCase()} - ${requested}: ` +
+			`${mismatched.length}/${checked} harvested games belong to another season (${examples}). ` +
+			'Refusing to ingest a spillover season; the provider ignored the requested year.'
+		);
+	}
+	return { checked, skipped };
+}
+
+/**
  * @description Runs the extraction stage: fetches the season game log, retrieves game IDs,
  * downloads raw traditional box score payloads, validates them against the JSON schema,
  * and saves them straight to disk without any data transformation.
@@ -95,6 +153,11 @@ export async function extractStage(scraper, league, year, options = {}) {
 
 	// 1. Fetch game slugs/keys for the given season
 	await scraper.getSeasonGameSlugs(year);
+	// Refuse a harvest that silently returned another season (spillover feed).
+	const seasonAudit = assertSlugsMatchSeason(scraper.gameSlugs, year, league);
+	if (seasonAudit.checked > 0) {
+		console.log(`✅ Season assertion: ${seasonAudit.checked} slugs match ${year}${seasonAudit.skipped > 0 ? ` (${seasonAudit.skipped} slugs carry no season token)` : ''}.`);
+	}
 	const scheduleSnapshots = scraper.schedules || (scraper.schedule ? [scraper.schedule] : []);
 	if (!isPbp && league.toLowerCase().startsWith('europe')) {
 		for (const snapshot of scheduleSnapshots) {
