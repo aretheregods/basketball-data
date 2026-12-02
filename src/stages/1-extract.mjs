@@ -1,6 +1,6 @@
 import fs from 'fs/promises';
 import path from 'path';
-import { validateSchema, BaseNormalizer, assertPbpSupported } from '#utils';
+import { validateSchema, BaseNormalizer, assertPbpSupported, dataPath } from '#utils';
 import { getEuropeGamePrefix } from '../scrapers/europe/europe.mjs';
 
 const PBP_ROW_KEYS = [
@@ -142,12 +142,12 @@ export async function extractStage(scraper, league, year, options = {}) {
 			} else if (comp.includes('bcl')) {
 				subFolder = 'bcl';
 			}
-			outputDir = path.resolve('data/raw', 'europe', 'pbp', subFolder, String(year));
+			outputDir = dataPath('raw', 'europe', 'pbp', subFolder, String(year));
 		} else {
-			outputDir = path.resolve('data/raw', league, 'pbp', String(year));
+			outputDir = dataPath('raw', league, 'pbp', String(year));
 		}
 	} else {
-		outputDir = path.resolve('data/raw', league, String(year));
+		outputDir = dataPath('raw', league, String(year));
 	}
 	await fs.mkdir(outputDir, { recursive: true });
 
@@ -163,7 +163,7 @@ export async function extractStage(scraper, league, year, options = {}) {
 		for (const snapshot of scheduleSnapshots) {
 			if (!Array.isArray(snapshot?.games) || snapshot.games.length === 0) continue;
 			const competitionId = String(snapshot.competitionId || 'euroleague').toLowerCase();
-			const schedulePath = path.resolve('data/raw/europe', `schedule_${competitionId}_${year}.json`);
+			const schedulePath = dataPath('raw', 'europe', `schedule_${competitionId}_${year}.json`);
 			await fs.mkdir(path.dirname(schedulePath), { recursive: true });
 			await fs.writeFile(schedulePath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8');
 			console.log(`💾 Persisted ${snapshot.complete === true ? 'complete' : 'source-returned'} ${competitionId} schedule (${snapshot.games.length} games) to ${schedulePath}`);
@@ -252,7 +252,7 @@ export async function extractStage(scraper, league, year, options = {}) {
 		let targetOutputDir = outputDir;
 		if (isPbp && league.toLowerCase().startsWith('europe')) {
 			const subFolder = resolveEuropePbpSubfolder(gameId);
-			targetOutputDir = path.resolve('data/raw', league.includes('_test') ? league : 'europe', 'pbp', subFolder, String(year));
+			targetOutputDir = dataPath('raw', league.includes('_test') ? league : 'europe', 'pbp', subFolder, String(year));
 			await fs.mkdir(targetOutputDir, { recursive: true });
 		}
 		const filePath = path.join(targetOutputDir, `${gameId}.json`);

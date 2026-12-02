@@ -1,6 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { DatabaseSync } from 'node:sqlite';
+import { dataPath } from '#utils';
 import { runMigrations } from '../db/migrations-runner.mjs';
 import { EUROPE_LEAGUE_REGISTRY, getLeagueDbPath, isEuropeanLeague, resolveLeagueForCompetition } from '../db/europe_league_registry.mjs';
 
@@ -43,7 +44,7 @@ export function pruneMissingCatalogGames(db, scope) {
  * @param {string} [europeLeagueId=''] - Optional European league ID for schema migrations
  * @returns {Promise<import('node:sqlite').DatabaseSync>} - The initialized DatabaseSync instance
  */
-export async function initDatabase(league = 'wnba', europeLeagueId = '', dbDirectory = path.resolve('data/SQL')) {
+export async function initDatabase(league = 'wnba', europeLeagueId = '', dbDirectory = dataPath('SQL')) {
 	const dbDir = path.resolve(dbDirectory);
 	await fs.mkdir(dbDir, { recursive: true });
 
@@ -105,7 +106,7 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 			// for Europe. Without this, `--step=load` alone failed for all standalone leagues.
 			const requestedComps = String(options.competitions || options.competition || 'all').toLowerCase();
 			const cacheKey = requestedComps && requestedComps !== 'all' ? requestedComps.replaceAll(',', '_') : 'all';
-			const cachePath = path.resolve('data/transformed', league, 'pbp', cacheKey, String(year), 'transformed.json');
+			const cachePath = dataPath('transformed', league, 'pbp', cacheKey, String(year), 'transformed.json');
 			try {
 				console.log(`📂 No direct memory PBP data passed. Loading transformed PBP data from cache file: ${cachePath}`);
 				const cacheContent = await fs.readFile(cachePath, 'utf8');
@@ -147,7 +148,7 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 		}
 
 		for (const [europeLeagueId, records] of leagueBuckets) {
-			const databaseDirectory = options.databaseDirectory || path.resolve('data/SQL');
+			const databaseDirectory = options.databaseDirectory || dataPath('SQL');
 			const dbPath = europeLeagueId
 				? path.join(databaseDirectory, `${EUROPE_LEAGUE_REGISTRY[europeLeagueId].dbFile.replace('.sqlite', '').toUpperCase()}.sqlite`)
 				: path.join(databaseDirectory, `${league.toUpperCase()}.sqlite`);
@@ -199,7 +200,7 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 
 	// Load from cache if empty or not provided
 	if (!hasDirectData) {
-		const cachePath = path.resolve('data/transformed', league, String(year), 'transformed.json');
+		const cachePath = dataPath('transformed', league, String(year), 'transformed.json');
 		try {
 			console.log(`📂 No direct memory data passed. Loading transformed data from cache file: ${cachePath}`);
 			const cacheContent = await fs.readFile(cachePath, 'utf8');
@@ -424,7 +425,7 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 		for (const [leagueId, leagueData] of dataByLeague) {
 			console.log(`📊 Loading ${leagueId.toUpperCase()} Europe data into ${EUROPE_LEAGUE_REGISTRY[leagueId].dbFile}...`);
 
-			const db = await initDatabase(leagueId, leagueId, options.databaseDirectory || path.resolve('data/SQL'));
+			const db = await initDatabase(leagueId, leagueId, options.databaseDirectory || dataPath('SQL'));
 
 			try {
 				db.exec('BEGIN TRANSACTION');
@@ -523,7 +524,7 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 	// ------------------------------------------------------------
 	// ORIGINAL NON-EUROPE LEAGUE LOAD LOGIC (NBA, WNBA, etc.)
 	// ------------------------------------------------------------
-	const databaseDirectory = path.resolve(options.databaseDirectory || 'data/SQL');
+	const databaseDirectory = options.databaseDirectory ? path.resolve(options.databaseDirectory) : dataPath('SQL');
 	const databasePath = path.join(databaseDirectory, `${league.toUpperCase()}.sqlite`);
 	console.log(`💾 Connecting to SQLite local staging database [${databasePath}]...`);
 	const normalizedLeague = league.toLowerCase();

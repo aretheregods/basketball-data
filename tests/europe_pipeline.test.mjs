@@ -13,29 +13,33 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PROJECT_ROOT = path.resolve(__dirname, '../');
 
+// An isolated data root. This test runs the real stages in mock mode, and the mock
+// eurocup payloads are three identical 85-80 games. Pointing the stages at the
+// canonical `data/` root instead deletes the league databases in the setup hook and
+// then writes those fixtures into them as if they were captured seasons.
+const TEST_DATA_ROOT = path.resolve(PROJECT_ROOT, 'data/temp/europe-pipeline-test');
+const TEST_SQL_DIR = path.join(TEST_DATA_ROOT, 'SQL');
+
 test.describe('European ETL Pipeline Integration', () => {
 	const league = 'europe';
 	const year = '2024';
 
 	test.before(async () => {
 		process.env.NODE_ENV = 'test';
-		// Clean test directory cache
-		await fs.rm(path.resolve('data/raw', league, year), { recursive: true, force: true });
-		await fs.rm(path.resolve('data/transformed', league, year), { recursive: true, force: true });
-		// Clean individual league databases
-		for (const leagueId of Object.keys(EUROPE_LEAGUE_REGISTRY)) {
-			const config = EUROPE_LEAGUE_REGISTRY[leagueId];
-			await fs.rm(path.resolve('data/SQL', config.dbFile), { force: true });
-		}
+		process.env.BASKETBALL_DATA_ROOT = TEST_DATA_ROOT;
+		await fs.rm(TEST_DATA_ROOT, { recursive: true, force: true });
+		await fs.mkdir(TEST_SQL_DIR, { recursive: true });
 	});
 
 	test.after(async () => {
-		// Clean up generated data
-		await fs.rm(path.resolve('data/raw', league, year), { recursive: true, force: true });
-		await fs.rm(path.resolve('data/transformed', league, year), { recursive: true, force: true });
+		await fs.rm(TEST_DATA_ROOT, { recursive: true, force: true });
+		delete process.env.BASKETBALL_DATA_ROOT;
+	});
+
+	test('never writes to the canonical league databases', async () => {
 		for (const leagueId of Object.keys(EUROPE_LEAGUE_REGISTRY)) {
-			const config = EUROPE_LEAGUE_REGISTRY[leagueId];
-			await fs.rm(path.resolve('data/SQL', config.dbFile), { force: true });
+			const canonical = path.resolve(PROJECT_ROOT, 'data/SQL', EUROPE_LEAGUE_REGISTRY[leagueId].dbFile);
+			assert.ok(!canonical.startsWith(TEST_DATA_ROOT), `${leagueId} must be redirected out of data/SQL`);
 		}
 	});
 
@@ -46,7 +50,7 @@ test.describe('European ETL Pipeline Integration', () => {
 		const gameIds = await extractStage(scraper, league, year);
 		assert.ok(gameIds.length > 0, 'Should return a non-empty list of extracted game IDs');
 
-		const rawFile = path.resolve('data/raw', league, year, `${gameIds[0]}.json`);
+		const rawFile = path.join(TEST_DATA_ROOT, 'raw', league, year, `${gameIds[0]}.json`);
 		const rawExists = await fs.access(rawFile).then(() => true).catch(() => false);
 		assert.equal(rawExists, true, 'Raw extracted JSON file must exist');
 
@@ -63,12 +67,12 @@ test.describe('European ETL Pipeline Integration', () => {
 		assert.equal(typeof playerRow.team_id, 'string', 'Team ID should be canonical resolved string slug');
 
 		// 3. STAGE 3: Load
-		await loadStage(league, year, transformed);
+		await loadStage(league, year, transformed, { databaseDirectory: TEST_SQL_DIR });
 
 		// 4. Query SQLite and verify per-league databases
 		// Test EuroLeague database
 		const elConfig = EUROPE_LEAGUE_REGISTRY.euroleague;
-		const elDb = await initDatabase(elConfig.dbFile.replace('.sqlite', ''), 'euroleague');
+		const elDb = await initDatabase(elConfig.dbFile.replace('.sqlite', ''), 'euroleague', TEST_SQL_DIR);
 		try {
 			const elPlayers = elDb.prepare('SELECT * FROM player_game_stats WHERE league = ? AND season = ?').all('euroleague', String(year));
 			assert.ok(elPlayers.length > 0, 'Should have player stats for euroleague');
@@ -90,7 +94,7 @@ test.describe('European ETL Pipeline Integration', () => {
 
 		// Test EuroCup database
 		const ecConfig = EUROPE_LEAGUE_REGISTRY.eurocup;
-		const ecDb = await initDatabase(ecConfig.dbFile.replace('.sqlite', ''), 'eurocup');
+		const ecDb = await initDatabase(ecConfig.dbFile.replace('.sqlite', ''), 'eurocup', TEST_SQL_DIR);
 		try {
 			const ecPlayers = ecDb.prepare('SELECT * FROM player_game_stats WHERE league = ? AND season = ?').all('eurocup', String(year));
 			assert.ok(ecPlayers.length > 0, 'Should have player stats for eurocup');
@@ -107,7 +111,7 @@ test.describe('European ETL Pipeline Integration', () => {
 
 		// Test BCL database
 		const bclConfig = EUROPE_LEAGUE_REGISTRY.basketball_champions_league;
-		const bclDb = await initDatabase(bclConfig.dbFile.replace('.sqlite', ''), 'basketball_champions_league');
+		const bclDb = await initDatabase(bclConfig.dbFile.replace('.sqlite', ''), 'basketball_champions_league', TEST_SQL_DIR);
 		try {
 			const bclPlayers = bclDb.prepare('SELECT * FROM player_game_stats WHERE league = ? AND season = ?').all('basketball_champions_league', String(year));
 			assert.ok(bclPlayers.length > 0, 'Should have player stats for basketball_champions_league');

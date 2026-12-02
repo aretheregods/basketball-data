@@ -2,7 +2,7 @@ import fs from 'fs/promises';
 import fsSync from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'path';
-import { BaseNormalizer, resolveTeamGameMinutes, formatTeamMinutes } from '#utils';
+import { BaseNormalizer, resolveTeamGameMinutes, formatTeamMinutes, dataPath } from '#utils';
 
 /**
  * @description Regulation team-minute total for a 40-minute NBL game. The provider payload
@@ -169,10 +169,10 @@ export function classifyPbpArchive(gameId, rawData, eventCount, updatedAt = new 
 export async function transformStage(league, year, options = {}) {
 	const isPbp = options.boxscoreType === 'pbp' || options.type === 'pbp';
 	const requestedComps = (options.competitions || options.competition || 'all').toLowerCase();
-	const outputDirectory = options.outputDirectory || path.resolve('data/transformed');
+	const outputDirectory = options.outputDirectory || dataPath('transformed');
 	console.log(`⚙️ Starting Stage 2 [TRANSFORM] for ${league.toUpperCase()} - ${year}${isPbp ? ' (PBP)' : ''}`);
 
-	let rawDir = path.resolve('data/raw', league, String(year));
+	let rawDir = dataPath('raw', league, String(year));
 
 	if (isPbp) {
 		const jsonFilesMap = [];
@@ -250,7 +250,7 @@ export async function transformStage(league, year, options = {}) {
 		const wnbaStartingLineupsByGame = new Map();
 		let canonicalCatalogAvailable = false;
 		try {
-			const catalogPath = path.resolve('data/transformed', league.toLowerCase(), String(year), 'transformed.json');
+			const catalogPath = dataPath('transformed', league.toLowerCase(), String(year), 'transformed.json');
 			const catalog = JSON.parse(await fs.readFile(catalogPath, 'utf8'));
 			canonicalCatalogAvailable = true;
 			for (const player of catalog.players || []) {
@@ -271,7 +271,7 @@ export async function transformStage(league, year, options = {}) {
 			// transformed catalog can represent only the last league transformed. Read each
 			// league's authoritative schedule directly so PBP validation has complete coverage.
 			for (const [leagueId, config] of Object.entries(EUROPE_LEAGUE_REGISTRY)) {
-				const databasePath = path.resolve('data/SQL', `${config.dbFile.replace(/\.sqlite$/i, '').toUpperCase()}.sqlite`);
+				const databasePath = dataPath('SQL', `${config.dbFile.replace(/\.sqlite$/i, '').toUpperCase()}.sqlite`);
 				if (!fsSync.existsSync(databasePath)) continue;
 				let database;
 				try {
@@ -291,7 +291,7 @@ export async function transformStage(league, year, options = {}) {
 			}
 		}
 		if (league.toLowerCase().startsWith('nba')) {
-			const databasePath = path.resolve('data/SQL/NBA.sqlite');
+			const databasePath = dataPath('SQL', 'NBA.sqlite');
 			if (fsSync.existsSync(databasePath)) {
 				let database;
 				try {
@@ -514,7 +514,7 @@ export async function transformStage(league, year, options = {}) {
 			}
 		}
 		try {
-			const catalogPath = path.resolve('data/transformed', league, String(year), 'transformed.json');
+			const catalogPath = dataPath('transformed', league, String(year), 'transformed.json');
 			const catalog = JSON.parse(await fs.readFile(catalogPath, 'utf8'));
 			const archiveByGame = new Map(allArchives.map((archive) => [archive.game_id, archive]));
 			for (const game of (catalog.games?.length ? catalog.games : catalog.europe_games?.length ? catalog.europe_games : catalog.catalog_games || [])) {
@@ -546,7 +546,7 @@ export async function transformStage(league, year, options = {}) {
 			const scheduleCompetitions = europeCompetitionFilter || [...new Set(Object.values(EUROPE_LEAGUE_REGISTRY).flatMap(config => config.competitions))];
 			for (const competition of scheduleCompetitions) {
 				try {
-					europeSchedules.push(JSON.parse(await fs.readFile(path.resolve('data/raw/europe', `schedule_${competition}_${year}.json`), 'utf8')));
+					europeSchedules.push(JSON.parse(await fs.readFile(dataPath('raw', 'europe', `schedule_${competition}_${year}.json`), 'utf8')));
 				} catch {
 					// Some registered European providers do not expose a full season schedule.
 				}

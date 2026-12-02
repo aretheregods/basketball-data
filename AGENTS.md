@@ -77,6 +77,18 @@ Follow these rules for all code you write.
   - **DO** prioritize correctness, memory efficiency, code size and speed
     in both JavaScript and SQL.
 
+## Data Root (tests and scratch runs)
+
+- Every stage resolves `raw/`, `transformed/` and `SQL/` through
+  `src/utils/dataPath.mjs`, which honours **`BASKETBALL_DATA_ROOT`** (default `data/`).
+- Any run that uses mock payloads (`NODE_ENV=test`) must set it to a throwaway
+  directory, conventionally `data/temp/<name>`. The stages otherwise delete and
+  re-seed the canonical league databases in `data/SQL` — this is how three
+  identical 85-80 EuroCup 2024 games entered the catalog and were later read as a
+  real season.
+- A test that writes canonical files is a data bug, not a test detail: point the
+  stage at an isolated root and assert the canonical path is untouched.
+
 ## Testing Instructions
 
 - Add or update tests for the code you change even if nobody asked.
