@@ -282,8 +282,22 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 	console.log(serialized);
 	const reportArg = arg('report');
 	if (reportArg) {
-		const reportPath = path.resolve(root, reportArg);
+		// Resolved against the caller's working directory, not this repository's root: a
+		// root-relative path used to land a second copy under basketball-data/docs/ while the
+		// caller kept reading the stale one.
+		const reportPath = path.resolve(process.cwd(), reportArg);
 		await fs.mkdir(path.dirname(reportPath), { recursive: true });
-		await fs.writeFile(reportPath, serialized, { flag: 'wx' });
+		try {
+			await fs.writeFile(reportPath, serialized, { flag: 'wx' });
+		} catch (error) {
+			if (error && error.code === 'EEXIST') {
+				// Artifacts are immutable evidence, so an existing report is never overwritten; the
+				// message has to say which file and what to do, or a stale report reads as no change.
+				console.error(`report already exists, delete it to regenerate: ${reportPath}`);
+				process.exitCode = 1;
+			} else {
+				throw error;
+			}
+		}
 	}
 }
