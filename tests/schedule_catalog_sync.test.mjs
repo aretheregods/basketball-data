@@ -671,6 +671,8 @@ test('Stage 4 dry run exports a season catalog for its mapped service without to
 	try {
 		await syncStage('nba', '2026', {
 			databaseName: 'sports-data-nba', databaseDirectory, tempDirectory, scheduleRoot: root,
+			// Keep this test hermetic: do not read the repository's real PBP archive.
+			transformedRoot: path.join(root, 'transformed'),
 		});
 		const files = await fs.readdir(tempDirectory);
 		assert.equal(files.length, 3);

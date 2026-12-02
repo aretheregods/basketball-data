@@ -155,7 +155,10 @@ async function syncSingleLeague(leagueId, year, options) {
 			const transformLeague = options.transformLeague || leagueId;
 			const requestedComps = String(options.competitions || options.competition || 'all').toLowerCase();
 			const cacheKey = requestedComps && requestedComps !== 'all' ? requestedComps.replaceAll(',', '_') : 'all';
-			const pbpCachePath = path.resolve('data/transformed', transformLeague, 'pbp', cacheKey, String(year), 'transformed.json');
+			// Resolved from an injectable root so a test cannot pick up the repository's real
+			// play-by-play archive just because the fixture game id happens to exist there.
+			const transformedRoot = options.transformedRoot || path.resolve('data/transformed');
+			const pbpCachePath = path.resolve(transformedRoot, transformLeague, 'pbp', cacheKey, String(year), 'transformed.json');
 			try {
 				const transformedArchive = JSON.parse(await fs.readFile(pbpCachePath, 'utf8'));
 				const archiveBelongsToLeague = (archive) => {
