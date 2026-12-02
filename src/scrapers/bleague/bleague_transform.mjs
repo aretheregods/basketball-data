@@ -58,9 +58,13 @@ function resolveBLeagueTeam(rawName, mappings) {
  * @description Transforms raw B.League box score JSON payloads (unified shape produced by
  * `BLeagueScraper.request`) into clean, database-ready flat rows.
  *
- * Team totals stay authoritative: whenever the official team score differs from the sum of
- * player points, the variance is emitted as a `Team/Bench` reconciliation row so box scores
- * remain internally consistent without mutating official statistics.
+ * Team totals stay authoritative: the official team row supplies the team counts and the real
+ * game length. Player rows never rebuild those totals, because the provider attributes some
+ * rebounds and turnovers to the team rather than to a player (B.League 2026: 419/429/457 of
+ * 464 team rows lose rebounds and 220/464 lose turnovers when summed from players). Whenever
+ * the official team score differs from the sum of player points, the variance is emitted as a
+ * `Team/Bench` reconciliation row so box scores remain internally consistent without mutating
+ * official statistics.
  *
  * @param {string} rawDir - Directory containing the raw unified box score JSON files
  * @param {string|number} year - The season start year (e.g. `2024`)
@@ -146,21 +150,31 @@ export async function transformBLeague(rawDir, year, options = {}) {
 
 				const players = teamObj.players || [];
 				const teamStat = (field) => BaseNormalizer.sumNullableNumbers(players.map((player) => player.statistics?.[field]));
-				const fgm = teamStat('fgm');
-				const fga = teamStat('fga');
-				const fg3m = teamStat('fg3m');
-				const fg3a = teamStat('fg3a');
-				const ftm = teamStat('ftm');
-				const fta = teamStat('fta');
-				const oreb = teamStat('oreb');
-				const dreb = teamStat('dreb');
-				const reb = teamStat('reb');
-				const ast = teamStat('ast');
-				const stl = teamStat('stl');
-				const blk = teamStat('blk');
-				const tov = teamStat('tov');
-				const pf = teamStat('pf');
+				// The official team row is authoritative when it publishes a count: rebounds and
+				// turnovers include team-level events (dead-ball rebounds, team turnovers) that the
+				// provider never assigns to a player, so summing player rows undercounts them.
+				// Player sums remain the fallback for rows the provider leaves blank.
+				const providerCounts = teamObj.providerMetrics?.teamCounts || {};
+				const teamCount = (field) => typeof providerCounts[field] === 'number' ? providerCounts[field] : teamStat(field);
+				const fgm = teamCount('fgm');
+				const fga = teamCount('fga');
+				const fg3m = teamCount('fg3m');
+				const fg3a = teamCount('fg3a');
+				const ftm = teamCount('ftm');
+				const fta = teamCount('fta');
+				const oreb = teamCount('oreb');
+				const dreb = teamCount('dreb');
+				const reb = teamCount('reb');
+				const ast = teamCount('ast');
+				const stl = teamCount('stl');
+				const blk = teamCount('blk');
+				const tov = teamCount('tov');
+				const pf = teamCount('pf');
 				const pts = BaseNormalizer.toNullableNumber(teamObj.score);
+				// `PlayTime` carries the real game length (200:00, 225:00, ...). The hardcoded
+				// regulation total would hide overtime from every team-minute denominator.
+				const providerPlayTime = teamObj.providerMetrics?.playTime;
+				const teamMinutes = typeof providerPlayTime === 'string' && /^\d+:\d{2}$/.test(providerPlayTime) ? providerPlayTime : '200:00';
 
 				allTeams.push({
 					game_id: gameId,
@@ -168,7 +182,7 @@ export async function transformBLeague(rawDir, year, options = {}) {
 					team_name: BaseNormalizer.cleanString(rawTeamName),
 					team_abbreviation: teamObj.teamId || canonicalTeamId.substring(0, 4).toUpperCase(),
 					team_city: BaseNormalizer.cleanString(rawTeamName).split(' ')[0] || '',
-					min: '200:00',
+					min: teamMinutes,
 					fgm,
 					fga,
 					fg_pct: BaseNormalizer.calculateNullableRate(fgm, fga),

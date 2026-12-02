@@ -105,11 +105,14 @@ function buildGamePayload() {
 			TeamID: '2488', TeamNameE: 'NAGASAKI VELCA',
 			PlayerID: '', PlayerNameE: '', PlayTime: '', Point: 0
 		},
-		// Team total row (Category 3) - must be excluded
+		// Team total row (Category 3) - must be excluded from player rows, but its counts and
+		// PlayTime are the official team totals the transform carries onto the team row.
 		{
 			Code: 550, PeriodCategory: 18, ScheduleKey: 506601, Category: 3,
 			TeamID: '2488', TeamNameE: 'NAGASAKI VELCA',
 			PlayerID: '', PlayerNameE: '', PlayTime: '200:00', Point: 86,
+			PT2M: 22, PT2A: 41, PT3M: 9, PT3A: 24, FTM: 15, FTA: 19, FOUL: 18,
+			RB_OFF: 12, RB_DEF: 28, RB_TOT: 40, TO: 11, AS: 20, ST: 7, BS: 3,
 			POSS: 72.5, OFFRTG: 118.6, DEFRTG: 95.2, NETRTG: 23.4
 		}
 	];
@@ -153,11 +156,13 @@ function buildGamePayload() {
 			Point: 16, PT2M: 6, PT2A: 10, PT3M: 1, PT3A: 4, FTM: 1, FTA: 1,
 			FOUL: 3, RB_OFF: 2, RB_DEF: 2, RB_TOT: 4, TO: 3, AS: 3, ST: 0, BS: 1, PLUSMINUS: -9
 		},
-		// Team total row (Category 3) - must be excluded
+		// Team total row (Category 3) - must be excluded from player rows.
 		{
 			Code: 553, PeriodCategory: 18, ScheduleKey: 506601, Category: 3,
 			TeamID: '2479', TeamNameE: 'SEAHORSES MIKAWA',
 			PlayerID: '', PlayerNameE: '', PlayTime: '200:00', Point: 69,
+			PT2M: 18, PT2A: 40, PT3M: 7, PT3A: 22, FTM: 12, FTA: 16, FOUL: 20,
+			RB_OFF: 9, RB_DEF: 26, RB_TOT: 35, TO: 14, AS: 14, ST: 5, BS: 2,
 			POSS: 72.5, OFFRTG: 95.2, DEFRTG: 118.6, NETRTG: -23.4
 		}
 	];
@@ -481,7 +486,14 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 			poss: 72.5,
 			offRtg: 118.6,
 			defRtg: 95.2,
-			netRtg: 23.4
+			netRtg: 23.4,
+			// The official team row also publishes the official totals and the real game
+			// length; both are carried so the transform does not rebuild them from players.
+			teamCounts: {
+				fgm: 31, fga: 65, fg3m: 9, fg3a: 24, ftm: 15, fta: 19,
+				oreb: 12, dreb: 28, reb: 40, ast: 20, stl: 7, blk: 3, tov: 11, pf: 18
+			},
+			playTime: '200:00'
 		});
 		assert.equal(boxscore.awayTeam.teamId, 'MIKA');
 		assert.equal(boxscore.awayTeam.teamName, 'SEAHORSES MIKAWA');
@@ -669,7 +681,16 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 		const rawDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bleague-transform-schedule-'));
 		try {
 			const finalGame = await new BLeagueScraper().request('BLEAGUE2024_20001');
-			finalGame.homeTeam.providerMetrics = { source: 'bleague_official_boxscore', possScope: 'shared_game_estimate', poss: 72.5, offRtg: 118.6, defRtg: 95.2, netRtg: 23.4 };
+			// Official team row: one more rebound than the players own (a team rebound) and an
+			// overtime game length. Both belong on the normalized team row, not a regulation
+			// constant and not the player sum.
+			const playerOreb = finalGame.homeTeam.players.reduce((sum, player) => sum + (player.statistics.oreb ?? 0), 0);
+			const playerReb = finalGame.homeTeam.players.reduce((sum, player) => sum + (player.statistics.reb ?? 0), 0);
+			finalGame.homeTeam.providerMetrics = {
+				source: 'bleague_official_boxscore', possScope: 'shared_game_estimate', poss: 72.5, offRtg: 118.6, defRtg: 95.2, netRtg: 23.4,
+				teamCounts: { oreb: playerOreb + 1, dreb: playerReb - playerOreb, reb: playerReb + 1, tov: 12 },
+				playTime: '225:00'
+			};
 			await fs.writeFile(path.join(rawDir, `${finalGame.gameId}.json`), JSON.stringify(finalGame));
 			const transformed = await transformBLeague(rawDir, '2024', { schedule: { data: [
 				{ scheduleKey: '20001', gameDate: finalGame.gameDate, homeTeamName: '長崎', awayTeamName: '三河', isFinal: true },
@@ -682,6 +703,12 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 			const providerMetricsRow = transformed.teams.find(row => row.team_id === 'nagasaki-velca');
 			assert.ok(providerMetricsRow);
 			assert.deepEqual(JSON.parse(providerMetricsRow.provider_metrics), finalGame.homeTeam.providerMetrics);
+			// Provider team totals win over the player sum; PlayTime replaces the 200:00 pin.
+			assert.equal(providerMetricsRow.oreb, playerOreb + 1);
+			assert.equal(providerMetricsRow.reb, playerReb + 1);
+			assert.equal(providerMetricsRow.tov, 12);
+			assert.equal(providerMetricsRow.min, '225:00');
+			assert.notEqual(providerMetricsRow.oreb, playerOreb);
 			assert.equal(transformed.catalog_teams.find(team => team.id === 'nagasaki-velca').canonical_name, 'NAGASAKI VELCA');
 			assert.ok(transformed.team_aliases.some(alias => alias.alias === '長崎' && alias.team_id === 'nagasaki-velca'));
 			const scheduled = transformed.games.find(game => game.id === 'BLEAGUE2024_900099');

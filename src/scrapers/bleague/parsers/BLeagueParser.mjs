@@ -50,19 +50,48 @@ function toNullableNumber(value) {
 /**
  * @description Reads the official full-game team summary row. It is kept separate from player
  * rows because these provider estimates cannot be attributed to individual player stints.
+ *
+ * The same row also publishes the official team totals and the actual game length. Both matter:
+ * rebounds and turnovers include team-level events the provider never assigns to a player, and
+ * `PlayTime` is the only record of overtime on the team row (the row stays a regulation
+ * `200:00` on every other league). They are reported under `teamCounts`/`playTime` so the
+ * transform can prefer the official total without inventing values for fields the row omits.
  * @param {Object[]} rows - Raw boxscore rows for a team
  * @returns {Object|null} Provider-reported summary metrics or null when absent
  */
 function parseProviderTeamMetrics(rows) {
 	const summary = rows.find(row => toNumber(row.Category) === 3 && toNumber(row.PeriodCategory) === FULL_GAME_PERIOD);
 	if (!summary) return null;
+	const pt2m = toNullableNumber(summary.PT2M);
+	const pt2a = toNullableNumber(summary.PT2A);
+	const pt3m = toNullableNumber(summary.PT3M);
+	const pt3a = toNullableNumber(summary.PT3A);
+	const teamCounts = {
+		fgm: pt2m === null || pt3m === null ? null : pt2m + pt3m,
+		fga: pt2a === null || pt3a === null ? null : pt2a + pt3a,
+		fg3m: pt3m,
+		fg3a: pt3a,
+		ftm: toNullableNumber(summary.FTM),
+		fta: toNullableNumber(summary.FTA),
+		oreb: toNullableNumber(summary.RB_OFF),
+		dreb: toNullableNumber(summary.RB_DEF),
+		reb: toNullableNumber(summary.RB_TOT),
+		ast: toNullableNumber(summary.AS),
+		stl: toNullableNumber(summary.ST),
+		blk: toNullableNumber(summary.BS),
+		tov: toNullableNumber(summary.TO),
+		pf: toNullableNumber(summary.FOUL)
+	};
+	const playTime = typeof summary.PlayTime === 'string' && /^\d+:\d{2}$/.test(summary.PlayTime.trim()) ? summary.PlayTime.trim() : null;
 	return {
 		source: 'bleague_official_boxscore',
 		possScope: 'shared_game_estimate',
 		poss: toNullableNumber(summary.POSS),
 		offRtg: toNullableNumber(summary.OFFRTG),
 		defRtg: toNullableNumber(summary.DEFRTG),
-		netRtg: toNullableNumber(summary.NETRTG)
+		netRtg: toNullableNumber(summary.NETRTG),
+		...(Object.values(teamCounts).some(value => value !== null) ? { teamCounts } : {}),
+		...(playTime ? { playTime } : {})
 	};
 }
 

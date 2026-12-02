@@ -9,6 +9,10 @@ const missingSource = {};
 const missingBecameValue = {};
 const playerValueMismatches = {};
 const teamTotalMismatches = {};
+// Expected, not an error: the official team row counts team rebounds and team turnovers that no
+// player owns, so `official total - player sum` is normally positive. Counted here so the
+// reconciliation is visible rather than silently renamed.
+const teamTotalPlayerSumGaps = {};
 const transformed = JSON.parse(fs.readFileSync(transformedFile, 'utf8'));
 const teamRows = new Map(transformed.teams.map((row) => [`${row.game_id}:${row.team_name}`, row]));
 const playerRows = new Map(transformed.players.filter((row) => row.player_name !== 'Team/Bench')
@@ -67,18 +71,24 @@ for (const file of fs.readdirSync(rawRoot).filter((name) => name.endsWith('.json
 
 		for (const field of countFields) {
 			const values = players.map((player) => sourceValue(player.statistics, field));
-			const expected = values.length && values.every((value) => value !== null)
+			const playerSum = values.length && values.every((value) => value !== null)
 				? values.reduce((sum, value) => sum + value, 0)
 				: null;
+			// The transform prefers the provider's official team total; the player sum is only a
+			// fallback. Lineage is therefore checked against whichever value was authoritative.
+			const providerValue = sourceTeam.providerMetrics?.teamCounts?.[field];
+			const provider = typeof providerValue === 'number' ? providerValue : null;
+			const expected = provider !== null ? provider : playerSum;
 			const actual = team[field] === null || team[field] === undefined ? null : Number(team[field]);
 			if (expected === null ? actual !== null : actual === null || Math.abs(expected - actual) > 1e-6) increment(teamTotalMismatches, field);
+			if (provider !== null && playerSum !== null && Math.abs(provider - playerSum) > 1e-6) increment(teamTotalPlayerSumGaps, field);
 		}
 	}
 }
 
 const report = {
 	year, rawGames, teamRowsChecked, matchedPlayers, unmatchedPlayers,
-	missingSource, missingBecameValue, playerValueMismatches, teamTotalMismatches, playerPointScoreMismatches,
+	missingSource, missingBecameValue, playerValueMismatches, teamTotalMismatches, teamTotalPlayerSumGaps, playerPointScoreMismatches,
 };
 console.log(JSON.stringify(report, null, 2));
 if (unmatchedPlayers || Object.keys(missingBecameValue).length || Object.keys(playerValueMismatches).length ||
