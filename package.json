@@ -47,7 +47,8 @@
 		"audit:nbl-pbp-candidate": "node scripts/audit_nbl_pbp_candidate_transform.mjs",
 		"capture:nbl-missing-pbp": "node scripts/capture_nbl_missing_pbp.mjs",
 		"verify:nbl-missing-pbp": "node scripts/verify_nbl_missing_pbp_candidate.mjs",
-		"audit:league-capabilities": "node scripts/audit_league_capabilities.mjs"
+		"audit:league-capabilities": "node scripts/audit_league_capabilities.mjs",
+		"refresh:league": "node scripts/refresh_league.mjs"
 	},
 	"keywords": [],
 	"author": "",
