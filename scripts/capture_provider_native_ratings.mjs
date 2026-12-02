@@ -3,12 +3,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import {
-	PROVIDER_NATIVE_SOURCE,
-	normalizeAdvancedBoxScore,
-	summarizeProviderRatings,
-	toProviderMetricsRecord,
-} from '../src/utils/providerNativeRatings.mjs';
+import { summarizeProviderRatings, toProviderMetricsRecord } from '../src/utils/providerNativeRatings.mjs';
+import { getProviderNativeSource, listProviderNativeSources } from '../src/utils/providerNativeSources.mjs';
 
 /**
  * @description Captures provider-native advanced game box scores for a whole season, stores the
@@ -18,10 +14,6 @@ import {
  */
 
 const root = path.resolve(import.meta.dirname, '..');
-const leagues = [
-	{ code: 'nba', databasePath: path.join(root, 'data/SQL/NBA.sqlite'), host: 'https://stats.nba.com', referer: 'https://www.nba.com/' },
-	{ code: 'wnba', databasePath: path.join(root, 'data/SQL/WNBA.sqlite'), host: 'https://stats.wnba.com', referer: 'https://www.wnba.com/' },
-];
 
 const args = process.argv.slice(2);
 /**
@@ -35,7 +27,7 @@ function arg(name) {
 }
 const captureEnabled = args.includes('--capture');
 const writeEnabled = args.includes('--write');
-const leagueArg = (arg('league') || 'nba,wnba').split(',').map((value) => value.trim()).filter(Boolean);
+const leagueArg = (arg('league') || listProviderNativeSources().join(',')).split(',').map((value) => value.trim()).filter(Boolean);
 const seasonArg = arg('season');
 const limitArg = Number(arg('limit') || '0');
 const concurrency = Number(arg('concurrency') || '4');
@@ -125,15 +117,14 @@ function percentile(sorted, fraction) {
 
 /**
  * @description Fetches one game's advanced box score and writes a stable raw capture.
- * @param {typeof leagues[number]} league - League descriptor.
+ * @param {import('../src/utils/providerNativeSources.mjs').ProviderNativeSource} league - Registered source.
  * @param {string} gameId - Canonical game identifier.
  * @returns {Promise<{gameId: string, status: number | null, contentType: string | null,
  *   capturePath: string | null, contentSha256: string | null, payloadText: string | null,
  *   retrieval: string, failure: string | null}>} Capture result.
  */
 async function captureGame(league, gameId) {
-	const url = new URL(`${league.host}/stats/boxscoreadvancedv3`);
-	url.search = new URLSearchParams({ GameID: gameId, LeagueID: '00', Season: '', SeasonType: 'Regular Season' }).toString();
+	const url = league.buildCaptureUrl(gameId);
 	const directory = path.join(root, 'data/raw', league.code, 'provider-native');
 	await fs.mkdir(directory, { recursive: true });
 	const capturePath = path.join(directory, `${gameId}.json`);
@@ -182,7 +173,7 @@ async function captureGame(league, gameId) {
 /**
  * @description Runs the capture with a bounded worker pool so provider load stays predictable.
  * @param {Array<{id: string}>} games - Completed games to capture.
- * @param {typeof leagues[number]} league - League descriptor.
+ * @param {import('../src/utils/providerNativeSources.mjs').ProviderNativeSource} league - Registered source.
  * @returns {Promise<Array<Awaited<ReturnType<typeof captureGame>>>>} Capture results in input order.
  */
 async function captureSeason(games, league) {
@@ -230,8 +221,10 @@ function writeMetrics(db, gameId, teams, capture, capturedAt) {
 
 const reports = [];
 for (const code of leagueArg) {
-	const league = leagues.find((candidate) => candidate.code === code);
-	if (!league) throw new Error(`Unknown league: ${code}`);
+	const league = getProviderNativeSource(code);
+	if (!league) {
+		throw new Error(`No provider-native capture source is registered for "${code}". Registered: ${listProviderNativeSources().join(', ')}. A league without a registered source publishes no captured rating series, so it is reported rather than fetched with another league's rules.`);
+	}
 	const exists = await fs.access(league.databasePath).then(() => true).catch(() => false);
 	if (!exists) {
 		reports.push({ league: code, error: 'league database is absent' });
@@ -264,7 +257,7 @@ for (const code of leagueArg) {
 			} catch {
 				parsedPayload = null;
 			}
-			const normalized = parsedPayload === null ? null : normalizeAdvancedBoxScore(parsedPayload);
+			const normalized = parsedPayload === null ? null : league.normalizePayload(parsedPayload);
 			const teams = db.prepare('SELECT team_id FROM team_game_stats WHERE game_id = ? ORDER BY team_id').all(capture.gameId);
 			if (normalized === null) {
 				if (capture.retrieval !== 'planned-not-captured') blockerCount += 1;
@@ -338,7 +331,7 @@ for (const code of leagueArg) {
 		reports.push({
 			league: code,
 			season,
-			providerSource: PROVIDER_NATIVE_SOURCE,
+			providerSource: league.source,
 			catalogCompletedGames: games.length,
 			capturedGames: capturedGameCount,
 			reusedGames: reused,
@@ -373,6 +366,13 @@ for (const code of leagueArg) {
 				meanNetRatingResidual: mean(netResiduals),
 				maxNetRatingResidual: netResiduals.length ? Number(Math.max(...netResiduals).toFixed(3)) : null,
 				rowsWithinRoundingIdentity: netResiduals.filter((value) => Math.abs(value) <= 0.1).length,
+				// A published rating that its own points/possession pair cannot reproduce is a provider
+				// defect, not a box-estimate mismatch. Kept as its own count so one bad row cannot hide
+				// inside a maximum.
+				rowsFailingOwnIdentity: residuals.filter((value) => Math.abs(value) > 1).length,
+				gamesFailingOwnIdentity: [...new Set(teamResiduals
+					.filter((game) => game.teams.some((team) => team.offensiveRatingResidual !== null && Math.abs(team.offensiveRatingResidual) > 1))
+					.map((game) => game.gameId))],
 			},
 			interpretation: !captureEnabled
 				? 'Planning only: no request was made, so coverage and residuals are unmeasured.'

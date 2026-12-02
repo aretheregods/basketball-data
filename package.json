@@ -11,6 +11,7 @@
 		"audit:descriptive-metrics": "node scripts/audit_descriptive_metric_acceptance.mjs",
 		"audit:provider-native-ratings": "node scripts/audit_provider_native_ratings.mjs",
 		"audit:native-field-inventory": "node scripts/audit_native_field_inventory.mjs",
+		"audit:provider-native-window": "node scripts/audit_provider_native_window.mjs",
 		"capture:provider-native-ratings": "node scripts/capture_provider_native_ratings.mjs",
 		"reconcile:completed-games": "node scripts/reconcile_completed_games.mjs",
 		"audit:nba-scratch-rebuild": "node scripts/rebuild_nba_scratch.mjs",
