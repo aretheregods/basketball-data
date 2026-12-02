@@ -88,6 +88,16 @@ Follow these rules for all code you write.
   real season.
 - A test that writes canonical files is a data bug, not a test detail: point the
   stage at an isolated root and assert the canonical path is untouched.
+- `data/SQL` is the **only** catalog root. The root-level `data/*.sqlite` files are an
+  older snapshot (968 games behind on the NBA, and **no** WNBA games at all), so read
+  them only as a fallback. The Python application resolves catalogs through
+  `src/core/data_paths.py`, which prefers `data/SQL`, and reports the divergence with
+  `python -m src.core.data_paths --report <path>`.
+- One league can be stored under two spellings. Korisliiga exists as an empty
+  `FINNISH_KORISLIIGA.sqlite` and the real 432-game `FINNISH_KORSILIIGA.sqlite`;
+  resolve both through the alias map in `src/core/data_paths.py` instead of hard-coding
+  a file name, and treat a zero-byte catalog as a capture failure, never an empty
+  season.
 
 ## Testing Instructions
 
