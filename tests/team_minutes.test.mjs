@@ -58,4 +58,20 @@ test.describe('team game-length resolution', () => {
 		assert.equal(resolved.derived, false);
 		assert.equal(formatTeamMinutes(null), null);
 	});
+
+	test('a zero declaration resolves to the rounded roster sum', () => {
+		// The official NBA payload can publish `"0:00"` for a team while its players
+		// sum to a repeating decimal.
+		const resolved = resolveTeamGameMinutes(0, 239.999_999_999_999_97);
+		assert.equal(resolved.declared, null);
+		assert.equal(resolved.derived, true);
+		assert.equal(resolved.minutes, 240);
+	});
+
+	test('a declared total below the roster is raised to the roster sum', () => {
+		// `0022600260` stores `60` for a team whose players sum to 240.
+		const resolved = resolveTeamGameMinutes(60, 240);
+		assert.equal(resolved.minutes, 240);
+		assert.equal(resolved.derived, true);
+	});
 });

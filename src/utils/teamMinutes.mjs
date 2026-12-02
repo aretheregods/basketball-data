@@ -51,7 +51,9 @@ export function resolveTeamGameMinutes(declaredMinutes, playerMinutes) {
 	const declared = Number.isFinite(declaredMinutes) && Number(declaredMinutes) > 0 ? Number(declaredMinutes) : null;
 	const playerSum = Number.isFinite(playerMinutes) && Number(playerMinutes) > 0 ? Number(playerMinutes) : null;
 
-	if (declared === null) return { minutes: playerSum, declared, playerSum, derived: playerSum !== null };
+	// A zero or absent declared total still yields a roster-derived length, so it takes
+	// the same second rounding as an inferred overtime total.
+	if (declared === null) return { minutes: playerSum === null ? null : roundToSecond(playerSum), declared, playerSum, derived: playerSum !== null };
 	if (playerSum === null) return { minutes: declared, declared, playerSum, derived: false };
 
 	if (playerSum - declared > OT_DERIVATION_MINUTE_TOLERANCE) {

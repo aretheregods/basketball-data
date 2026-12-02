@@ -788,7 +788,9 @@ export async function transformStage(league, year, options = {}) {
 		}
 		if (!nblSchedule) {
 			try {
-				nblSchedule = JSON.parse(await fs.readFile(path.resolve('data/raw/nbl', `schedule_${year}.json`), 'utf8'));
+				// Read the schedule from this league's own capture directory, so a test or
+				// scratch league never inherits the production NBL schedule file.
+				nblSchedule = JSON.parse(await fs.readFile(path.resolve('data/raw', league, `schedule_${year}.json`), 'utf8'));
 			} catch {
 				nblSchedule = null;
 			}
@@ -801,6 +803,30 @@ export async function transformStage(league, year, options = {}) {
 				const canonicalId = nblMappings[name.toUpperCase()] || name.toLowerCase().replace(/[^a-z0-9\s-]/g, '').trim().replace(/\s+/g, '-');
 				for (const key of [team.external_id, team.id]) if (key !== undefined && key !== null) nblScheduleTeams.set(String(key), team);
 				if (name) nblTeamNames.set(name.toUpperCase(), canonicalId);
+			}
+		}
+	}
+
+	// Play-by-play period boundaries are event evidence for a game's real length. A
+	// roster sum can under- or over-count by a few minutes, but an overtime period
+	// cannot exist unless the game actually played one. Captured periods therefore
+	// outrank the roster rule wherever the provider recorded them, and they settle the
+	// games whose two teams derive different lengths from their own rosters.
+	const nblOvertimePeriodsByGame = new Map();
+	if (league.toLowerCase() === 'nbl' || league.toLowerCase().startsWith('nbl')) {
+		const pbpDirectory = path.resolve('data/raw', league, 'pbp', String(year));
+		for (const pbpFile of await fs.readdir(pbpDirectory).catch(() => [])) {
+			if (!pbpFile.endsWith('.json')) continue;
+			try {
+				const payload = JSON.parse(await fs.readFile(path.join(pbpDirectory, pbpFile), 'utf8'));
+				const events = Array.isArray(payload?.data?.play_by_play) ? payload.data.play_by_play : [];
+				if (events.length === 0) continue;
+				const overtimePeriods = new Set(events
+					.filter(event => String(event?.period_type || '').toLowerCase() === 'overtime' || Number(event?.period) > 4)
+					.map(event => String(event.period)));
+				nblOvertimePeriodsByGame.set(pbpFile.replace(/\.json$/, ''), overtimePeriods.size);
+			} catch {
+				// An unreadable capture is not evidence; the roster rule still applies.
 			}
 		}
 	}
@@ -1694,7 +1720,16 @@ export async function transformStage(league, year, options = {}) {
 					const pf = sumNullablePlayerStat(players, 'pf');
 					const pts = BaseNormalizer.toNullableNumber(teamObj.score);
 					const teamPlayerMinutes = players.reduce((sum, player) => sum + BaseNormalizer.parseMinutesToFloat(player.statistics?.min), 0);
-					const gameMinutes = resolveTeamGameMinutes(NBL_REGULATION_TEAM_MINUTES, teamPlayerMinutes);
+					const capturedOvertimePeriods = nblOvertimePeriodsByGame.get(gameId);
+					const gameMinutes = Number.isInteger(capturedOvertimePeriods)
+						// One extra period is five players x five minutes = 25 team-minutes.
+						? {
+							minutes: NBL_REGULATION_TEAM_MINUTES + 25 * capturedOvertimePeriods,
+							declared: NBL_REGULATION_TEAM_MINUTES,
+							playerSum: teamPlayerMinutes,
+							derived: capturedOvertimePeriods > 0,
+						}
+						: resolveTeamGameMinutes(NBL_REGULATION_TEAM_MINUTES, teamPlayerMinutes);
 
 					allTeams.push({
 						game_id: gameId,
@@ -1823,6 +1858,17 @@ export async function transformStage(league, year, options = {}) {
 					const tov = BaseNormalizer.toNullableNumber(tStats.turnovers);
 
 					const fullTeamName = `${teamCity} ${teamName}`.trim();
+					// Some official NBA payloads publish a partial team total ("0:00", "60:00",
+					// "168:00") while every player row sums to 240. Resolve the length with the
+					// same one-sided rule the other leagues use instead of trusting a
+					// below-roster total.
+					const rosterMinutes = (teamObj.players || []).reduce((sum, player) => {
+						const minutes = BaseNormalizer.parseMinutesToFloat(player?.statistics?.minutes);
+						return sum + (Number.isFinite(minutes) ? minutes : 0);
+					}, 0);
+					const gameMinutes = resolveTeamGameMinutes(
+						BaseNormalizer.parseMinutesToFloat(tStats.minutes), rosterMinutes,
+					);
 
 					allTeams.push({
 						game_id: gameId,
@@ -1830,7 +1876,9 @@ export async function transformStage(league, year, options = {}) {
 						team_name: fullTeamName,
 						team_abbreviation: teamAbbrev,
 						team_city: teamCity,
-						min: tStats.minutes ? String(BaseNormalizer.parseMinutesToFloat(tStats.minutes)) : null,
+						// The NBA stores team minutes as a bare decimal string, unlike the
+						// `MM:SS` vocabulary of the other leagues; keep that shape.
+						min: gameMinutes.minutes === null ? null : String(gameMinutes.minutes),
 						fgm,
 						fga,
 						fg_pct: BaseNormalizer.toNullableNumber(tStats.fieldGoalsPercentage),
@@ -2216,7 +2264,12 @@ export async function transformStage(league, year, options = {}) {
 			const matchType = String(match?.match_type ?? '').toLowerCase();
 			const seasonType = String(match?.season?.season_type ?? match?.season_type ?? '').toLowerCase();
 			const isInSeasonTournament = seasonType === 'in_season';
-			const isRegularOrPostseason = ['regular', 'regular_season', 'postseason', 'playoffs', 'finals'].includes(matchType) || ['regular', 'postseason', 'playoffs', 'finals'].includes(seasonType);
+			// Rosetta tags NBL finals as the singular `final`. Exclude practice/test/preseason
+			// season types so exhibition fixtures are not catalogued as league games.
+			const isExhibition = ['preseason', 'practice', 'test'].includes(seasonType);
+			const isRegularOrPostseason = !isExhibition
+				&& (['regular', 'regular_season', 'postseason', 'playoffs', 'final', 'finals'].includes(matchType)
+					|| ['regular', 'postseason', 'playoffs', 'final', 'finals'].includes(seasonType));
 			if (!match?.id || (!isRegularOrPostseason && !isInSeasonTournament)) continue;
 			const home = match.home_team || {};
 			const away = match.away_team || {};
