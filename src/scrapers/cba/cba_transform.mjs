@@ -1,6 +1,13 @@
 import fs from 'fs/promises';
 import path from 'path';
-import { BaseNormalizer } from '#utils';
+import { BaseNormalizer, resolveTeamGameMinutes, formatTeamMinutes } from '#utils';
+
+/**
+ * @description Regulation team-minute total for a 40-minute CBA game. The provider payload
+ * carries no team-level duration, so the roster is the only record of extra periods.
+ * @type {number}
+ */
+const REGULATION_TEAM_MINUTES = 200;
 
 /**
  * @description Canonical CBA team slug mapping, keyed by upper-cased team name
@@ -251,6 +258,8 @@ export async function transformCBA(rawDir, year, options = {}) {
 				const tov = withTeamResidual('tov', 'turnovers'), pf = teamStat('pf');
 				const pts = BaseNormalizer.toNullableNumber(teamObj.score);
 				const knownOtherScore = BaseNormalizer.toNullableNumber(otherScore);
+				const teamPlayerMinutes = players.reduce((sum, player) => sum + BaseNormalizer.parseMinutesToFloat(player.statistics?.min), 0);
+				const gameMinutes = resolveTeamGameMinutes(REGULATION_TEAM_MINUTES, teamPlayerMinutes);
 
 				allTeams.push({
 					game_id: gameId,
@@ -258,7 +267,7 @@ export async function transformCBA(rawDir, year, options = {}) {
 					team_name: BaseNormalizer.cleanString(rawTeamName),
 					team_abbreviation: rawTeamId || canonicalTeamId.substring(0, 4).toUpperCase(),
 					team_city: BaseNormalizer.cleanString(rawTeamName).split(' ')[0] || '',
-					min: '200:00',
+					min: formatTeamMinutes(gameMinutes.minutes),
 					fgm,
 					fga,
 					fg_pct: BaseNormalizer.calculateNullableRate(fgm, fga, 3),

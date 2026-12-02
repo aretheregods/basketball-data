@@ -1,6 +1,14 @@
 import fs from 'fs/promises';
 import path from 'path';
-import { BaseNormalizer, EuropeanEntityResolver } from '#utils';
+import { BaseNormalizer, EuropeanEntityResolver, resolveTeamGameMinutes, formatTeamMinutes } from '#utils';
+
+/**
+ * @description Regulation team-minute total for the 40-minute FIBA competitions this
+ * adapter handles. The European providers publish no team-level duration field at all, so
+ * this is the only declared length available; overtime is recovered from the roster below.
+ * @type {number}
+ */
+const REGULATION_TEAM_MINUTES = 200;
 
 /** @param {unknown} value @returns {string} */
 function normalizeScheduleTeamName(value) {
@@ -318,6 +326,7 @@ export async function transformEurope(rawDir, year, options = {}) {
 				const teamStatFields = ['fgm', 'fga', 'fg3m', 'fg3a', 'ftm', 'fta', 'oreb', 'dreb', 'reb', 'ast', 'stl', 'blk', 'tov', 'pf'];
 				const teamStatValues = Object.fromEntries(teamStatFields.map(field => [field, []]));
 				const playerPointValues = [];
+				const playerMinuteValues = [];
 				const readStat = value => isNullableStatLeague ? BaseNormalizer.toNullableNumber(value) : Number(value ?? 0);
 
 				for (const p of players) {
@@ -358,6 +367,7 @@ export async function transformEurope(rawDir, year, options = {}) {
 					const tov = readStat(stats.tov);
 					const pf = readStat(stats.pf);
 					const minutesFloat = BaseNormalizer.parseMinutesToFloat(stats.min);
+					playerMinuteValues.push(minutesFloat);
 
 					for (const [field, value] of Object.entries({ fgm, fga, fg3m, fg3a, ftm, fta, oreb, dreb, reb, ast, stl, blk, tov, pf })) {
 						teamStatValues[field].push(value);
@@ -485,13 +495,19 @@ export async function transformEurope(rawDir, year, options = {}) {
 				const finalTov = finalStat('tov');
 				const finalPf = finalStat('pf');
 
+				// The provider has no team duration field, so the lineup's minutes are the only
+				// record of extra periods. A nullable-stat league can report a null player minute;
+				// those parse to 0 and can only under-count the roster, never inflate it.
+				const teamPlayerMinutes = playerMinuteValues.reduce((sum, value) => sum + value, 0);
+				const gameMinutes = resolveTeamGameMinutes(REGULATION_TEAM_MINUTES, teamPlayerMinutes);
+
 				allTeams.push({
 					game_id: gameId,
 					team_id: resolvedTeamId,
 					team_name: BaseNormalizer.cleanString(teamName),
 					team_abbreviation: outputTeamAbbreviation,
 					team_city: 'Europe',
-					min: '200',
+					min: formatTeamMinutes(gameMinutes.minutes),
 					fgm: finalFgm,
 					fga: finalFga,
 					fg_pct: isNullableStatLeague ? BaseNormalizer.calculateNullableRate(finalFgm, finalFga, 4) : (finalFga > 0 ? Number((finalFgm / finalFga).toFixed(4)) : 0.0),

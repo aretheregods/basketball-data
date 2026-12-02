@@ -2,7 +2,14 @@ import fs from 'fs/promises';
 import fsSync from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'path';
-import { BaseNormalizer } from '#utils';
+import { BaseNormalizer, resolveTeamGameMinutes, formatTeamMinutes } from '#utils';
+
+/**
+ * @description Regulation team-minute total for a 40-minute NBL game. The provider payload
+ * carries no team-level duration, so the roster is the only record of extra periods.
+ * @type {number}
+ */
+const NBL_REGULATION_TEAM_MINUTES = 200;
 import { transformEurope } from '../scrapers/europe/europe_transform.mjs';
 import { transformBLeague } from '../scrapers/bleague/bleague_transform.mjs';
 import { transformCBA } from '../scrapers/cba/cba_transform.mjs';
@@ -1686,6 +1693,8 @@ export async function transformStage(league, year, options = {}) {
 					const tov = sumNullablePlayerStat(players, 'tov');
 					const pf = sumNullablePlayerStat(players, 'pf');
 					const pts = BaseNormalizer.toNullableNumber(teamObj.score);
+					const teamPlayerMinutes = players.reduce((sum, player) => sum + BaseNormalizer.parseMinutesToFloat(player.statistics?.min), 0);
+					const gameMinutes = resolveTeamGameMinutes(NBL_REGULATION_TEAM_MINUTES, teamPlayerMinutes);
 
 					allTeams.push({
 						game_id: gameId,
@@ -1693,7 +1702,7 @@ export async function transformStage(league, year, options = {}) {
 						team_name: BaseNormalizer.cleanString(rawTeamName),
 						team_abbreviation: teamAbbreviation,
 						team_city: BaseNormalizer.cleanString(rawTeamName).split(' ')[0] || '',
-						min: '200:00',
+						min: formatTeamMinutes(gameMinutes.minutes),
 						fgm,
 						fga,
 						fg_pct: nullableRate(fgm, fga),

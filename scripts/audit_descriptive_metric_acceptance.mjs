@@ -28,17 +28,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { resolveTeamGameMinutes } from '../src/utils/teamMinutes.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_PROVIDER_DIRECTORY = path.join(ROOT, 'data/raw/bleague/pbp/2026');
 const DEFAULT_SQL_DIRECTORY = path.join(ROOT, 'data/SQL');
-
-/**
- * One extra period is five players x five minutes = 25 player-minutes, so a sum that
- * exceeds the declared total by more than five minutes cannot be rounding. The 1–5
- * minute band is a roster-minute defect, reported separately and not derived from.
- */
-const OT_DERIVATION_MINUTE_TOLERANCE = 5;
 
 const DATABASES = Object.freeze({
 	NBA: 'NBA.sqlite', WNBA: 'WNBA.sqlite', EUROLEAGUE: 'EUROLEAGUE.sqlite', EUROCUP: 'EUROCUP.sqlite',
@@ -1114,11 +1108,15 @@ export function auditLeagueCoverage({ players, teams, playerColumns, pbpEvents =
 	}
 
 	// Overtime-aware team minutes. NBA and WNBA team rows already include overtime
-	// (240/265/290 and 200/225/300); the other seven leagues pin the team row at a
-	// regulation total, so the player rows are the only record of extra periods.
-	// Taking the larger of the two never shrinks a denominator, so a missing roster
-	// row cannot reduce it.
+	// (240/265/290 and 200/225/300); B.League carries the provider's `PlayTime`; and the
+	// six leagues whose providers publish no team length derive it from the roster. Since
+	// that derivation is shared with the adapters (`src/utils/teamMinutes.mjs`), the
+	// derived value now equals the declared value on a correct row, and this audit's
+	// derivation only still moves a denominator on rows loaded before the fix. Taking the
+	// larger of the two never shrinks a denominator, so a missing roster row cannot reduce
+	// it.
 	const effectiveTeamMinutes = new Map();
+	const resolvedTeamLengths = new Map();
 	const declaredTeamMinuteValues = {};
 	let teamGamesWithoutRoster = 0;
 	for (const [gameId, rows] of byGame) {
@@ -1132,11 +1130,12 @@ export function auditLeagueCoverage({ players, teams, playerColumns, pbpEvents =
 			const roster = playersByGameTeam.get(key);
 			if (!roster || roster.length === 0) { teamGamesWithoutRoster += 1; effectiveTeamMinutes.set(key, declared); continue; }
 			const playerSum = roster.reduce((sum, row) => sum + (parseMinutes(row.min) ?? 0), 0);
-			// Only a player-sum above the declared total by more than one extra period's
-			// worth of minutes implies overtime. Smaller excesses are second rounding or a
-			// roster defect and must not move every denominator in the game.
-			const resolved = declared !== null && playerSum - declared <= OT_DERIVATION_MINUTE_TOLERANCE ? declared : Math.max(declared ?? 0, playerSum);
-			effectiveTeamMinutes.set(key, resolved);
+			// The overtime rule lives in `src/utils/teamMinutes.mjs` and is shared with the
+			// league adapters, so the audit cannot apply a different tolerance or a different
+			// rounding than the transform that produced the row being audited.
+			const teamLength = resolveTeamGameMinutes(declared, playerSum);
+			resolvedTeamLengths.set(key, teamLength);
+			effectiveTeamMinutes.set(key, teamLength.minutes);
 		}
 	}
 
@@ -1252,13 +1251,8 @@ export function auditLeagueCoverage({ players, teams, playerColumns, pbpEvents =
 	// How much the derived overtime minutes actually move a published value.
 	let rowsWhereDerivedMinutesChangeValue = 0;
 	let overtimeTeamGames = 0;
-	for (const [gameId, rows] of byGame) {
-		for (const teamRow of rows) {
-			const key = `${gameId}:${teamRow.team_id}`;
-			const declared = parseMinutes(teamRow.min);
-			const effective = effectiveTeamMinutes.get(key);
-			if (declared !== null && effective !== null && effective - declared > 5) overtimeTeamGames += 1;
-		}
+	for (const teamLength of resolvedTeamLengths.values()) {
+		if (teamLength.derived) overtimeTeamGames += 1;
 	}
 	for (const row of analysisPlayers) {
 		const key = `${row.game_id}:${row.team_id}`;
@@ -1297,11 +1291,22 @@ export function auditLeagueCoverage({ players, teams, playerColumns, pbpEvents =
 			}
 		}
 	}
+	// After the transform carries the roster-derived length, the declared values are the
+	// evidence that the length is real. A league's modal declared length is its regulation
+	// length (the provider vocabulary differs: `"200:00"`, `"200"`, `240`), so any team row
+	// above it is an extended game. This check reads the published rows only; it never
+	// derives a value and therefore cannot launder the pre-fix state.
+	const declaredCounts = Object.entries(declaredTeamMinuteValues).sort((a, b) => b[1] - a[1]);
+	const regulationDeclaredTeamMinutes = declaredCounts.length > 0 ? Number(declaredCounts[0][0]) : null;
+	const teamGamesWithExtendedMinutes = regulationDeclaredTeamMinutes === null ? 0 : declaredCounts
+		.filter(([label]) => Number(label) > regulationDeclaredTeamMinutes + 0.5)
+		.reduce((sum, [, count]) => sum + count, 0);
 	// Minutes: the team row is authoritative only where the league already includes
 	// overtime in it. The buckets separate display rounding from extra periods.
 	const minutesReconciliation = {
 		compared: 0, maxAbsoluteMinutesError: 0, declaredTeamMinuteValues,
 		teamGamesWithoutRoster, overtimeTeamGames, rowsWhereDerivedMinutesChangeValue,
+		regulationDeclaredTeamMinutes, teamGamesWithExtendedMinutes,
 		buckets: { exact: 0, withinOneSecond: 0, withinOneMinute: 0, withinFiveMinutes: 0, overFiveMinutes: 0 },
 		unparseableTeamRows: 0, largeResiduals: [],
 	};
