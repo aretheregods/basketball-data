@@ -1,7 +1,7 @@
 import { HTTPClient } from '#utils';
 
 /**
- * @description Harvester for Finnish Korisliiga schedules from basket.fi Pena REST API.
+ * @description Harvester for Korisliiga schedules from basket.fi Pena REST API.
  * Discovers and collects match IDs across Korisliiga seasons.
  */
 export class KorisliigaHarvester extends HTTPClient {

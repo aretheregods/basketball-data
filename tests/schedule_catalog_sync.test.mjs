@@ -340,7 +340,7 @@ test('Korisliiga official schedule catalog includes all fixtures and preserves m
 		}));
 		db.exec(`CREATE TABLE teams(id TEXT PRIMARY KEY,canonical_name TEXT,country_code TEXT,primary_domestic_league_id TEXT);
 			CREATE TABLE games(id TEXT PRIMARY KEY,competition_id TEXT,season_id TEXT,game_date TEXT,home_team_id TEXT,away_team_id TEXT,home_score INTEGER,away_score INTEGER,event_type TEXT,event_name TEXT,is_special_event INTEGER);`);
-		const result = readScheduleCatalog(db, '2026', 'finnish_korsiliiga', root);
+		const result = readScheduleCatalog(db, '2026', 'korisliiga', root);
 		assert.equal(result.games.length, 1);
 		assert.equal(result.teams.length, 2);
 		assert.deepEqual(result.teams.map((team) => team.id).sort(), ['bisons-loimaa', 'ktp-basket']);
@@ -578,8 +578,8 @@ test('league D1 target map supports per-service routing and explicit legacy over
 	delete process.env.D1_DATABASE_NAME;
 	try {
 		assert.equal(resolveD1DatabaseName('nba', undefined), 'sports-data-nba');
-		assert.equal(resolveD1DatabaseName('finnish_korsiliiga', undefined), 'sports-data-finnish-korisliiga');
-		assert.equal(resolveD1DatabaseName('korisliiga', undefined), 'sports-data-finnish-korisliiga');
+		assert.equal(resolveD1DatabaseName('korisliiga', undefined), 'sports-data-korisliiga');
+		assert.equal(resolveD1DatabaseName('korisliiga', undefined), 'sports-data-korisliiga');
 		assert.equal(resolveD1DatabaseName('nba', 'isolated-test-db'), 'isolated-test-db');
 	} finally {
 		if (prior === undefined) delete process.env.D1_DATABASE_NAME;
@@ -627,9 +627,9 @@ test('European Stage 4 selection is limited to supported API competitions', asyn
 	assert.deepEqual(await resolveSupportedEuropeanLeagueIds(undefined), ['euroleague']);
 	assert.deepEqual(
 		(await resolveSupportedEuropeanLeagueIds('all')).sort(),
-		['bnxt', 'eurocup', 'euroleague', 'finnish_korsiliiga'],
+		['bnxt', 'eurocup', 'euroleague', 'korisliiga'],
 	);
-	assert.deepEqual(await resolveSupportedEuropeanLeagueIds('korisliiga'), ['finnish_korsiliiga']);
+	assert.deepEqual(await resolveSupportedEuropeanLeagueIds('korisliiga'), ['korisliiga']);
 	await assert.rejects(resolveSupportedEuropeanLeagueIds('acb'), /No API-supported European league/);
 	await assert.rejects(syncStage('acb', '2026', { local: true }), /No dedicated D1 target/);
 });

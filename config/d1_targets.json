@@ -9,7 +9,6 @@
     "euroleague": "sports-data-euroleague",
     "eurocup": "sports-data-eurocup",
     "bnxt": "sports-data-bnxt",
-    "finnish_korsiliiga": "sports-data-finnish-korisliiga",
-    "korisliiga": "sports-data-finnish-korisliiga"
+    "korisliiga": "sports-data-korisliiga"
   }
 }

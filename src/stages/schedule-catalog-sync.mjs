@@ -166,7 +166,7 @@ export function readScheduleCatalog(db, season, leagueId = '', root = process.cw
 		? readOfficialNbaSchedule(root, season)
 		: normalizedLeague === 'wnba'
 			? readCachedWnbaSchedule(root, season)
-			: normalizedLeague === 'finnish_korsiliiga'
+			: normalizedLeague === 'korisliiga'
 				? readKorisliigaSchedule(root, season)
 			: { games: [], teams: [] };
 	const gamesById = new Map(databaseGames.map((game) => [String(game.id), game]));

@@ -8,7 +8,7 @@ const manifest = JSON.parse(await readFile(path.join(captureRoot, 'manifest.json
 const root = path.resolve(import.meta.dirname, '..');
 const databasePaths = {
 	bnxt: path.join(root, 'data/SQL/BNXT.sqlite'),
-	korisliiga: path.join(root, 'data/SQL/FINNISH_KORSILIIGA.sqlite'),
+	korisliiga: path.join(root, 'data/SQL/KORISLIIGA.sqlite'),
 };
 const fields = ['fgm', 'fga', 'fg3m', 'fg3a', 'ftm', 'fta', 'oreb', 'dreb', 'reb', 'ast', 'stl', 'blk', 'tov', 'pf', 'pts', 'plus_minus'];
 const reports = [];

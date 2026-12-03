@@ -4,7 +4,7 @@ import { BaseNormalizer, HTTPClient } from '#utils';
 import { KorisliigaHarvester } from './harvesters/KorisliigaHarvester.mjs';
 
 /**
- * @description Scraper for Finnish Korisliiga domestic basketball competition.
+ * @description Scraper for Korisliiga domestic basketball competition.
  * Fetches, caches, parses, and normalizes Korisliiga game box score statistics from basket.fi.
  */
 export class KorisliigaScraper extends HTTPClient {

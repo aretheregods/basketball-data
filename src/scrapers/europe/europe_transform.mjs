@@ -248,8 +248,7 @@ export async function transformEurope(rawDir, year, options = {}) {
 				gbl: 'Greek Basketball League',
 				israel: 'Israeli Basketball Super League',
 				bnxt: 'BNXT League',
-				korisliiga: 'Finnish Korisliiga',
-				finnish_korsiliiga: 'Finnish Korisliiga'
+				korisliiga: 'Korisliiga'
 			};
 			const compName = compNames[competitionId] || competitionId.toUpperCase();
 			const compType = ['euroleague', 'eurocup', 'bcl'].includes(competitionId) ? 'continental' : 'domestic';
@@ -553,7 +552,7 @@ export async function transformEurope(rawDir, year, options = {}) {
 	// Club codes preserve identity through sponsor/name changes within a league.
 	const competitionByProviderCode = { E: 'euroleague', U: 'eurocup', B: 'bcl', N: 'bnxt' };
 	const providerCodeByCompetition = { euroleague: 'E', eurocup: 'U', bcl: 'B', bnxt: 'N', korisliiga: 'F' };
-	const competitionNames = { euroleague: 'EuroLeague', eurocup: 'EuroCup', bcl: 'Basketball Champions League', bnxt: 'BNXT League', korisliiga: 'Finnish Korisliiga' };
+	const competitionNames = { euroleague: 'EuroLeague', eurocup: 'EuroCup', bcl: 'Basketball Champions League', bnxt: 'BNXT League', korisliiga: 'Korisliiga' };
 	// Provider team IDs outlive sponsor/display-name changes. First bind each
 	// schedule source ID to a stable identity from any matching box score, then
 	// use that binding for schedule-only games regardless of source ordering.

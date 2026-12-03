@@ -28,7 +28,7 @@ export function extractKorisliigaPbpStateToken(tabLink, fixtureId) {
 }
 
 /**
- * @description Harvester for Finnish Korisliiga Play-by-Play data.
+ * @description Harvester for Korisliiga Play-by-Play data.
  * Retrieves provider-native events when available. The Basket.fi game endpoint currently
  * exposes period totals only; those are retained as summaries and never fabricated into events.
  */
@@ -208,7 +208,7 @@ export class KorisliigaPbpHarvester extends HTTPClient {
 	}
 
 	/**
-	 * @description Fetches Finnish Korisliiga raw play-by-play data using multi-tier retrieval.
+	 * @description Fetches Korisliiga raw play-by-play data using multi-tier retrieval.
 	 * Checks the immutable event cache first, then queries Basket.fi and its official Sportradar widget.
 	 * If the widget has no event feed, period totals remain summary-only data.
 	 *

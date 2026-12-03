@@ -13,7 +13,7 @@ import { loadStage, initDatabase } from '../src/stages/3-load.mjs';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-test.describe('Finnish Korisliiga Scraper & Pipeline Integration', () => {
+test.describe('Korisliiga Scraper & Pipeline Integration', () => {
 	const league = 'europe_korisliiga_test';
 	const year = '2024';
 

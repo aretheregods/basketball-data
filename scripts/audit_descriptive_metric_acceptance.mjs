@@ -36,7 +36,7 @@ const DEFAULT_SQL_DIRECTORY = path.join(ROOT, 'data/SQL');
 
 const DATABASES = Object.freeze({
 	NBA: 'NBA.sqlite', WNBA: 'WNBA.sqlite', EUROLEAGUE: 'EUROLEAGUE.sqlite', EUROCUP: 'EUROCUP.sqlite',
-	BNXT: 'BNXT.sqlite', KORISLIIGA: 'FINNISH_KORSILIIGA.sqlite', BLEAGUE: 'BLEAGUE.sqlite', CBA: 'CBA.sqlite', NBL: 'NBL.sqlite',
+	BNXT: 'BNXT.sqlite', KORISLIIGA: 'KORISLIIGA.sqlite', BLEAGUE: 'BLEAGUE.sqlite', CBA: 'CBA.sqlite', NBL: 'NBL.sqlite',
 });
 
 /** Formula/version owners. A metric with no owner is not implemented. */

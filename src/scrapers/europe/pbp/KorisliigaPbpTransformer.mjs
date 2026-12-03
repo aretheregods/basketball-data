@@ -1,6 +1,6 @@
 /**
  * @file KorisliigaPbpTransformer.mjs
- * @description Transformer for Finnish Korisliiga Play-by-Play streams.
+ * @description Transformer for Korisliiga Play-by-Play streams.
  * Parses FIBA regulation and overtime clocks, normalizes Finnish/FIBA action descriptions
  * into standard event codes, tracks substitutions to generate 5-on-5 stint intervals.
  */
@@ -54,7 +54,7 @@ export function parseKorisliigaClock(clockStr) {
 }
 
 /**
- * @description Normalizes Finnish Korisliiga action types, Finnish descriptions and qualifiers into standard event codes.
+ * @description Normalizes Korisliiga action types, Finnish descriptions and qualifiers into standard event codes.
  * @param {string} actionType
  * @param {boolean} [isSuccessful=false]
  * @param {string} [subType='']
@@ -167,7 +167,7 @@ export function extractKorisliigaWidgetStarterContext(rawPayload) {
 }
 
 /**
- * @description Lineup State Machine for Finnish Korisliiga PBP events.
+ * @description Lineup State Machine for Korisliiga PBP events.
  * Groups events by period and constructs 5-on-5 stint intervals.
  * @param {string} gameId
  * @param {string} competitionId
@@ -307,7 +307,7 @@ function buildStintsFromEvents(gameId, competitionId, events) {
 }
 
 /**
- * @description Transforms raw Finnish Korisliiga play-by-play payload into standardized event rows and stint intervals.
+ * @description Transforms raw Korisliiga play-by-play payload into standardized event rows and stint intervals.
  * @param {string} gameId - Game identifier
  * @param {Object} rawPayload - Raw Korisliiga play-by-play payload object
  * @returns {{ events: Object[], stints: Object[] }}

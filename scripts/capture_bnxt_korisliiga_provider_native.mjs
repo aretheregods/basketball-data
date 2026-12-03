@@ -98,7 +98,7 @@ async function captureKorisliiga() {
 		manifest.entries.push({ league: 'korisliiga', error: 'No provider season_public_id matched local season 2026' });
 		return;
 	}
-	const games = gamesFor('FINNISH_KORSILIIGA.sqlite', "AND season_id = '2026'");
+	const games = gamesFor('KORISLIIGA.sqlite', "AND season_id = '2026'");
 	const selected = limit > 0 ? games.slice(0, limit) : games;
 	for (const game of selected) {
 		const match = String(game.id).match(/^F\d{4}_(.+)$/);

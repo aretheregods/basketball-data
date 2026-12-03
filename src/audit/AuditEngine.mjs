@@ -131,7 +131,7 @@ export class AuditEngine {
 			adriatic_basketball: ['aba'],
 			israeli_basketball: ['bsl', 'israel'],
 			bnxt: ['bnxt'],
-			finnish_korsiliiga: ['korisliiga'],
+			korisliiga: ['korisliiga'],
 			british_basketball: ['british_basketball', 'bbl_gb']
 		};
 		const root = leagueKey === 'europe' ? path.resolve('data/raw/europe/pbp') : null;
@@ -209,7 +209,7 @@ export class AuditEngine {
 			adriatic_basketball: ['aba'],
 			israeli_basketball: ['bsl', 'israel'],
 			bnxt: ['bnxt'],
-			finnish_korsiliiga: ['korisliiga'],
+			korisliiga: ['korisliiga'],
 			british_basketball: ['british_basketball']
 		};
 		for (const folder of europeanCompetitionFolders[leagueKey] || []) {

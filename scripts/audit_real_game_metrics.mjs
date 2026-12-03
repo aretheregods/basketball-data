@@ -20,7 +20,7 @@ const LEAGUES = {
 	euroleague: { database: 'EUROLEAGUE.sqlite', competitionId: 'euroleague', databaseSeason: (year) => year, sourceDirectory: 'europe', sourceSeason: (year) => year },
 	eurocup: { database: 'EUROCUP.sqlite', competitionId: 'eurocup', databaseSeason: (year) => year, sourceDirectory: 'europe', sourceSeason: (year) => year },
 	bnxt: { database: 'BNXT.sqlite', competitionId: 'bnxt', databaseSeason: (year) => year, sourceDirectory: 'europe', sourceSeason: (year) => year },
-	korisliiga: { database: 'FINNISH_KORSILIIGA.sqlite', competitionId: 'korisliiga', databaseSeason: (year) => year, sourceDirectory: 'europe', sourceSeason: (year) => year },
+	korisliiga: { database: 'KORISLIIGA.sqlite', competitionId: 'korisliiga', databaseSeason: (year) => year, sourceDirectory: 'europe', sourceSeason: (year) => year },
 	bleague: { database: 'BLEAGUE.sqlite', competitionId: 'bleague', databaseSeason: (year) => year, sourceDirectory: 'bleague', sourceSeason: (year) => year },
 	cba: { database: 'CBA.sqlite', competitionId: 'cba', databaseSeason: (year) => year, sourceDirectory: 'cba', sourceSeason: (year) => year },
 	nbl: { database: 'NBL.sqlite', competitionId: 'nbl', databaseSeason: (year) => year, sourceDirectory: 'nbl', sourceSeason: (year) => year },

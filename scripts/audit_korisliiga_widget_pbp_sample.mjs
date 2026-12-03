@@ -9,7 +9,7 @@ const projectRoot = path.resolve(import.meta.dirname, '..');
 const workspaceRoot = path.resolve(projectRoot, '..');
 const schedulePath = path.join(projectRoot, 'data/raw/europe/schedule_korisliiga_2026.json');
 const captureRoot = path.join(projectRoot, 'data/raw/provider-native-captures/korisliiga-widget-sample-2026-11-30');
-const databasePath = path.join(projectRoot, 'data/SQL/FINNISH_KORSILIIGA.sqlite');
+const databasePath = path.join(projectRoot, 'data/SQL/KORISLIIGA.sqlite');
 const reportPath = path.join(workspaceRoot, 'docs/analysis-audits/korisliiga-2026-widget-pbp-multigame-audit.json');
 const games = [
 	{ label: 'reg-20260929', publicId: '4f88daf3-b60a-5822-aa6f-965309c48522' },
@@ -67,7 +67,7 @@ const report = {
 	capturedAt: new Date().toISOString(),
 	league: 'korisliiga',
 	season: '2026',
-	localBoxScoreDatabase: 'basketball-data/data/SQL/FINNISH_KORSILIIGA.sqlite',
+	localBoxScoreDatabase: 'basketball-data/data/SQL/KORISLIIGA.sqlite',
 	localBoxScoreDatabaseSha256: boxDatabaseHash,
 	sampleSize: games.length,
 	selection: 'Five overtime fixtures, two regulation fixtures (including the first captured KTP–Bisons game), one close finish, and the latest available completed game in this audit window.',

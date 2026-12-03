@@ -94,7 +94,7 @@ export class EuropeScraper extends HTTPClient {
 			israel: new IsraeliScraper(),
 			bnxt: new BnxtScraper(),
 			korisliiga: new KorisliigaScraper(),
-			finnish_korsiliiga: new KorisliigaScraper()
+			korisliiga: new KorisliigaScraper()
 		};
 
 		// Dynamically register any other requested competitions/domestic leagues to share the EuroleagueEngine
@@ -120,7 +120,7 @@ export class EuropeScraper extends HTTPClient {
 					this.engines[comp] = new IsraeliScraper();
 				} else if (comp === 'bnxt') {
 					this.engines[comp] = new BnxtScraper();
-				} else if (comp === 'korisliiga' || comp === 'finnish_korsiliiga') {
+				} else if (comp === 'korisliiga') {
 					this.engines[comp] = new KorisliigaScraper();
 				} else {
 					this.engines[comp] = new EuroleagueEngine();
@@ -169,7 +169,7 @@ export class EuropeScraper extends HTTPClient {
 				gameData.genius_id || gameData.geniusId || gameData.genius_match_id || null;
 			return this.bnxtPbpHarvester.fetchBnxtPbp(gameId, year, geniusMatchId);
 		}
-		if (prefix === 'F' || clean.includes('_korisliiga_') || compOption === 'korisliiga' || compOption === 'finnish_korsiliiga') {
+		if (prefix === 'F' || clean.includes('_korisliiga_') || compOption === 'korisliiga') {
 			return this.korisliigaPbpHarvester.fetchKorisliigaPbp(gameId, year);
 		}
 		return this.pbpHarvester.fetchEuroleaguePbp(gameId, year);

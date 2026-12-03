@@ -430,7 +430,7 @@ export async function transformStage(league, year, options = {}) {
 				if (prefix === 'N' || clean.includes('_bnxt_') || compId.includes('bnxt')) {
 					return transformBnxtPbp(gameId, rawData, canonicalTeamsByGame.get(String(gameId)) || null);
 				}
-				if (prefix === 'F' || clean.includes('_korisliiga_') || compId.includes('korisliiga') || compId.includes('finnish_korsiliiga')) {
+				if (prefix === 'F' || clean.includes('_korisliiga_') || compId.includes('korisliiga') || compId.includes('korisliiga')) {
 					return transformKorisliigaPbp(gameId, rawData);
 				}
 				return transformEuroleaguePbp(gameId, rawData, canonicalTeamsByGame.get(String(gameId)) || null);

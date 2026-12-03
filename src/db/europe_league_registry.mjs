@@ -92,9 +92,9 @@ const EUROPE_LEAGUE_REGISTRY = {
 		competitions: ['bnxt'],
 		type: 'domestic'
 	},
-	finnish_korsiliiga: {
-		dbFile: 'finnish_korsiliiga.sqlite',
-		competitions: ['korisliiga', 'finnish_korsiliiga'],
+	korisliiga: {
+		dbFile: 'korisliiga.sqlite',
+		competitions: ['korisliiga'],
 		type: 'domestic'
 	},
 	british_basketball: {

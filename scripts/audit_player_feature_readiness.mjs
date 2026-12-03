@@ -10,7 +10,7 @@ const LEAGUE_DATABASES = Object.freeze({
 	EUROLEAGUE: 'EUROLEAGUE.sqlite',
 	EUROCUP: 'EUROCUP.sqlite',
 	BNXT: 'BNXT.sqlite',
-	FINNISH_KORISLIIGA: 'FINNISH_KORSILIIGA.sqlite',
+	KORISLIIGA: 'KORISLIIGA.sqlite',
 	BLEAGUE: 'BLEAGUE.sqlite',
 	CBA: 'CBA.sqlite',
 	NBL: 'NBL.sqlite',

@@ -135,7 +135,7 @@ export async function extractStage(scraper, league, year, options = {}) {
 				subFolder = 'aba';
 			} else if (comp.includes('bnxt')) {
 				subFolder = 'bnxt';
-			} else if (comp.includes('korisliiga') || comp.includes('finnish_korsiliiga')) {
+			} else if (comp.includes('korisliiga') || comp.includes('korisliiga')) {
 				subFolder = 'korisliiga';
 			} else if (comp.includes('eurocup')) {
 				subFolder = 'eurocup';

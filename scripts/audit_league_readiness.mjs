@@ -20,9 +20,10 @@ export const SUPPORTED_LEAGUES = [
 	{ code: 'euroleague', database: 'EUROLEAGUE.sqlite' },
 	{ code: 'eurocup', database: 'EUROCUP.sqlite' },
 	{ code: 'bnxt', database: 'BNXT.sqlite' },
-	// The Korisliiga pipeline writes the misspelled canonical file; the two correctly spelled
-	// names in the same directory are empty artifacts and must not be read as the league.
-	{ code: 'korisliiga', database: 'FINNISH_KORSILIIGA.sqlite' },
+	// Korisliiga is the league's real name, so the catalog is `KORISLIIGA.sqlite`. Older
+	// captures wrote `FINNISH_` prefixes (one with the middle syllables transposed); the
+	// Python resolver maps those to the canonical stem and must not be bypassed here.
+	{ code: 'korisliiga', database: 'KORISLIIGA.sqlite' },
 	{ code: 'bleague', database: 'BLEAGUE.sqlite' },
 	{ code: 'cba', database: 'CBA.sqlite' },
 	{ code: 'nbl', database: 'NBL.sqlite' },

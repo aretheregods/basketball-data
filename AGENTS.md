@@ -93,11 +93,12 @@ Follow these rules for all code you write.
   them only as a fallback. The Python application resolves catalogs through
   `src/core/data_paths.py`, which prefers `data/SQL`, and reports the divergence with
   `python -m src.core.data_paths --report <path>`.
-- One league can be stored under two spellings. Korisliiga exists as an empty
-  `FINNISH_KORISLIIGA.sqlite` and the real 432-game `FINNISH_KORSILIIGA.sqlite`;
-  resolve both through the alias map in `src/core/data_paths.py` instead of hard-coding
-  a file name, and treat a zero-byte catalog as a capture failure, never an empty
-  season.
+- Korisliiga is the Finnish league's real name, so its catalog is `KORISLIIGA.sqlite`
+  (432 games, 306 final). Earlier captures wrote `FINNISH_`-prefixed stems, one of them
+  with the two middle syllables transposed (`KORSILIIGA`), and left one zero-byte file
+  behind. Resolve every spelling through `src/core/data_paths.py` instead of
+  hard-coding a file name, and treat a zero-byte catalog as a capture failure, never as
+  an empty season.
 
 ## Testing Instructions
 

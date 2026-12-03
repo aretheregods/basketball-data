@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 const DATABASES = Object.freeze({
 	NBA: 'NBA.sqlite', WNBA: 'WNBA.sqlite', EUROLEAGUE: 'EUROLEAGUE.sqlite', EUROCUP: 'EUROCUP.sqlite',
-	BNXT: 'BNXT.sqlite', KORISLIIGA: 'FINNISH_KORSILIIGA.sqlite', BLEAGUE: 'BLEAGUE.sqlite', CBA: 'CBA.sqlite', NBL: 'NBL.sqlite',
+	BNXT: 'BNXT.sqlite', KORISLIIGA: 'KORISLIIGA.sqlite', BLEAGUE: 'BLEAGUE.sqlite', CBA: 'CBA.sqlite', NBL: 'NBL.sqlite',
 });
 const PLAYER_FIELDS = ['pts', 'reb', 'ast', 'stl', 'blk', 'fga', 'fgm', 'fg3m', 'fg3a', 'fta', 'ftm', 'tov', 'oreb', 'dreb', 'pf', 'plus_minus'];
 const TEAM_FIELDS = ['pts', 'fga', 'fgm', 'fg3m', 'fg3a', 'fta', 'ftm', 'tov', 'oreb', 'dreb', 'reb', 'ast', 'stl', 'blk', 'pf', 'plus_minus'];

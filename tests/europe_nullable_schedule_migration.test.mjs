@@ -9,7 +9,7 @@ test('Europe catalog migration preserves old rows and allows source-undated game
 		db.exec(`
 			CREATE TABLE competitions(id TEXT PRIMARY KEY,name TEXT NOT NULL,type TEXT NOT NULL);
 			CREATE TABLE teams(id TEXT PRIMARY KEY,canonical_name TEXT NOT NULL,country_code TEXT NOT NULL);
-			INSERT INTO competitions VALUES ('korisliiga','Finnish Korisliiga','domestic');
+			INSERT INTO competitions VALUES ('korisliiga','Korisliiga','domestic');
 			INSERT INTO teams VALUES ('team-a','Team A','FI');
 			INSERT INTO teams VALUES ('team-b','Team B','FI');
 			CREATE TABLE games (
@@ -21,7 +21,7 @@ test('Europe catalog migration preserves old rows and allows source-undated game
 			INSERT INTO games(id,competition_id,season_id,game_date,home_team_id,away_team_id,home_score,away_score,game_state)
 			VALUES ('existing','korisliiga','2026','2026-10-02','team-a','team-b',87,64,'final');
 		`);
-		up(db, 'finnish_korsiliiga');
+		up(db, 'korisliiga');
 		const dateColumn = db.prepare('PRAGMA table_info(games)').all().find((column) => column.name === 'game_date');
 		assert.equal(dateColumn.notnull, 0);
 		assert.deepEqual({ ...db.prepare('SELECT id,game_date,home_score,away_score,game_state FROM games').get() }, {

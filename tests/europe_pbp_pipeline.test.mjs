@@ -461,7 +461,7 @@ test('BNXT League PBP Harvester & Transformer Unit Tests', async (t) => {
 	});
 });
 
-test('Finnish Korisliiga PBP Harvester & Transformer Unit Tests', async (t) => {
+test('Korisliiga PBP Harvester & Transformer Unit Tests', async (t) => {
 	await t.test('quarter totals are not emitted as fabricated event-level PBP', async () => {
 		const previousFetch = globalThis.fetch;
 		const previousNodeEnv = process.env.NODE_ENV;
@@ -526,7 +526,7 @@ test('Finnish Korisliiga PBP Harvester & Transformer Unit Tests', async (t) => {
 		});
 	});
 
-	await t.test('transformKorisliigaPbp should normalize Finnish Korisliiga event stream and generate 5-on-5 stints', () => {
+	await t.test('transformKorisliigaPbp should normalize Korisliiga event stream and generate 5-on-5 stints', () => {
 		const rawPayload = {
 			seasonYear: '2024',
 			competitionId: 'KORISLIIGA2024',
@@ -1190,7 +1190,7 @@ test('Europe, ACB, LNB, LBA, GBL, BBL, ABA, BNXT & Korisliiga PBP Full Pipeline 
 			const expected = [
 				['euroleague', 'E2024_1'], ['acb', 'A2024_105373'], ['french_pro_a', 'L2024_1001'],
 				['italian_serie_a_basketball', 'I2024_24662'], ['greek_basketball', 'G2024_65708E5D'], ['german_bbl', 'D2024_48210'],
-				['adriatic_basketball', 'V2024_123'], ['bnxt', 'N2024_7161'], ['finnish_korsiliiga', 'F2024_431de40c'],
+				['adriatic_basketball', 'V2024_123'], ['bnxt', 'N2024_7161'], ['korisliiga', 'F2024_431de40c'],
 			];
 			for (const [competition, gameId] of expected) {
 				const competitionDb = competition === 'euroleague'
