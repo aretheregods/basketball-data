@@ -467,6 +467,44 @@ test('NBA PBP reports every exhausted source', async () => {
 	await assert.rejects(new NbaPbpHarvester().fetchNbaPbp('0022300999', 'pbp_failure_test'), /All PBP sources failed.*www.nba.com.*cdn.nba.com.*stats.nba.com/);
 });
 
+test('NBA period-start rotation overrides a drifted play-by-play lineup', () => {
+	const home = ['H1', 'H2', 'H3', 'H4', 'H5'];
+	const away = ['A1', 'A2', 'A3', 'A4', 'A5'];
+	const action = (period, clock, actionType, personId, teamId, description, scoreHome) => ({
+		period, clock, actionType, personId, teamId, description, scoreHome, scoreAway: 0,
+		shotValue: actionType === 1 ? 2 : undefined,
+	});
+	const raw = { game: { actions: [
+		action(1, 'PT12M00.00S', 12, 0, 0, 'Start of 1st Period', 0),
+		action(1, 'PT11M00.00S', 1, 'H1', 'HOME', 'H1 Layup (2 PTS)', 2),
+		action(1, 'PT00M00.00S', 13, 0, 0, 'End of 1st Period', 2),
+		action(2, 'PT12M00.00S', 12, 0, 0, 'Start of 2nd Period', 2),
+		action(2, 'PT11M00.00S', 1, 'H6', 'HOME', 'H6 Layup (2 PTS)', 4),
+		action(2, 'PT00M00.00S', 13, 0, 0, 'End of 2nd Period', 4),
+	] } };
+	const rotationIntervals = [
+		...home.map((id) => ({ id, teamId: 'HOME', in: 0, out: 7200 })),
+		...away.map((id) => ({ id, teamId: 'AWAY', in: 0, out: 14400 })),
+		...home.slice(1).map((id) => ({ id, teamId: 'HOME', in: 7200, out: 14400 })),
+		{ id: 'H6', teamId: 'HOME', in: 7200, out: 14400 },
+	];
+	const result = transformNbaPbp('0022600001', raw, 'NBA2026', {
+		home, away, homeTeamId: 'HOME', awayTeamId: 'AWAY',
+		rosterByTeam: {
+			HOME: [...home, 'H6'].map((id) => ({ id, name: id })),
+			AWAY: away.map((id) => ({ id, name: id })),
+		},
+		rotationIntervals,
+	});
+	const secondPeriod = result.stints.filter((stint) => Number(stint.period) === 2 && Number(stint.duration_seconds) > 0);
+	assert.ok(secondPeriod.length > 0);
+	for (const stint of secondPeriod) {
+		const lineup = JSON.parse(stint.home_lineup_hash);
+		assert.ok(lineup.includes('H6'), 'rotation puts H6 on the floor');
+		assert.ok(!lineup.includes('H1'), 'rotation removes H1 at the period break');
+	}
+});
+
 test('Stats API PBP is persisted and extraction continues after a failed game', async () => {
 	const league = 'nba_pbp_test';
 	const year = 'stats_fallback';

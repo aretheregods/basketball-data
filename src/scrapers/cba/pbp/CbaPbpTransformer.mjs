@@ -24,9 +24,16 @@
  *   a defensive one belongs to the other.
  *
  * Stints follow the B.League single-pass machine: lineups are seeded from the starters, a
- * stint closes on a period boundary (anchored on the old period's final row), on the first
- * row of a substitution run (so lineups snapshot *before* the change applies) and at EOF,
- * and a stint is only emitted when it held a play or a non-empty lineup.
+ * stint closes on a period boundary, on the first row of a substitution run (so lineups
+ * snapshot *before* the change applies) and at EOF, and a stint is only emitted when it
+ * held a play or a non-empty lineup.
+ *
+ * Clock anchoring: the feed's first row of a period is the first *event*, not 10:00, and its
+ * last row is the last event, not 0:00. The clock between the period boundary and those
+ * rows is still live game time, and the feed records no substitution in it, so the adjacent
+ * stint owns it: a period's first stint opens at the period's full length (10:00 regulation,
+ * 5:00 overtime) and its last stint closes at 0:00. Leaving those edges out measured a
+ * median 2,343 of 2,400 regulation seconds and blocked the exposure gate.
  */
 
 /**
@@ -438,9 +445,13 @@ export function transformCbaPbp(gameId, rawJson, competitionId = null) {
 	let stintIndex = 1;
 	/** @type {number|null} Period of the row currently being processed */
 	let curPeriod = null;
+	/**
+	 * Full length of the current period in seconds, consumed by the first stint that opens
+	 * in that period. Null once the first stint has opened on the period boundary.
+	 * @type {number|null}
+	 */
+	let periodStartSecs = null;
 	let prevWasSub = false;
-	/** @type {{clock: string, secs: number}|null} Previous row, used as the period-boundary anchor */
-	let lastRow = null;
 	let runningHome = 0;
 	let runningAway = 0;
 
@@ -507,9 +518,13 @@ export function transformCbaPbp(gameId, rawJson, competitionId = null) {
 		//    the current (new period) row mutates the running score.
 		if (curPeriod === null) {
 			curPeriod = period;
+			periodStartSecs = period <= 4 ? 600 : 300;
 		} else if (period !== curPeriod) {
-			closeStint(lastRow);
+			// Close at the period boundary, not at the last event's clock: the rows do not
+			// reach 0:00, and that trailing clock is still the closing stint's time.
+			closeStint({ clock: '0:00', secs: 0 });
 			curPeriod = period;
+			periodStartSecs = period <= 4 ? 600 : 300;
 			stintIndex = 1;
 			prevWasSub = false;
 		}
@@ -530,10 +545,17 @@ export function transformCbaPbp(gameId, rawJson, competitionId = null) {
 
 		// 4. Any row opens a fresh stint when none is open (administrative rows included).
 		if (!openStint) {
+			// Open on the period boundary when this is the period's first stint: the feed
+			// starts at its first event, and the clock before it is the same lineup.
+			const startSecs = periodStartSecs ?? secs;
+			const startClock = periodStartSecs === null
+				? clock
+				: formatCbaClock(Math.floor(startSecs / 60), startSecs % 60);
+			periodStartSecs = null;
 			openStint = {
 				period: curPeriod,
-				startClock: clock,
-				startSecs: secs,
+				startClock,
+				startSecs,
 				startHome: preRowHome,
 				startAway: preRowAway,
 				fga: 0,
@@ -606,12 +628,12 @@ export function transformCbaPbp(gameId, rawJson, competitionId = null) {
 			});
 		}
 
-		lastRow = { clock, secs };
 		prevWasSub = isSub;
 	}
 
-	// 7. EOF: close any stint still open, anchored on the final row.
-	closeStint(lastRow);
+	// 7. EOF: close any stint still open on the period's declared end, because the
+	// final event is before 0:00 and that trailing clock belongs to the same lineup.
+	closeStint({ clock: '0:00', secs: 0 });
 
 	return { events, stints };
 }

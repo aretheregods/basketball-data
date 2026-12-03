@@ -42,6 +42,80 @@ function nullableRate(made, attempts) {
 	return BaseNormalizer.calculateNullableRate(made, attempts);
 }
 
+/**
+ * @description Reads the provider's GameRotation intervals and seeds each period's
+ * starting five. A quarter break hides substitutions: the last five of the previous
+ * period is not the first five of the next one, and the play-by-play carries no
+ * transition between them. Carrying the stale five forward mis-attributes the whole
+ * period, so only the rotation's on-court intervals can anchor it.
+ * @param {string} gameId - Canonical game id.
+ * @param {Record<string, {id: string, name: string}[]>} rosterByTeam - Roster by side.
+ * @param {string} homeTeamId - Canonical home team id.
+ * @param {string} awayTeamId - Canonical away team id.
+ * @param {number} year - Season start year, e.g. 2026.
+ * @returns {Promise<{lineupsByPeriod: Record<string, {home: string[], away: string[]}>, intervals: {id: string, teamId: string, in: number, out: number}[]}>}
+ *   The seeded five per period and the provider intervals used to derive them.
+ */
+async function loadNbaPeriodLineups(gameId, rosterByTeam, homeTeamId, awayTeamId, year) {
+	const seasonYear = Number(year);
+	const seasonLabel = `${seasonYear}-${String(seasonYear + 1).slice(-2)}`;
+	const directory = path.resolve('data/raw/nba/gamerotation', seasonLabel, String(gameId));
+	let files;
+	try {
+		files = (await fs.readdir(directory)).filter((file) => file.endsWith('.json')).sort();
+	} catch {
+		return { lineupsByPeriod: {}, intervals: [] };
+	}
+	const file = files.at(-1);
+	if (!file) return { lineupsByPeriod: {}, intervals: [] };
+	let payload;
+	try {
+		payload = JSON.parse(await fs.readFile(path.join(directory, file), 'utf8'));
+	} catch {
+		return { lineupsByPeriod: {}, intervals: [] };
+	}
+	const intervals = [];
+	for (const set of payload?.resultSets || []) {
+		if (!Array.isArray(set?.headers) || !Array.isArray(set?.rowSet)) continue;
+		const index = Object.fromEntries(set.headers.map((header, position) => [header, position]));
+		for (const row of set.rowSet) {
+			intervals.push({
+				id: String(row[index.PERSON_ID]),
+				teamId: String(row[index.TEAM_ID]),
+				in: Number(row[index.IN_TIME_REAL]),
+				out: Number(row[index.OUT_TIME_REAL]),
+			});
+		}
+	}
+	if (!intervals.length) return { lineupsByPeriod: {}, intervals: [] };
+	const rosterIds = (teamId) => new Set((rosterByTeam[teamId] || []).map((player) => String(player.id)));
+	const homeRoster = rosterIds(homeTeamId);
+	const awayRoster = rosterIds(awayTeamId);
+	const five = (candidates, roster) =>
+		candidates.length === 5 && new Set(candidates).size === 5
+			&& (roster.size === 0 || candidates.every((id) => roster.has(id)));
+	const periodOf = (out) => out <= 28800
+		? Math.ceil(out / 7200)
+		: 4 + Math.ceil((out - 28800) / 3000);
+	const lastPeriod = Math.max(4, ...intervals.map((row) => periodOf(row.out)));
+	const lineupsByPeriod = {};
+	let elapsedBeforePeriod = 0;
+	for (let period = 1; period <= Math.max(lastPeriod, 4); period += 1) {
+		const point = elapsedBeforePeriod * 10 + 5;
+		const home = intervals
+			.filter((row) => row.teamId === homeTeamId && row.in <= point && row.out > point)
+			.map((row) => row.id);
+		const away = intervals
+			.filter((row) => row.teamId === awayTeamId && row.in <= point && row.out > point)
+			.map((row) => row.id);
+		if (five(home, homeRoster) && five(away, awayRoster)) {
+			lineupsByPeriod[String(period)] = { home, away };
+		}
+		elapsedBeforePeriod += period <= 4 ? 720 : 300;
+	}
+	return { lineupsByPeriod, intervals };
+}
+
 /** @param {unknown} value @returns {string|null} */
 function normalizeNullableMinutes(value) {
 	if (value === null || value === undefined || String(value).trim() === '') return null;
@@ -331,7 +405,21 @@ export async function transformStage(league, year, options = {}) {
 							});
 						}
 					}
+					let rotationSeededGames = 0;
+					let rotationSeededPeriods = 0;
+					for (const [gameId, context] of nbaStartingLineupsByGame) {
+						const rotation = await loadNbaPeriodLineups(
+							gameId, context.rosterByTeam, context.homeTeamId, context.awayTeamId, year,
+						);
+						const periods = Object.keys(rotation.lineupsByPeriod);
+						if (periods.length === 0) continue;
+						context.lineupsByPeriod = rotation.lineupsByPeriod;
+						context.rotationIntervals = rotation.intervals;
+						rotationSeededGames += 1;
+						rotationSeededPeriods += periods.length;
+					}
 					console.log(`🏀 Loaded ${nbaStartingLineupsByGame.size} completed-game NBA starter lineups for PBP reconstruction.`);
+					console.log(`🧭 Seeded period-start lineups from GameRotation for ${rotationSeededGames} games (${rotationSeededPeriods} periods).`);
 				} catch (error) {
 					console.warn(`⚠️ Could not read completed-game NBA starters: ${error.message}`);
 				} finally {

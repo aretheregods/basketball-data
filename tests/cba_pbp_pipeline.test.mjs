@@ -154,6 +154,31 @@ test.describe('CBA PBP Unit Tests', () => {
 		assert.equal(JSON.parse(result.stints.at(-1).home_lineup_hash).length, 4);
 	});
 
+	test('CBA stints anchor to the period boundaries the feed declares', () => {
+		const players = [
+			...['甲', '乙', '丙', '丁', '戊'].map((cnAlias, index) => ({ playerId: `h${index + 1}`, cnAlias, gameStart: 1, side: 'home' })),
+			...['A', 'B', 'C', 'D', 'E'].map((cnAlias, index) => ({ playerId: `a${index + 1}`, cnAlias, gameStart: 1, side: 'away' })),
+		];
+		const row = (quarterNum, minutes, seconds, text, playerCNNames, homeScore) => ({
+			quarterNum, minutes, seconds, textualFormat: text, playerCNNames, type: 1, homeScore, visitorScore: 0,
+		});
+		const result = transformCbaPbp('CBA2026_edges', {
+			homeTeamId: 'home', awayTeamId: 'away', players,
+			events: [
+				row(1, 9, 30, '甲带球上篮得分', ['甲'], 2),
+				row(1, 0, 30, '乙带球上篮得分', ['乙'], 4),
+				row(2, 9, 0, '甲带球上篮得分', ['甲'], 6),
+			],
+		});
+		for (const period of [1, 2]) {
+			const stints = result.stints.filter((stint) => Number(stint.period) === period);
+			assert.ok(stints.length > 0);
+			assert.equal(stints.reduce((sum, stint) => sum + Number(stint.duration_seconds), 0), 600);
+			assert.equal(stints[0].start_clock, '10:00');
+			assert.equal(stints.at(-1).end_clock, '0:00');
+		}
+	});
+
 	test('parseCbaClockToSeconds should parse feed split clocks', () => {
 		assert.equal(parseCbaClockToSeconds(9, 45), 585);
 		assert.equal(parseCbaClockToSeconds(0, 19), 19);

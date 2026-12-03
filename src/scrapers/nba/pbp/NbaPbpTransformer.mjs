@@ -77,6 +77,13 @@ function resolveSubstitutionPlayers(events, lineupContext) {
 			if (parts.length) aliases.add(normalizePlayerAlias(parts.at(-1)));
 			if (parts.length > 1) aliases.add(normalizePlayerAlias(parts.slice(-2).join(' ')));
 			if (parts.length > 1) aliases.add(normalizePlayerAlias(`${parts[0][0]}${parts.at(-1)}`));
+			// The provider sometimes writes the part of the name it displays, not the
+			// surname: "SUB: Hansen FOR Clingan" names Hansen Yang. Any full name part
+			// is a candidate, but resolution still requires a unique same-team match,
+			// so a shared token (two Johnsons) stays unresolved rather than guessed.
+			for (const part of parts) {
+				if (normalizePlayerAlias(part).length >= 3) aliases.add(normalizePlayerAlias(part));
+			}
 			for (const alias of aliases) {
 				if (!alias) continue;
 				if (!aliasMap.has(alias)) aliasMap.set(alias, new Set());
@@ -516,6 +523,57 @@ function buildStintsFromEvents(gameId, events, competitionId = null, initialLine
 }
 
 /**
+ * @description Assigns each stint's five from the provider's rotation intervals.
+ *
+ * The play-by-play's substitution state can drift from the rotation: a source row
+ * can name an outgoing player who is not in the reconstructed five, and from there
+ * every later lineup is untrustworthy. The provider rotation is an independent
+ * record of when each player was on the court, so the five at a stint's midpoint
+ * is the rotation's answer rather than the drifted state's. A side that does not
+ * resolve to exactly five distinct roster-valid players is left untouched.
+ *
+ * @param {Object[]} stints - Stints built from the play-by-play.
+ * @param {{id: string, teamId: string, in: number, out: number}[]} intervals - Provider rotation intervals in tenths of a game second.
+ * @param {string} homeTeamId - Canonical home team id.
+ * @param {string} awayTeamId - Canonical away team id.
+ * @param {Record<string, {id: string}[]>} rosterByTeam - Roster by side.
+ * @returns {void}
+ */
+function applyRotationLineups(stints, intervals, homeTeamId, awayTeamId, rosterByTeam) {
+	if (!Array.isArray(intervals) || intervals.length === 0) return;
+	const rosterIds = (teamId) => new Set((rosterByTeam?.[teamId] || []).map((player) => String(player.id)));
+	const homeRoster = rosterIds(homeTeamId);
+	const awayRoster = rosterIds(awayTeamId);
+	const elapsed = (period, clock) => {
+		const length = period <= 4 ? 720 : 300;
+		const before = period <= 4 ? (period - 1) * 720 : 4 * 720 + (period - 5) * 300;
+		const remaining = parseClockToSeconds(String(clock || ''), period);
+		return before + Math.max(0, Math.min(length, length - remaining));
+	};
+	const five = (teamId, roster, point) => {
+		const ids = [...new Set(intervals
+			.filter((row) => String(row.teamId) === String(teamId) && row.in <= point && row.out > point)
+			.map((row) => String(row.id)))];
+		if (ids.length !== 5) return null;
+		if (roster.size > 0 && !ids.every((id) => roster.has(id))) return null;
+		return ids.sort();
+	};
+	for (const stint of stints) {
+		const period = Number(stint.period);
+		const start = elapsed(period, stint.start_clock);
+		const end = elapsed(period, stint.end_clock);
+		const midpoint = (start + Math.max(start, end)) / 2;
+		const point = midpoint * 10 + 0.5;
+		const home = five(homeTeamId, homeRoster, point);
+		const away = five(awayTeamId, awayRoster, point);
+		if (home && away) {
+			stint.home_lineup_hash = JSON.stringify(home);
+			stint.away_lineup_hash = JSON.stringify(away);
+		}
+	}
+}
+
+/**
  * @description Main transformation function for NBA play-by-play payloads.
  * @param {string} gameId
  * @param {Object} rawJson
@@ -593,6 +651,13 @@ export function transformNbaPbp(gameId, rawJson, competitionId = null, initialLi
 	resolveSubstitutionPlayers(events, initialLineups);
 
 	const stints = buildStintsFromEvents(gameId, events, compId, initialLineups);
+	applyRotationLineups(
+		stints,
+		initialLineups?.rotationIntervals,
+		String(initialLineups?.homeTeamId ?? ''),
+		String(initialLineups?.awayTeamId ?? ''),
+		initialLineups?.rosterByTeam || {},
+	);
 
 	return { events, stints };
 }
