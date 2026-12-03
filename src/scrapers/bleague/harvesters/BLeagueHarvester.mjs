@@ -1,6 +1,7 @@
 import { HTTPClient } from '#utils';
 import fs from 'fs/promises';
 import path from 'path';
+import { findYearShiftedGame, loadPriorSeasonRows } from '../bleague_year_shift.mjs';
 
 /**
  * @description A single B.League B1 schedule entry discovered from the official schedule feed.
@@ -47,6 +48,13 @@ export class BLeagueHarvester extends HTTPClient {
 		this.scraper = scraperInstance;
 		/** @type {Set<string>} Schedule keys of fixtures that have not reached a final state */
 		this.unplayedGameIds = new Set();
+		/**
+		 * @description Fixtures refused because the provider advanced their date by exactly one
+		 * year past the date the previous season's retained payload already gave the same key.
+		 * Retained as evidence of the refusal rather than repaired into the catalog.
+		 * @type {Array<Object>}
+		 */
+		this.yearShiftedGames = [];
 		/**
 		 * @description Pause applied between day-scoped schedule requests. Tests lower this
 		 * to zero so the ~366-day season walk runs near-instantly.
@@ -163,6 +171,15 @@ export class BLeagueHarvester extends HTTPClient {
 		// Compare fixture dates against "today" in JST so future games are never requested.
 		const todayJst = new Date(this.nowMs() + (9 * 60 * 60 * 1000)).toISOString().slice(0, 10);
 		const schedulePath = this.schedulePath || path.resolve('data/raw/bleague', `schedule_${seasonStart}.json`);
+		// A row the provider advanced by a year is refused at capture time instead of being
+		// written into the season's payload and filtered later: once its shifted date passes, a
+		// loader as-of filter can no longer tell it from a real fixture. The previous season's
+		// retained payload is the captured evidence for the unshifted date.
+		this.yearShiftedGames = [];
+		const priorSeasonEvidence = await loadPriorSeasonRows(schedulePath);
+		if (priorSeasonEvidence.rows.length === 0) {
+			console.warn(`⚠️ [BLeagueHarvester] No retained schedule_${seasonStart - 1}.json rows; the year-shift guard cannot adjudicate ${seasonStart} rows against a prior season capture.`);
+		}
 		let cachedSchedule = null;
 		try {
 			cachedSchedule = JSON.parse(await fs.readFile(schedulePath, 'utf8'));
@@ -195,6 +212,12 @@ export class BLeagueHarvester extends HTTPClient {
 					for (const fragment of topics) {
 						const game = this.parseFragment(fragment, gameDate, seasonStart);
 						if (!game || discovered.has(game.scheduleKey)) {
+							continue;
+						}
+						const yearShift = findYearShiftedGame(game, priorSeasonEvidence.rows);
+						if (yearShift) {
+							this.yearShiftedGames.push(yearShift);
+							console.log(`⏭️ [BLeagueHarvester] Refusing schedule key ${yearShift.scheduleKey} dated ${yearShift.date}: season ${seasonStart - 1} captured the same game at ${yearShift.priorDate} (${yearShift.priorState ?? 'state unrecorded'}).`);
 							continue;
 						}
 						discovered.set(game.scheduleKey, game);
@@ -245,6 +268,10 @@ export class BLeagueHarvester extends HTTPClient {
 		}
 
 		if (this.scraper) this.scraper.unplayedGameIds = this.unplayedGameIds;
+
+		if (this.yearShiftedGames.length > 0) {
+			console.warn(`⚠️ [BLeagueHarvester] Refused ${this.yearShiftedGames.length} year-shifted schedule row(s) for season ${seasonStart}; they stay in the prior season's catalog instead of being rewritten.`);
+		}
 
 		if (slugs.length === 0) {
 			console.warn(`⚠️ [BLeagueHarvester] No B1 games discovered for season ${seasonStart}.`);

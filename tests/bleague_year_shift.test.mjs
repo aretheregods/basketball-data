@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import fs from 'fs/promises';
+import os from 'os';
+import path from 'path';
+import { describe, it } from 'node:test';
+
+import {
+	YEAR_SHIFT_RULE_VERSION,
+	findYearShiftedGame,
+	loadPriorSeasonRows,
+	oneYearEarlier,
+	scheduleRowDate,
+} from '../src/scrapers/bleague/bleague_year_shift.mjs';
+import { BLeagueHarvester } from '../src/scrapers/bleague/harvesters/BLeagueHarvester.mjs';
+
+describe('scheduleRowDate', () => {
+	it('reads an exact calendar date from either spelling', () => {
+		assert.equal(scheduleRowDate({ gameDate: '2027-09-25' }), '2027-09-25');
+		assert.equal(scheduleRowDate({ scheduledStart: '2027-09-25T06:00:00.000Z' }), '2027-09-25');
+	});
+
+	it('refuses to guess a missing or malformed date', () => {
+		assert.equal(scheduleRowDate({ gameDate: '' }), null);
+		assert.equal(scheduleRowDate({ gameDate: '2027-09' }), null);
+		assert.equal(scheduleRowDate(null), null);
+	});
+});
+
+describe('oneYearEarlier', () => {
+	it('moves only the year and keeps the calendar day', () => {
+		assert.equal(oneYearEarlier('2027-09-25'), '2026-09-25');
+		assert.equal(oneYearEarlier('2027-01-01'), '2026-01-01');
+	});
+});
+
+describe('findYearShiftedGame', () => {
+	const priorRows = [
+		{ scheduleKey: '506379', gameDate: '2026-09-25', gameState: 'final', homeScore: 82, awayScore: 90 },
+	];
+
+	it('refuses a fixture the prior payload placed exactly one year earlier', () => {
+		const refusal = findYearShiftedGame(
+			{ scheduleKey: '506379', gameDate: '2027-09-25', homeTeamName: 'A', awayTeamName: 'B' },
+			priorRows
+		);
+		assert.deepEqual(refusal, {
+			rule: YEAR_SHIFT_RULE_VERSION,
+			scheduleKey: '506379',
+			date: '2027-09-25',
+			priorDate: '2026-09-25',
+			priorState: 'final',
+			homeTeamName: 'A',
+			awayTeamName: 'B',
+		});
+	});
+
+	it('leaves a same-key fixture on another day alone', () => {
+		// Two meetings of the same clubs legitimately carry different schedule keys; a shared key
+		// on another day is not a year shift, and only an exact one-year difference is refused.
+		assert.equal(
+			findYearShiftedGame({ scheduleKey: '506379', gameDate: '2027-01-12' }, priorRows),
+			null
+		);
+		assert.equal(
+			findYearShiftedGame({ scheduleKey: '506379', gameDate: '2026-09-25' }, priorRows),
+			null
+		);
+	});
+
+	it('leaves a key the prior payload never recorded alone', () => {
+		assert.equal(
+			findYearShiftedGame({ scheduleKey: '506999', gameDate: '2027-09-25' }, priorRows),
+			null
+		);
+		assert.equal(findYearShiftedGame({ scheduleKey: '506379', gameDate: '2027-09-25' }, []), null);
+		assert.equal(findYearShiftedGame({ scheduleKey: '', gameDate: '2027-09-25' }, priorRows), null);
+	});
+});
+
+describe('loadPriorSeasonRows', () => {
+	it('reads the sibling payload of the previous season', async () => {
+		const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bleague-year-shift-'));
+		const schedulePath = path.join(directory, 'schedule_2026.json');
+		await fs.writeFile(
+			path.join(directory, 'schedule_2025.json'),
+			JSON.stringify({ season: '2025', data: [{ scheduleKey: '506379', gameDate: '2026-09-25' }] }),
+			'utf8'
+		);
+		const evidence = await loadPriorSeasonRows(schedulePath);
+		assert.equal(evidence.season, 2025);
+		assert.equal(evidence.source, path.join(directory, 'schedule_2025.json'));
+		assert.equal(evidence.rows.length, 1);
+	});
+
+	it('reports a missing prior payload as unavailable rather than empty', async () => {
+		const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bleague-year-shift-'));
+		const evidence = await loadPriorSeasonRows(path.join(directory, 'schedule_2026.json'));
+		assert.equal(evidence.season, 2025);
+		assert.equal(evidence.source, null);
+		assert.deepEqual(evidence.rows, []);
+		assert.deepEqual(await loadPriorSeasonRows(''), { season: null, source: null, rows: [] });
+	});
+});
+
+describe('BLeagueHarvester year-shift refusal', () => {
+	it('drops a shifted fixture from the capture and reports it', async () => {
+		// This suite runs without `NODE_ENV=test` so the harvester takes its real walk; the
+		// network is replaced by a stub that serves one fixture on its shifted date only.
+		const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bleague-harvest-shift-'));
+		await fs.writeFile(
+			path.join(directory, 'schedule_2025.json'),
+			JSON.stringify({
+				season: '2025',
+				data: [{ scheduleKey: '506379', gameDate: '2026-09-25', gameState: 'final' }],
+			}),
+			'utf8'
+		);
+		const harvester = new BLeagueHarvester(null);
+		harvester.schedulePath = path.join(directory, 'schedule_2026.json');
+		harvester.requestDelayMs = 0;
+				harvester.request = async (url) => {
+			if (!url.includes('year=2027&mon=09&day=25')) return { topics: [] };
+			// One fixture the prior payload already places a year earlier, and one genuine new
+			// fixture on the same day, so the persisted payload shows only the second.
+			return {
+				topics: [
+					'<li class="list-item" id="506379"><span class="team-name">秋田</span>' +
+						'<span class="team-name">信州</span><span class="info-scorestate"><span>FINAL</span></span></li>',
+					'<li class="list-item" id="506500"><span class="team-name">琉球</span>' +
+						'<span class="team-name">大阪</span><span class="info-scorestate"><span>FINAL</span></span></li>',
+				],
+			};
+		};
+
+		const slugs = await harvester.getSeasonGameSlugs(2026);
+		assert.deepEqual(slugs, ['琉球-vs-大阪-BLEAGUE2026_506500']);
+		assert.equal(harvester.yearShiftedGames.length, 1);
+		assert.equal(harvester.yearShiftedGames[0].scheduleKey, '506379');
+		assert.equal(harvester.yearShiftedGames[0].date, '2027-09-25');
+		assert.equal(harvester.yearShiftedGames[0].priorDate, '2026-09-25');
+
+		const payload = JSON.parse(await fs.readFile(harvester.schedulePath, 'utf8'));
+		assert.deepEqual(
+			payload.data.map((row) => [row.scheduleKey, row.gameDate]),
+			[['506500', '2027-09-25']]
+		);
+	});
+});
