@@ -449,6 +449,33 @@ export async function transformStage(league, year, options = {}) {
 			}
 		}
 
+		// CBA period-start lineups come from the box score's per-game starter flag. The PBP
+		// roster payload's `gameStart` is season-level and must not seed lineups.
+		const cbaStartingLineupsByGame = new Map();
+		if (league.toLowerCase().startsWith('cba')) {
+			for (const [gameId, players] of playersByGame) {
+				const game = catalogGamesById.get(String(gameId));
+				if (!game) continue;
+				const homeTeamId = String(game.home_team_id ?? '');
+				const awayTeamId = String(game.away_team_id ?? '');
+				const startersFor = (teamId) => players
+					.filter((player) => String(player.team_id) === teamId && String(player.start_position || '').trim())
+					.map((player) => String(player.player_id));
+				const home = startersFor(homeTeamId);
+				const away = startersFor(awayTeamId);
+				if (home.length !== 5 || away.length !== 5 || new Set(home).size !== 5 || new Set(away).size !== 5) continue;
+				// Box-score rows bound the candidate pool for period-break lineup derivation.
+				const rosterFor = (teamId) => players
+					.filter((player) => String(player.team_id) === teamId)
+					.map((player) => String(player.player_id));
+				cbaStartingLineupsByGame.set(String(gameId), {
+					home, away,
+					rosterByTeam: { [homeTeamId]: rosterFor(homeTeamId), [awayTeamId]: rosterFor(awayTeamId) },
+				});
+			}
+			console.log(`🏀 Loaded ${cbaStartingLineupsByGame.size} CBA box-score starter lineups for PBP reconstruction.`);
+		}
+
 		let transformFn;
 		if (league.toLowerCase().startsWith('wnba')) {
 			const { transformWnbaPbp } = await import('../scrapers/wnba/pbp/WnbaPbpTransformer.mjs');
@@ -474,7 +501,13 @@ export async function transformStage(league, year, options = {}) {
 			transformFn = (gameId, rawData) => transformBLeaguePbp(gameId, rawData, `BLEAGUE${year}`, canonicalTeamsByGame.get(String(gameId)) || null);
 		} else if (league.toLowerCase().startsWith('cba')) {
 			const { transformCbaPbp } = await import('../scrapers/cba/pbp/CbaPbpTransformer.mjs');
-			transformFn = (gameId, rawData) => transformCbaPbp(gameId, rawData, rawData?.competitionId === 'cba_club_cup' ? 'cba_club_cup' : `CBA${year}`);
+			transformFn = (gameId, rawData) => {
+				const lineupContext = cbaStartingLineupsByGame.get(String(gameId)) || null;
+				const result = transformCbaPbp(gameId, rawData, rawData?.competitionId === 'cba_club_cup' ? 'cba_club_cup' : `CBA${year}`, lineupContext);
+				// No trustworthy starters means no trustworthy stints.
+				if (!lineupContext) result.stints = [];
+				return result;
+			};
 		} else if (league.toLowerCase().startsWith('europe')) {
 			const { transformEuroleaguePbp } = await import('../scrapers/europe/pbp/EuroleaguePbpTransformer.mjs');
 			const { transformAcbPbp } = await import('../scrapers/europe/pbp/AcbPbpTransformer.mjs');

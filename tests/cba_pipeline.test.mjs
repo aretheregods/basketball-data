@@ -566,6 +566,12 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 		assert.equal(boxscore.awayTeam.players.length, 3, 'Only real player rows survive');
 		assert.ok(boxscore.homeTeam.players.every(p => p.playerId !== '' && p.playerName !== '团队篮板/失误'));
 		assert.ok(boxscore.awayTeam.players.every(p => p.playerId !== '' && p.playerName !== '团队篮板/失误'));
+		// The box score's per-game `gameStart` is the CBA lineup source.
+		assert.ok(boxscore.homeTeam.players.every(p => p.isStarter === true));
+		const benchPayload = buildCbaPayload();
+		const benchBox = parseCbaGame({ ...benchPayload, homeCounts: benchPayload.homeCounts.map((row, index) => (index === 0 ? { ...row, gameStart: 0 } : row)) },
+			'CBA2024_100098190', '2024', buildCbaMeta());
+		assert.equal(benchBox.homeTeam.players.filter(p => p.isStarter).length, benchBox.homeTeam.players.length - 1);
 
 		const zou = boxscore.homeTeam.players.find(p => p.playerId === '80001');
 		assert.ok(zou);

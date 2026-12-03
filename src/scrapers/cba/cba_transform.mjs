@@ -244,6 +244,14 @@ export async function transformCBA(rawDir, year, options = {}) {
 					return BaseNormalizer.sumNullableNumbers(players.map(player => player.statistics?.[field]));
 				};
 				const sourceRows = providerPayload?.[rawTeamKey] || [];
+				// Per-game starter flags from the official `data-count` rows. The unified raw
+				// capture may predate the parser carrying `isStarter`, so the provider payload is
+				// the fallback lineage for archived seasons.
+				const starterById = new Map();
+				for (const row of sourceRows) {
+					if (!row || row.playerId === null || row.playerId === undefined) continue;
+					starterById.set(String(row.playerId), Number(row.gameStart) === 1);
+				}
 				const teamOnlySummary = sourceRows.find((row) => row?.playerId === null || row?.playerId === undefined) || null;
 				const withTeamResidual = (field, sourceField) => {
 					const playerTotal = teamStat(field);
@@ -334,7 +342,9 @@ export async function transformCBA(rawDir, year, options = {}) {
 						team_id: canonicalTeamId,
 						team_abbreviation: rawTeamId || canonicalTeamId.substring(0, 4).toUpperCase(),
 						team_city: BaseNormalizer.cleanString(rawTeamName).split(' ')[0] || '',
-						start_position: '',
+						// The box score is the only per-game starter source for CBA; downstream PBP
+						// reconstruction seeds period-start lineups from this marker.
+						start_position: (p.isStarter ?? starterById.get(String(p.playerId))) ? 'STARTER' : '',
 						comment: '',
 						min: pStats.min ? String(BaseNormalizer.parseMinutesToFloat(pStats.min)) : null,
 						fgm: pFgm,

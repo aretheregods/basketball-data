@@ -28,15 +28,15 @@ test('CBA roster-lineup audit reports safe suffix mapping without modifying SQLi
 	db.exec(`
 		CREATE TABLE games (id TEXT, season_id TEXT, home_team_id TEXT, away_team_id TEXT);
 		CREATE TABLE game_play_by_play (game_id TEXT);
-		CREATE TABLE player_game_stats (game_id TEXT, team_id TEXT, player_id TEXT, player_name TEXT, min TEXT, season TEXT);
+		CREATE TABLE player_game_stats (game_id TEXT, team_id TEXT, player_id TEXT, player_name TEXT, min TEXT, season TEXT, start_position TEXT);
 		CREATE TABLE game_stints (game_id TEXT, home_lineup_hash TEXT, away_lineup_hash TEXT, duration_seconds REAL);
 		INSERT INTO games VALUES ('CBA2026_test','2026','home','away');
 		INSERT INTO game_play_by_play VALUES ('CBA2026_test');
 		INSERT INTO game_stints VALUES ('CBA2026_test','["h1","h2","h3","h4","h5"]','["a1","a2","a3","a4","a5"]',60);
 	`);
-	const player = db.prepare('INSERT INTO player_game_stats VALUES (?,?,?,?,?,?)');
+	const player = db.prepare('INSERT INTO player_game_stats VALUES (?,?,?,?,?,?,?)');
 	for (const [team, ids] of [['home', ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']], ['away', ['a1', 'a2', 'a3', 'a4', 'a5']]]) {
-		for (const id of ids) player.run('CBA2026_test', team, id, id, '1', '2026');
+		for (const [index, id] of ids.entries()) player.run('CBA2026_test', team, id, id, '1', '2026', index < 5 ? 'STARTER' : '');
 	}
 	try {
 		const report = auditCbaRosterLineupRebuild(db, '2026', scratch);

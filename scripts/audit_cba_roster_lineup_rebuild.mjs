@@ -59,7 +59,7 @@ export function auditCbaRosterLineupRebuild(db, season, rawDirectory) {
 	const games = new Map(gameRows.map((row) => [String(row.id), {
 		homeTeamId: String(row.home_team_id), awayTeamId: String(row.away_team_id),
 	}]));
-	const playerRows = db.prepare(`SELECT game_id,team_id,player_id,player_name,min FROM player_game_stats
+	const playerRows = db.prepare(`SELECT game_id,team_id,player_id,player_name,min,start_position FROM player_game_stats
 		WHERE season=? AND game_id IN (SELECT id FROM games WHERE season_id=?
 		AND EXISTS (SELECT 1 FROM game_play_by_play e WHERE e.game_id=games.id))`).all(season, season);
 	const players = new Map(playerRows.map((row) => {
@@ -68,6 +68,22 @@ export function auditCbaRosterLineupRebuild(db, season, rawDirectory) {
 			gameId, teamId, playerId, playerName: String(row.player_name ?? ''), minutes: parseMinutes(row.min) ?? 0,
 		}];
 	}));
+	// Box-score starters (per-game `gameStart` -> `start_position`) are the only lineup source.
+	const starters = new Map();
+	for (const row of playerRows) {
+		if (!String(row.start_position || '').trim()) continue;
+		const key = `${String(row.game_id)}:${String(row.team_id)}`;
+		if (!starters.has(key)) starters.set(key, []);
+		starters.get(key).push(String(row.player_id));
+	}
+	const lineupContextFor = (gameId) => {
+		const game = games.get(gameId);
+		if (!game) return null;
+		const home = starters.get(`${gameId}:${game.homeTeamId}`) ?? [];
+		const away = starters.get(`${gameId}:${game.awayTeamId}`) ?? [];
+		if (home.length !== 5 || away.length !== 5) return null;
+		return { home, away };
+	};
 	const storedStints = db.prepare(`SELECT game_id,home_lineup_hash,away_lineup_hash,duration_seconds
 		FROM game_stints WHERE game_id IN (SELECT id FROM games WHERE season_id=?
 		AND EXISTS (SELECT 1 FROM game_play_by_play e WHERE e.game_id=games.id))`).all(season);
@@ -131,7 +147,7 @@ export function auditCbaRosterLineupRebuild(db, season, rawDirectory) {
 				else if (preferredSide === match.side) uniqueSuffixActorMappings++;
 			}
 		}
-		const transformed = transformCbaPbp(gameId, capture);
+		const transformed = transformCbaPbp(gameId, capture, null, lineupContextFor(gameId));
 		rebuiltStints += transformed.stints.length;
 		rebuiltStintRows.push(...transformed.stints);
 	}

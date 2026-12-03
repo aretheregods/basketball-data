@@ -13,6 +13,7 @@ import {
 	calculateGameSecondsRemaining,
 	CBA_ADMIN_EVENT_TYPES,
 	transformCbaPbp,
+	deriveCbaPeriodStartLineup,
 } from '../src/scrapers/cba/pbp/CbaPbpTransformer.mjs';
 import { validateSchema } from '../src/utils/schema_validator.mjs';
 import { extractStage } from '../src/stages/1-extract.mjs';
@@ -129,7 +130,7 @@ test.describe('CBA PBP Unit Tests', () => {
 				row(6, 0, '主队换人，甲换下了卡梅隆·杨', ['甲', '卡梅隆·杨'], 2),
 				row(5, 0, '乙带球上篮得分', ['乙'], 2),
 			],
-		});
+		}, null, { home: ['h1', 'h2', 'h3', 'h4', 'h5'], away: ['a1', 'a2', 'a3', 'a4', 'a5'] });
 		const subs = result.events.filter((event) => event.event_type === 'SUB');
 		assert.deepEqual(subs.map((event) => [event.player_id, event.secondary_player_id]), [['h6', 'h1'], ['h1', 'h6']]);
 		const lineups = result.stints.map((stint) => JSON.parse(stint.home_lineup_hash));
@@ -146,12 +147,90 @@ test.describe('CBA PBP Unit Tests', () => {
 		];
 		const result = transformCbaPbp('CBA2026_ambiguous_alias', {
 			homeTeamId: 'home', awayTeamId: 'away', players,
-			events: [{ quarterNum: 1, minutes: 8, seconds: 0, textualFormat: '主队换人，卡梅隆·杨换下了甲', playerCNNames: ['卡梅隆·杨', '甲'], type: 1, homeScore: 0, visitorScore: 0 }],
-		});
+						events: [{ quarterNum: 1, minutes: 8, seconds: 0, textualFormat: '主队换人，卡梅隆·杨换下了甲', playerCNNames: ['卡梅隆·杨', '甲'], type: 1, homeScore: 0, visitorScore: 0 }],
+		}, null, { home: ['h1', 'h2', 'h3', 'h4', 'h5'], away: ['a1', 'a2', 'a3', 'a4', 'a5'] });
 		const substitution = result.events.find((event) => event.event_type === 'SUB');
 		assert.equal(substitution.player_id, null);
 		assert.equal(substitution.secondary_player_id, 'h1');
 		assert.equal(JSON.parse(result.stints.at(-1).home_lineup_hash).length, 4);
+	});
+
+	test('CBA lineups seed only from a valid five-per-side box-score context', () => {
+		// The PBP roster's `gameStart` is a season-level flag: here it would seed nine players
+		// per side. Only the injected context may define a lineup.
+		const players = [
+			...['甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬'].map((cnAlias, index) => ({ playerId: `h${index + 1}`, cnAlias, gameStart: 1, side: 'home' })),
+			...['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'].map((cnAlias, index) => ({ playerId: `a${index + 1}`, cnAlias, gameStart: 1, side: 'away' })),
+		];
+		const events = [{ quarterNum: 1, minutes: 8, seconds: 0, textualFormat: '甲带球上篮得分', playerCNNames: ['甲'], type: 1, homeScore: 2, visitorScore: 0 }];
+		const seeded = transformCbaPbp('CBA2026_context', { homeTeamId: 'home', awayTeamId: 'away', players, events },
+			null, { home: ['h1', 'h2', 'h3', 'h4', 'h5'], away: ['a1', 'a2', 'a3', 'a4', 'a5'] });
+		for (const stint of seeded.stints) {
+			assert.equal(JSON.parse(stint.home_lineup_hash).length, 5);
+			assert.equal(JSON.parse(stint.away_lineup_hash).length, 5);
+		}
+		// A malformed context (four players) seeds nothing rather than a partial lineup.
+		const malformed = transformCbaPbp('CBA2026_context_bad', { homeTeamId: 'home', awayTeamId: 'away', players, events },
+			null, { home: ['h1', 'h2', 'h3', 'h4'], away: ['a1', 'a2', 'a3', 'a4', 'a5'] });
+		for (const stint of malformed.stints) {
+			assert.equal(JSON.parse(stint.home_lineup_hash).length, 0);
+			assert.equal(JSON.parse(stint.away_lineup_hash).length, 0);
+		}
+	});
+
+	test('deriveCbaPeriodStartLineup only returns a uniquely determined five', () => {
+		const candidates = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
+		// Unique: the four removals pin h1-h4 and the fifth slot is the only unused player.
+		assert.deepEqual(
+			deriveCbaPeriodStartLineup([['x1', 'h1'], ['x2', 'h2'], ['x3', 'h3'], ['x4', 'h4']], new Set(['h1', 'h2', 'h3', 'h4', 'h5']), [...candidates, 'x1', 'x2', 'x3', 'x4']),
+			['h1', 'h2', 'h3', 'h4', 'h5'],
+		);
+		// Several valid sets: the least-change set wins.
+		assert.deepEqual(
+			deriveCbaPeriodStartLineup([['x1', 'h1']], new Set(['h1', 'h2', 'h3', 'h4', 'h5']), [...candidates, 'x1']),
+			['h1', 'h2', 'h3', 'h4', 'h5'],
+		);
+		// Equidistant valid sets are unresolvable and seed nothing.
+		assert.equal(
+			deriveCbaPeriodStartLineup([['x1', 'h1']], new Set(['a', 'b', 'c', 'd', 'e']), [...candidates, 'x1']),
+			null,
+		);
+		// A feed that removes the same player twice admits no lineup at all.
+		assert.equal(
+			deriveCbaPeriodStartLineup([['x1', 'h1'], ['x2', 'h1']], new Set(['h1', 'h2', 'h3', 'h4', 'h5']), [...candidates, 'x1', 'x2']),
+			null,
+		);
+	});
+
+	test('CBA period breaks re-seed from the derived five', () => {
+		const players = [
+			...['甲', '乙', '丙', '丁', '戊', '己'].map((cnAlias, index) => ({ playerId: `h${index + 1}`, cnAlias, gameStart: 0, side: 'home' })),
+			...['A', 'B', 'C', 'D', 'E'].map((cnAlias, index) => ({ playerId: `a${index + 1}`, cnAlias, gameStart: 0, side: 'away' })),
+		];
+		const row = (quarterNum, minutes, seconds, text, playerCNNames, homeScore) => ({
+			quarterNum, minutes, seconds, textualFormat: text, playerCNNames, type: 1, homeScore, visitorScore: 0,
+		});
+		const result = transformCbaPbp('CBA2026_break', {
+			homeTeamId: 'home', awayTeamId: 'away', players,
+			events: [
+				row(1, 9, 0, '甲带球上篮得分', ['甲'], 2),
+				// The feed never records the break: Q2 starts with 己 on court, so the derived five
+				// must seat 己 instead of the carried 乙.
+				row(2, 9, 50, '丙带球上篮得分', ['丙'], 4),
+				row(2, 9, 0, '主队换人，乙换下了己', ['乙', '己'], 4),
+			],
+		}, null, {
+			home: ['h1', 'h2', 'h3', 'h4', 'h5'],
+			away: ['a1', 'a2', 'a3', 'a4', 'a5'],
+			rosterByTeam: {
+				home: ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
+				away: ['a1', 'a2', 'a3', 'a4', 'a5'],
+			},
+		});
+		const secondPeriod = result.stints.filter((stint) => Number(stint.period) === 2);
+		assert.ok(secondPeriod.length >= 2);
+		assert.deepEqual(JSON.parse(secondPeriod[0].home_lineup_hash), ['h1', 'h3', 'h4', 'h5', 'h6']);
+		assert.deepEqual(JSON.parse(secondPeriod[1].home_lineup_hash), ['h1', 'h2', 'h3', 'h4', 'h5']);
 	});
 
 	test('CBA stints anchor to the period boundaries the feed declares', () => {
@@ -169,7 +248,7 @@ test.describe('CBA PBP Unit Tests', () => {
 				row(1, 0, 30, '乙带球上篮得分', ['乙'], 4),
 				row(2, 9, 0, '甲带球上篮得分', ['甲'], 6),
 			],
-		});
+		}, null, { home: ['h1', 'h2', 'h3', 'h4', 'h5'], away: ['a1', 'a2', 'a3', 'a4', 'a5'] });
 		for (const period of [1, 2]) {
 			const stints = result.stints.filter((stint) => Number(stint.period) === period);
 			assert.ok(stints.length > 0);

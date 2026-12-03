@@ -12,9 +12,12 @@
  * - `type` (1=home, 2=away) is the side of `playerCNNames[0]`, the row's primary actor.
  *   Secondary actors (rebounder, assister, steal victim) may be on either side, so every
  *   player is resolved through the roster map built from the payload's `players` array.
- * - Rows carry no player IDs and never record starting-lineup entry substitutions; the
- *   `players` array (from `schedule-other-data`) supplies `cnAlias` -> `playerId` plus the
- *   `gameStart` starter flags used to seed the live lineups.
+ * - Rows carry no player IDs and never record starting-lineup entry substitutions. The
+ *   `players` array (from `schedule-other-data`) supplies `cnAlias` -> `playerId`, but its
+ *   `gameStart` field is a season-level roster flag (6-15 players per side), NOT a per-game
+ *   starter flag. Period-start lineups therefore come from the box score (`start_position`
+ *   derived from its own per-game `gameStart`, exactly 5 per side) and are injected by the
+ *   caller as a `lineupContext`. Without a valid 5-per-side context the caller drops stints.
  * - One row can describe several atomic actions (`X跳投，被Y盖掉，Z获得防守篮板`), so each row
  *   splits into ordered segments and `event_id` is `<gameId>_<rowIndex>_<segmentIndex>`.
  * - `playerScore`/`playerFouls`/`distance` are always null: shot coordinates and distance
@@ -391,14 +394,114 @@ function resolveSegmentSide(seg, row, rowTypeSide, playerInfo) {
 }
 
 /**
+ * @description Yields every k-sized combination of `values` in lexicographic index order.
+ * @param {string[]} values - Candidate player ids
+ * @param {number} k - Combination size
+ * @returns {Generator<string[]>} Combinations
+ */
+function* kCombinations(values, k) {
+	const indices = Array.from({ length: k }, (_, i) => i);
+	if (k > values.length) return;
+	while (true) {
+		yield indices.map((i) => values[i]);
+		let i = k - 1;
+		while (i >= 0 && indices[i] === i + values.length - k) i--;
+		if (i < 0) return;
+		indices[i]++;
+		for (let j = i + 1; j < k; j++) indices[j] = indices[j - 1] + 1;
+	}
+}
+
+/**
+ * @description Counts the players that differ between two five-player lineups.
+ * @param {Set<string>} a - First lineup
+ * @param {Set<string>} b - Second lineup
+ * @returns {number} Number of players present in exactly one lineup
+ */
+function lineupDistance(a, b) {
+	let distance = 0;
+	for (const playerId of a) if (!b.has(playerId)) distance++;
+	for (const playerId of b) if (!a.has(playerId)) distance++;
+	return distance;
+}
+
+/**
+ * @description Derives one period-start five from that period's own substitution log.
+ *
+ * The CBA feed never records the substitutions made during a period break, so carrying the
+ * previous period's five into the next period drifts as soon as a team changes lineup at the
+ * break (measured: 8 broken rows across 120 first quarters versus 1,330 across quarters 2-4).
+ * A period's own subs do, however, constrain its start five: replaying them from a candidate
+ * set must always remove an on-court player and add an absent one. Only a start five that is
+ * uniquely determined is returned — either the single valid set, or the single valid set
+ * closest to the carried lineup. Ambiguous or inconsistent periods return null and the caller
+ * keeps the carried lineup instead of inventing one.
+ *
+ * @param {Array<[string, string]>} swaps - Ordered `[inId, outId]` substitutions in the period
+ * @param {Set<string>} previousLineup - Five carried into the period (used as the tie-break)
+ * @param {string[]} candidates - Player ids that recorded a box-score row for that side
+ * @returns {string[]|null} Derived five, or null when no unique start five exists
+ */
+export function deriveCbaPeriodStartLineup(swaps, previousLineup, candidates) {
+	if (!Array.isArray(swaps) || swaps.length === 0) return null;
+	const pool = [...new Set([...candidates, ...swaps.flat()])];
+	if (pool.length < 5) return null;
+
+	/** @type {string[][]} */
+	const valid = [];
+	for (const candidate of kCombinations(pool, 5)) {
+		const lineup = new Set(candidate);
+		let ok = true;
+		for (const [inId, outId] of swaps) {
+			if (!lineup.has(outId) || lineup.has(inId)) { ok = false; break; }
+			lineup.delete(outId);
+			lineup.add(inId);
+		}
+		if (ok) {
+			valid.push(candidate);
+			if (valid.length > 1) break;
+		}
+	}
+	if (valid.length === 0) return null;
+	if (valid.length === 1) return valid[0];
+
+	// More than one valid set: keep looking, then break ties by least change from the carried
+	// lineup. A tie for the minimum distance is unresolvable and yields null.
+	let best = null;
+	let bestDistance = Number.POSITIVE_INFINITY;
+	let tied = false;
+	for (const candidate of kCombinations(pool, 5)) {
+		const lineup = new Set(candidate);
+		let ok = true;
+		for (const [inId, outId] of swaps) {
+			if (!lineup.has(outId) || lineup.has(inId)) { ok = false; break; }
+			lineup.delete(outId);
+			lineup.add(inId);
+		}
+		if (!ok) continue;
+		const distance = lineupDistance(new Set(candidate), previousLineup);
+		if (distance < bestDistance) {
+			bestDistance = distance;
+			best = candidate;
+			tied = false;
+		} else if (distance === bestDistance) {
+			tied = true;
+		}
+	}
+	if (!best || tied) return null;
+	return best;
+}
+
+/**
  * @description Transforms the normalized CBA play-by-play payload into database-ready event
  * and stint rows using a single chronological pass.
  * @param {string} gameId - Unified game identifier (e.g. `CBA2024_100110655`)
  * @param {Object} rawJson - Normalized payload containing `events` and `players`
  * @param {string|null} [competitionId=null] - Competition identifier stamped onto every row
+ * @param {{home: string[], away: string[]}|null} [lineupContext=null] - Box-score starters
  * @returns {{events: Record<string, any>[], stints: Record<string, any>[]}} Event and stint rows
  */
-export function transformCbaPbp(gameId, rawJson, competitionId = null) {
+export function transformCbaPbp(gameId, rawJson, competitionId = null, lineupContext = null) {
 	if (!rawJson || typeof rawJson !== 'object') {
 		return { events: [], stints: [] };
 	}
@@ -415,8 +518,9 @@ export function transformCbaPbp(gameId, rawJson, competitionId = null) {
 	const awayTeamId = rawJson.awayTeamId !== undefined && rawJson.awayTeamId !== null && rawJson.awayTeamId !== ''
 		? String(rawJson.awayTeamId) : null;
 
-	// Roster map: name -> side/id, with the live lineups seeded from the `gameStart` starters
-	// because the feed never records starting-lineup entry substitutions.
+	// Roster map: name -> side/id. Lineups are seeded from the caller-supplied box-score
+	// starters: the roster payload's own `gameStart` flag lists 6-15 players per side for the
+	// season, so using it produced lineups of 6+ players and 1.8% five-player exposure.
 	/** @type {Map<string, Array<{side: 'home'|'away', playerId: string|null}>>} */
 	const playerInfo = new Map();
 	const lineups = { home: new Set(), away: new Set() };
@@ -430,8 +534,80 @@ export function transformCbaPbp(gameId, rawJson, competitionId = null) {
 		const aliases = playerInfo.get(alias) ?? [];
 		aliases.push({ side, playerId });
 		playerInfo.set(alias, aliases);
-		if (playerId && (entry.gameStart === 1 || entry.gameStart === true)) {
-			lineups[side].add(playerId);
+	}
+
+	// Only an exactly-five-per-side context is a lineup source. A malformed context seeds
+	// nothing, so the reconstruction can never invent a lineup.
+	const homeStarters = Array.isArray(lineupContext?.home) ? lineupContext.home.map(String) : [];
+	const awayStarters = Array.isArray(lineupContext?.away) ? lineupContext.away.map(String) : [];
+	const hasLineupContext = homeStarters.length === 5 && awayStarters.length === 5
+		&& new Set(homeStarters).size === 5 && new Set(awayStarters).size === 5;
+	if (hasLineupContext) {
+		for (const playerId of homeStarters) lineups.home.add(playerId);
+		for (const playerId of awayStarters) lineups.away.add(playerId);
+	}
+
+	/**
+	 * @description Resolves one SUB segment to its side and the entering/leaving player ids.
+	 * @param {CbaPbpSegment} seg - Classified substitution segment
+	 * @param {Record<string, any>} row - Raw feed row owning the segment
+	 * @param {'home'|'away'} rowTypeSide - Side of the row's primary actor
+	 * @param {string[]} knownNames - Row's `playerCNNames`
+	 * @returns {{side: 'home'|'away', inId: string|null, outId: string|null}} Resolution
+	 */
+	const resolveSub = (seg, row, rowTypeSide, knownNames) => {
+		const inInfo = resolveCbaRosterPlayer(seg.player, rowTypeSide, playerInfo, knownNames.includes(String(seg.player)));
+		const outInfo = resolveCbaRosterPlayer(seg.secondary, inInfo?.side ?? rowTypeSide, playerInfo, knownNames.includes(String(seg.secondary)));
+		return {
+			side: inInfo?.side || outInfo?.side || rowTypeSide,
+			inId: inInfo?.playerId ?? null,
+			outId: outInfo?.playerId ?? null,
+		};
+	};
+
+	// Pre-scan the period-break lineups: the feed omits the substitutions made between
+	// periods, so each later period's five is derived from its own substitution log when that
+	// log pins a unique five. Undeterminable periods keep the carried lineup.
+	/** @type {Map<number, {home: string[]|null, away: string[]|null}>} */
+	const derivedByPeriod = new Map();
+	if (hasLineupContext && lineupContext?.rosterByTeam) {
+		/** @type {Map<string, Array<[string, string]>>} */
+		const swapsByPeriodSide = new Map();
+		for (const rawRow of rows) {
+			if (!rawRow || typeof rawRow !== 'object') continue;
+			const rawPeriod = Number.parseInt(rawRow.quarterNum, 10) || 1;
+			const rawRowSide = Number(rawRow.type) === 2 ? 'away' : 'home';
+			const rawKnownNames = Array.isArray(rawRow.playerCNNames)
+				? rawRow.playerCNNames.filter(n => n !== null && n !== undefined).map(String)
+				: [];
+			for (const seg of classifyCbaText(rawRow.textualFormat, rawKnownNames)) {
+				if (seg.action !== 'SUB') continue;
+				const resolvedSub = resolveSub(seg, rawRow, rawRowSide, rawKnownNames);
+				if (!resolvedSub.inId || !resolvedSub.outId) continue;
+				const key = `${rawPeriod}:${resolvedSub.side}`;
+				if (!swapsByPeriodSide.has(key)) swapsByPeriodSide.set(key, []);
+				swapsByPeriodSide.get(key).push([resolvedSub.inId, resolvedSub.outId]);
+			}
+		}
+		const carried = { home: new Set(lineups.home), away: new Set(lineups.away) };
+		const periods = [...new Set(rows.map(row => Number.parseInt(row?.quarterNum, 10) || 1))].sort((a, b) => a - b);
+		for (const period of periods) {
+			const entry = { home: null, away: null };
+			for (const side of /** @type {const} */ (['home', 'away'])) {
+				const swaps = swapsByPeriodSide.get(`${period}:${side}`) || [];
+				if (period > 1 && swaps.length > 0) {
+					const derived = deriveCbaPeriodStartLineup(swaps, carried[side], lineupContext.rosterByTeam[side] || []);
+					if (derived) {
+						entry[side] = derived;
+						carried[side] = new Set(derived);
+					}
+				}
+				for (const [inId, outId] of swaps) {
+					carried[side].delete(outId);
+					carried[side].add(inId);
+				}
+			}
+			derivedByPeriod.set(period, entry);
 		}
 	}
 
@@ -527,6 +703,10 @@ export function transformCbaPbp(gameId, rawJson, competitionId = null) {
 			periodStartSecs = period <= 4 ? 600 : 300;
 			stintIndex = 1;
 			prevWasSub = false;
+			// Re-seed from the derived period-break five when the period's subs pin one.
+			const derived = derivedByPeriod.get(period);
+			if (derived?.home) lineups.home = new Set(derived.home);
+			if (derived?.away) lineups.away = new Set(derived.away);
 		}
 
 		// 2. Substitution runs (consecutive SUB rows) close the stint before any lineup change
@@ -570,16 +750,10 @@ export function transformCbaPbp(gameId, rawJson, competitionId = null) {
 		//    counts toward the open stint's possession estimate.
 		for (const seg of segments) {
 			if (seg.action === 'SUB') {
-				const inInfo = resolveCbaRosterPlayer(seg.player, rowTypeSide, playerInfo, knownNames.includes(String(seg.player)));
-				const outInfo = resolveCbaRosterPlayer(seg.secondary, inInfo?.side ?? rowTypeSide, playerInfo, knownNames.includes(String(seg.secondary)));
-				const side = inInfo?.side
-					|| outInfo?.side
-					|| rowTypeSide;
-				const lineup = side === 'home' ? lineups.home : lineups.away;
-				const inId = inInfo?.playerId ?? null;
-				const outId = outInfo?.playerId ?? null;
-				if (inId) lineup.add(inId);
-				if (outId) lineup.delete(outId);
+				const resolvedSub = resolveSub(seg, row, rowTypeSide, knownNames);
+				const lineup = resolvedSub.side === 'home' ? lineups.home : lineups.away;
+				if (resolvedSub.inId) lineup.add(resolvedSub.inId);
+				if (resolvedSub.outId) lineup.delete(resolvedSub.outId);
 				continue;
 			}
 			if (CBA_ADMIN_EVENT_TYPES.has(seg.action)) continue;

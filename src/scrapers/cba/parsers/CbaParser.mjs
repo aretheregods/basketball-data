@@ -122,6 +122,10 @@ function parsePlayerRows(rows) {
 		.map(row => ({
 			playerId: String(row.playerId).trim(),
 			playerName: String(row.cnAlias ?? '').trim(),
+			// Per-game starter flag. The play-by-play roster payload reuses the field name
+			// `gameStart` for a season-level roster flag (6-15 players per side), so only this
+			// box-score copy is a valid lineup source.
+			isStarter: Number(row.gameStart) === 1,
 			statistics: {
 				min: formatUpTime(row.upTime),
 				pts: toNullableNumber(row.points),
