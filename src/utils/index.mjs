@@ -5,3 +5,4 @@ export { resolveTeamGameMinutes, formatTeamMinutes, OT_DERIVATION_MINUTE_TOLERAN
 export { EuropeanEntityResolver } from './EuropeanEntityResolver.mjs';
 export { PBP_SUPPORTED_LEAGUES, isPbpSupported, assertPbpSupported } from './pbp_support.mjs';
 export { dataPath, isIsolatedDataRoot } from './dataPath.mjs';
+export { playerNameSlug } from './playerNameSlug.mjs';

@@ -518,7 +518,7 @@ export async function transformStage(league, year, options = {}) {
 			const { transformLklPbp } = await import('../scrapers/europe/pbp/LklPbpTransformer.mjs');
 			const { transformAbaPbp } = await import('../scrapers/europe/pbp/AbaPbpTransformer.mjs');
 			const { transformBnxtPbp } = await import('../scrapers/europe/pbp/BnxtPbpTransformer.mjs');
-			const { transformKorisliigaPbp } = await import('../scrapers/europe/pbp/KorisliigaPbpTransformer.mjs');
+			const { transformKorisliigaPbp, extractKorisliigaWidgetStarterContext, korisliigaPlayerIds } = await import('../scrapers/europe/pbp/KorisliigaPbpTransformer.mjs');
 
 			const requestedCompetitionIds = requestedComps.split(',').map(value => value.trim());
 			transformFn = (gameId, rawData) => {
@@ -552,7 +552,17 @@ export async function transformStage(league, year, options = {}) {
 					return transformBnxtPbp(gameId, rawData, canonicalTeamsByGame.get(String(gameId)) || null);
 				}
 				if (prefix === 'F' || clean.includes('_korisliiga_') || compId.includes('korisliiga') || compId.includes('korisliiga')) {
-					return transformKorisliigaPbp(gameId, rawData);
+					// The declared opening five and the provider-id crosswalk both come from
+					// the same statistics tab, so they are read together with the events.
+					// The catalog roster is the naming authority for a roster identifier,
+					// so it is passed too; the crosswalk only bridges names the tab
+					// carries and the roster spells out.
+					return transformKorisliigaPbp(
+						gameId,
+						rawData,
+						extractKorisliigaWidgetStarterContext(rawData),
+						korisliigaPlayerIds(rawData, playersByGame.get(String(gameId)) || null)
+					);
 				}
 				return transformEuroleaguePbp(gameId, rawData, canonicalTeamsByGame.get(String(gameId)) || null);
 			};

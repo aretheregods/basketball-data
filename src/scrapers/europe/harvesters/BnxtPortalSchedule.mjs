@@ -68,14 +68,32 @@ export function getBnxtSeasonEndYear(isoDate) {
 }
 
 /**
+ * @description Converts a BNXT end-year season to the portal's ``YYYY-YY`` label.
+ * @param {string|number} seasonEndYear - Season end year, e.g. 2027 for 2026–27.
+ * @returns {string} The portal season label, or an empty string when unusable.
+ */
+export function getBnxtSeasonSlug(seasonEndYear) {
+	const year = Number(seasonEndYear);
+	if (!Number.isFinite(year)) return '';
+	return `${year - 1}-${String(year).slice(-2)}`;
+}
+
+/**
  * @description Fetches and filters public BNXT Portal fixtures for a BNXT end-year season.
+ *
+ * The page defaults to the current season, so the season must be requested
+ * explicitly; filtering the default page by date silently returns no fixtures for
+ * a past season rather than that season's fixtures.
+ *
  * @param {string|number} seasonEndYear - Season end year, e.g. 2027 for 2026–27.
  * @param {typeof fetch} [fetchImpl=fetch] - Fetch implementation, injectable for tests.
  * @returns {Promise<BnxtPortalGame[]>} Games belonging to the requested season.
  * @throws {Error} Throws on HTTP errors or invalid page data.
  */
 export async function fetchBnxtPortalSchedule(seasonEndYear, fetchImpl = fetch) {
-	const response = await fetchImpl(PORTAL_SCHEDULE_URL, {
+	const seasonSlug = getBnxtSeasonSlug(seasonEndYear);
+	const url = seasonSlug ? `${PORTAL_SCHEDULE_URL}?season=${encodeURIComponent(seasonSlug)}` : PORTAL_SCHEDULE_URL;
+	const response = await fetchImpl(url, {
 		headers: {
 			'User-Agent': 'Mozilla/5.0',
 			Accept: 'text/html,application/xhtml+xml'
@@ -84,6 +102,8 @@ export async function fetchBnxtPortalSchedule(seasonEndYear, fetchImpl = fetch) 
 	if (!response.ok) throw new Error(`BNXT Portal schedule request failed: HTTP ${response.status}`);
 	const games = parseBnxtPortalSchedule(await response.text());
 	const targetSeason = Number(seasonEndYear);
+	// The portal answers an unknown season label with the current season's page,
+	// so the date filter is what rejects a season the portal no longer publishes.
 	return games.filter(game => getBnxtSeasonEndYear(game.date) === targetSeason);
 }
 

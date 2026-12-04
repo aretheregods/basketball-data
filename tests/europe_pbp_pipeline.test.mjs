@@ -57,6 +57,7 @@ import {
 import {
 	parseKorisliigaClock,
 	normalizeKorisliigaAction,
+	extractKorisliigaWidgetStarterContext,
 	transformKorisliigaPbp
 } from '../src/scrapers/europe/pbp/KorisliigaPbpTransformer.mjs';
 import { extractStage } from '../src/stages/1-extract.mjs';
@@ -527,10 +528,41 @@ test('Korisliiga PBP Harvester & Transformer Unit Tests', async (t) => {
 		});
 	});
 
+	const declaredFive = (teamId, rows) => ({
+		persons: [{
+			label: 'Players',
+			rows: rows.map(([personId, personName]) => ({ personId, personName, entityId: teamId, starter: true })),
+		}],
+	});
+	const korisliigaStatistics = {
+		data: {
+			sub: 'statistics',
+			banner: { fixture: { id: 'F2024_431de40c' } },
+			statistics: { data: { base: {
+				home: declaredFive('PYR', [
+					['topias-palmi', 'Topias Palmi'],
+					['joona-heinonen', 'Joona Heinonen'],
+					['rasmus-lindberg', 'Rasmus Lindberg'],
+					['teemu-kristeri', 'Teemu Kristeri'],
+					['timi-puittinen', 'Timi Puittinen'],
+				]),
+				away: declaredFive('KAT', [
+					['devontae-blanton', 'Devontae Blanton'],
+					['mikael-aalto', 'Mikael Aalto'],
+					['joel-toikka', 'Joel Toikka'],
+					['joel-venhe', 'Joel Venhe'],
+					['aleksi-rand', 'Aleksi Rand'],
+				]),
+			} } },
+		},
+	};
+
 	await t.test('transformKorisliigaPbp should normalize Korisliiga event stream and generate 5-on-5 stints', () => {
 		const rawPayload = {
 			seasonYear: '2024',
 			competitionId: 'KORISLIIGA2024',
+			providerFixtureId: 'F2024_431de40c',
+			providerStatistics: korisliigaStatistics,
 			actions: [
 				{
 					id: 1,
@@ -559,7 +591,17 @@ test('Korisliiga PBP Harvester & Transformer Unit Tests', async (t) => {
 			]
 		};
 
-		const { events, stints } = transformKorisliigaPbp('F2024_431de40c', rawPayload);
+		// Without a declared five, event rows must not be converted to stints: a
+		// first actor seen in the feed is not a lineup.
+		const unseeded = transformKorisliigaPbp('F2024_431de40c', rawPayload);
+		assert.equal(unseeded.events.length, 2);
+		assert.deepEqual(unseeded.stints, []);
+
+		const starterContext = extractKorisliigaWidgetStarterContext(rawPayload);
+		assert.equal(starterContext.home.length, 5);
+		assert.equal(starterContext.away.length, 5);
+
+		const { events, stints } = transformKorisliigaPbp('F2024_431de40c', rawPayload, starterContext);
 		assert.equal(events.length, 2);
 		assert.equal(events[0].event_type, '3FGM');
 		assert.equal(events[0].competition_id, 'KORISLIIGA2024');
@@ -569,6 +611,9 @@ test('Korisliiga PBP Harvester & Transformer Unit Tests', async (t) => {
 		assert.equal(stints.length, 1);
 		assert.equal(stints[0].period, 1);
 		assert.equal(stints[0].duration_seconds, 20);
+		assert.deepEqual(JSON.parse(stints[0].home_lineup_hash), [
+			'joona-heinonen', 'rasmus-lindberg', 'teemu-kristeri', 'timi-puittinen', 'topias-palmi',
+		]);
 	});
 
 	await t.test('period score summaries are retained as raw data but not misrepresented as play-by-play', () => {
@@ -1268,9 +1313,38 @@ test('Europe, ACB, LNB, LBA, GBL, BBL, ABA, BNXT & Korisliiga PBP Full Pipeline 
 		// local capture that happened to exist beside the test directory.
 		const korisliigaRawPath = path.resolve(`data/raw/${league}/pbp/korisliiga/${year}/F2024_431de40c.json`);
 		await fs.mkdir(path.dirname(korisliigaRawPath), { recursive: true });
+		const seededFive = (teamId, rows) => ({
+			persons: [{
+				label: 'Players',
+				rows: rows.map(([personId, personName]) => ({ personId, personName, entityId: teamId, starter: true })),
+			}],
+		});
 		await fs.writeFile(korisliigaRawPath, JSON.stringify({
 			seasonYear: year,
 			competitionId: 'KORISLIIGA2024',
+			providerFixtureId: 'F2024_431de40c',
+			providerStatistics: {
+				data: {
+					sub: 'statistics',
+					banner: { fixture: { id: 'F2024_431de40c' } },
+					statistics: { data: { base: {
+						home: seededFive('PYR', [
+							['topias-palmi', 'Topias Palmi'],
+							['joona-heinonen', 'Joona Heinonen'],
+							['rasmus-lindberg', 'Rasmus Lindberg'],
+							['teemu-kristeri', 'Teemu Kristeri'],
+							['timi-puittinen', 'Timi Puittinen'],
+						]),
+						away: seededFive('KAT', [
+							['devontae-blanton', 'Devontae Blanton'],
+							['mikael-aalto', 'Mikael Aalto'],
+							['joel-toikka', 'Joel Toikka'],
+							['joel-venhe', 'Joel Venhe'],
+							['aleksi-rand', 'Aleksi Rand'],
+						]),
+					} } },
+				},
+			},
 			actions: [
 				{ id: 1, period: 1, gameTime: '00:09:50', type: '3P', isSuccessful: true, teamId: 'PYR', playerId: 'topias-palmi', homeScore: 3, awayScore: 0, description: 'Topias Palmi 3p' },
 				{ id: 2, period: 1, gameTime: '00:09:30', type: 'VAIHTO', teamId: 'KAT', playerId: 'tuomas-hirvonen', subType: 'IN', homeScore: 3, awayScore: 0, description: 'Vaihto: Tuomas Hirvonen sisään' }

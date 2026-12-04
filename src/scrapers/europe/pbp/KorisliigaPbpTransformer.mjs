@@ -5,6 +5,8 @@
  * into standard event codes, tracks substitutions to generate 5-on-5 stint intervals.
  */
 
+import { playerNameSlug } from '#utils';
+
 /**
  * @description Calculates remaining seconds in total game (FIBA regulation = 2400s total, OT = 300s total per period).
  * @param {number} period - Period number (1-4 regulation, 5+ overtime)
@@ -167,14 +169,67 @@ export function extractKorisliigaWidgetStarterContext(rawPayload) {
 }
 
 /**
+ * @description Builds the provider player-id to roster-identifier crosswalk from
+ * the same game's statistics tab.
+ *
+ * The statistics tab names the player and the roster derives its identifier from
+ * that name, so the crosswalk is a name slug rather than an invented mapping. The
+ * roster is the naming authority for the identifier, so when the catalog names the
+ * same player the roster id wins: a single-letter middle initial (`Tobias E.
+ * Rotegård`) is a name difference the statistics tab does not carry, not a
+ * different player. A name that matches no roster row, or more than one, stays a
+ * provider id and fails identity rather than being guessed.
+ *
+ * @param {Object} rawPayload - Raw Korisliiga widget payload.
+ * @param {Object[]|null} [rosterPlayers] - Catalog players for the game.
+ * @returns {Map<string, string>} Provider person id to roster identifier.
+ */
+export function korisliigaPlayerIds(rawPayload, rosterPlayers = null) {
+	const ids = new Map();
+	const base = rawPayload?.providerStatistics?.data?.statistics?.data?.base;
+	const normalizeName = (value) => String(value || '')
+		.normalize('NFKD')
+		.replace(/[\u0300-\u036f]/g, '')
+		.toLowerCase()
+		.replace(/[^a-z0-9\s]/g, ' ')
+		.trim()
+		.split(/\s+/)
+		.filter((token) => token.length > 1);
+	const roster = (Array.isArray(rosterPlayers) ? rosterPlayers : []).map((player) => ({
+		id: String(player?.player_id ?? player?.id ?? ''),
+		key: normalizeName(player?.player_name ?? player?.name).join(' '),
+	}));
+	for (const side of ['home', 'away']) {
+		const groups = Array.isArray(base?.[side]?.persons) ? base[side].persons : [];
+		const playerGroup = groups.find((group) => String(group.label || '').toLowerCase() === 'players');
+		for (const row of Array.isArray(playerGroup?.rows) ? playerGroup.rows : []) {
+			const id = String(row?.personId || '');
+			const name = String(row?.personName || '');
+			if (!id || !name) continue;
+			const key = normalizeName(name).join(' ');
+			const matches = roster.filter((player) => player.key === key);
+			ids.set(id, matches.length === 1 ? matches[0].id : playerNameSlug(name));
+		}
+	}
+	return ids;
+}
+
+/**
  * @description Lineup State Machine for Korisliiga PBP events.
  * Groups events by period and constructs 5-on-5 stint intervals.
- * @param {string} gameId
- * @param {string} competitionId
- * @param {Object[]} events
- * @returns {Object[]}
+ *
+ * The provider declares the opening five, so the machine starts from it; it never
+ * seats the first actor it sees. A lineup is carried across a period break and a
+ * substitution is the only event that changes it. An interval where either side
+ * does not hold exactly five players is not scored as a stint rather than assumed.
+ *
+ * @param {string} gameId - Canonical game identifier.
+ * @param {string} competitionId - Competition label.
+ * @param {Object[]} events - Transformed events.
+ * @param {{home: string[], away: string[]}|null} starters - Declared opening five.
+ * @returns {Object[]} Stint rows.
  */
-function buildStintsFromEvents(gameId, competitionId, events) {
+function buildStintsFromEvents(gameId, competitionId, events, starters = null) {
 	const stints = [];
 
 	let homeTeamId = null;
@@ -199,10 +254,13 @@ function buildStintsFromEvents(gameId, competitionId, events) {
 		periodMap.get(evt.period).push(evt);
 	}
 
+	// A declared five that is missing, duplicated or short is an unusable source,
+	// so the machine emits no stints instead of seeding from event actors.
+	let homeLineup = new Set(starters?.home || []);
+	let awayLineup = new Set(starters?.away || []);
+
 	for (const [period, pEvents] of periodMap.entries()) {
 		let stintIndex = 1;
-		let homeLineup = new Set();
-		let awayLineup = new Set();
 
 		let stintStartClock = pEvents[0]?.clock || (period <= 4 ? "10:00" : "05:00");
 		let stintStartSecs = pEvents[0]?.seconds_remaining ?? (period <= 4 ? 600 : 300);
@@ -246,22 +304,26 @@ function buildStintsFromEvents(gameId, competitionId, events) {
 				const homeArray = Array.from(homeLineup).sort();
 				const awayArray = Array.from(awayLineup).sort();
 
-				stints.push({
-					stint_id: `${competitionId}_${gameId}_stint_${period}_${stintIndex}`,
-					game_id: String(gameId),
-					competition_id: competitionId,
-					period: Number(period),
-					start_clock: stintStartClock,
-					end_clock: evt.clock,
-					duration_seconds: durationSecs,
-					home_lineup_hash: JSON.stringify(homeArray),
-					away_lineup_hash: JSON.stringify(awayArray),
-					home_pts: runningHomeScore - stintStartHomePts,
-					away_pts: runningAwayScore - stintStartAwayPts,
-					possessions: possEst
-				});
-
-				stintIndex++;
+				// Only an interval where both sides hold exactly five players is a
+				// lineup stint. A half-completed substitution interval is skipped and
+				// its points are not carried into the next one.
+				if (homeLineup.size === 5 && awayLineup.size === 5 && durationSecs > 0) {
+					stints.push({
+						stint_id: `${competitionId}_${gameId}_stint_${period}_${stintIndex}`,
+						game_id: String(gameId),
+						competition_id: competitionId,
+						period: Number(period),
+						start_clock: stintStartClock,
+						end_clock: evt.clock,
+						duration_seconds: durationSecs,
+						home_lineup_hash: JSON.stringify(homeArray),
+						away_lineup_hash: JSON.stringify(awayArray),
+						home_pts: runningHomeScore - stintStartHomePts,
+						away_pts: runningAwayScore - stintStartAwayPts,
+						possessions: possEst
+					});
+					stintIndex++;
+				}
 				stintStartClock = evt.clock;
 				stintStartSecs = evt.seconds_remaining;
 				stintStartHomePts = runningHomeScore;
@@ -289,15 +351,6 @@ function buildStintsFromEvents(gameId, competitionId, events) {
 							else if (awayLineup.size < 5) awayLineup.add(evt.player_id);
 						}
 					}
-				} else {
-					if (isHome) {
-						if (homeLineup.size < 5) homeLineup.add(evt.player_id);
-					} else if (isAway) {
-						if (awayLineup.size < 5) awayLineup.add(evt.player_id);
-					} else {
-						if (homeLineup.size < 5) homeLineup.add(evt.player_id);
-						else if (awayLineup.size < 5) awayLineup.add(evt.player_id);
-					}
 				}
 			}
 		}
@@ -307,12 +360,62 @@ function buildStintsFromEvents(gameId, competitionId, events) {
 }
 
 /**
- * @description Transforms raw Korisliiga play-by-play payload into standardized event rows and stint intervals.
- * @param {string} gameId - Game identifier
- * @param {Object} rawPayload - Raw Korisliiga play-by-play payload object
+ * @description Applies the roster crosswalk and the declared opening five to event rows.
+ *
+ * Every wire shape the provider serves resolves to the same rule: a player the
+ * crosswalk names becomes its roster identifier and a player it does not name stays
+ * a provider id, and only a declared, distinct opening five on both sides can
+ * produce lineup stints. A first actor is not a lineup.
+ *
+ * @param {string} gameId - Canonical game identifier.
+ * @param {string} competitionId - Competition label.
+ * @param {Object[]} events - Transformed event rows.
+ * @param {Object|null} starterContext - Declared opening five.
+ * @param {Map<string, string>|null} playerIdById - Provider id to roster identifier.
  * @returns {{ events: Object[], stints: Object[] }}
  */
-export function transformKorisliigaPbp(gameId, rawPayload) {
+function attachLineups(gameId, competitionId, events, starterContext, playerIdById) {
+	const resolvePlayer = (value) => {
+		const id = String(value || '');
+		if (!id) return null;
+		return (playerIdById && playerIdById.get(id)) || id;
+	};
+	for (const event of events) {
+		event.player_id = resolvePlayer(event.player_id);
+		event.secondary_player_id = resolvePlayer(event.secondary_player_id);
+	}
+
+	const seeded = starterContext
+		? {
+			home: starterContext.home.map((player) => resolvePlayer(player.id)).filter(Boolean),
+			away: starterContext.away.map((player) => resolvePlayer(player.id)).filter(Boolean),
+		}
+		: null;
+	const startersValid = Boolean(seeded)
+		&& seeded.home.length === 5
+		&& seeded.away.length === 5
+		&& new Set(seeded.home).size === 5
+		&& new Set(seeded.away).size === 5;
+	if (!startersValid) return { events, stints: [] };
+
+	return { events, stints: buildStintsFromEvents(gameId, competitionId, events, seeded) };
+}
+
+/**
+ * @description Transforms raw Korisliiga play-by-play payload into standardized event rows and stint intervals.
+ *
+ * Lineups need two provider sources the payload does not join by itself: the
+ * declared opening five from the statistics tab and a provider-id to roster
+ * identifier crosswalk built from the same tab's player names. Without both, the
+ * events are still reported and no stint is derived.
+ *
+ * @param {string} gameId - Game identifier
+ * @param {Object} rawPayload - Raw Korisliiga play-by-play payload object
+ * @param {Object|null} [starterContext] - Declared opening five from the statistics tab.
+ * @param {Map<string, string>|null} [playerIdById] - Provider person id to roster identifier.
+ * @returns {{ events: Object[], stints: Object[] }}
+ */
+export function transformKorisliigaPbp(gameId, rawPayload, starterContext = null, playerIdById = null) {
 	if (!rawPayload) return { events: [], stints: [] };
 	if (rawPayload.source === 'sportradar_widget_pbp') {
 		const providerData = rawPayload.providerResponse?.data;
@@ -376,8 +479,7 @@ export function transformKorisliigaPbp(gameId, rawPayload) {
 			});
 		}
 
-		// Without a verified starting-five seed, event rows must not be converted to lineup stints.
-		return { events, stints: [] };
+		return attachLineups(cleanGameId, competitionId, events, starterContext, playerIdById);
 	}
 	// Period score summaries are not play-by-play. Keep them in the immutable
 	// raw archive, but don't derive event rows or lineup stints from quarter totals.
@@ -488,7 +590,5 @@ export function transformKorisliigaPbp(gameId, rawPayload) {
 		});
 	}
 
-	const stints = buildStintsFromEvents(cleanGameId, competitionId, events);
-
-	return { events, stints };
+	return attachLineups(cleanGameId, competitionId, events, starterContext, playerIdById);
 }
