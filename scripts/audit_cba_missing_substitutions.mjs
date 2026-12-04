@@ -301,46 +301,23 @@ for (const [gameId, context] of gamesById) {
 				});
 				continue;
 			}
-			// Candidates replay cleanly: compare their seconds with the box upTime and
-			// name the players whose minutes cannot be produced from the log.
+			// Candidates replay cleanly: record the closest candidate's seconds gap.
 			const boxSeconds = localIds.map((id) => Math.round(roster[side].find((p) => p.id === id)?.upTime ?? 0));
-			// A player is only a suspect when no replayable candidate can give him his box
-			// period minutes: the minimum gap is what the log cannot close.
-			const subBalance = new Map();
-			for (const event of detail.events) {
-				if (event.kind !== 'sub' || event.side !== side) continue;
-				const entering = subBalance.get(event.inId) || { in: 0, out: 0 };
-				entering.in++;
-				subBalance.set(event.inId, entering);
-				const leaving = subBalance.get(event.outId) || { in: 0, out: 0 };
-				leaving.out++;
-				subBalance.set(event.outId, leaving);
-			}
-			const players = [];
-			for (let k = 0; k < localIds.length; k++) {
-				const expected = boxSeconds[k] - targetSeconds[k];
-				let closest = Infinity;
-				for (const candidate of detail.candidates) {
-					const gap = Math.abs(expected - candidate.seconds[k]);
-					if (gap < closest) closest = gap;
-				}
-				if (closest <= TOL_SECONDS) continue;
-				const balance = subBalance.get(localIds[k]) || { in: 0, out: 0 };
-				players.push({
-					playerId: localIds[k], expected, closestGap: closest,
-					inCount: balance.in, outCount: balance.out,
-				});
-			}
-			const bestGap = players.reduce((sum, player) => sum + player.closestGap, 0);
+			// Candidates replay, so the log is not internally inconsistent. Whether a
+			// particular row is missing cannot be named without the true start five, which
+			// the feed never publishes (its period-break row is deleted), so the diagnosis
+			// stops at the period-side.
+			const bestGap = Math.min(...detail.candidates.map((candidate) => localIds.reduce(
+				(sum, id, k) => sum + Math.abs(boxSeconds[k] - targetSeconds[k] - candidate.seconds[k]), 0,
+			)));
 			report.patterns.noUpTimeMatch++;
 			failures.push({
 				side,
 				period: detail.period,
 				detail: {
 					kind: 'noUpTimeMatch',
-					candidates: detail.candidates.length,
-					bestGap,
-					players,
+					replayableCandidates: detail.candidates.length,
+					bestSecondsGap: bestGap,
 				},
 			});
 		}
