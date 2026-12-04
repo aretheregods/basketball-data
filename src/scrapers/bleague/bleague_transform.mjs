@@ -18,6 +18,8 @@ import { BaseNormalizer } from '#utils';
  * @property {Record<string, any>[]} team_aliases - Team name aliases
  * @property {Record<string, any>[]} catalog_players - Canonical player catalog rows
  * @property {Record<string, any>[]} games - Game catalog rows
+ * @property {{competition_id: string, season_id: string}[]} [authoritative_catalog_scopes] - Competition/season
+ * scopes whose game list is a complete catalog snapshot, so the loader may prune rows absent from it
  */
 
 /**
@@ -378,9 +380,18 @@ export async function transformBLeague(rawDir, year, options = {}) {
 		const isFinal = Boolean(fixture.isFinal || fixture.gameState === 'final' || fixture.game_state === 'final' || priorGame);
 		const homeScore = Number(fixture.homeScore ?? fixture.home_score);
 		const awayScore = Number(fixture.awayScore ?? fixture.away_score);
+		// A box score exists only after the game was played, so the date it records is the date the
+		// game happened. The day-scoped schedule feed reports rounds one calendar year ahead (see
+		// `bleague_year_shift.mjs`) and stamps its own requested day on every card, so it must never
+		// overwrite a date a box score already establishes. Report the disagreement instead of
+		// silently preferring either side.
+		const playedDate = priorGame?.game_date ? String(priorGame.game_date).slice(0, 10) : null;
+		if (playedDate && playedDate !== gameDate) {
+			console.warn(`⚠️ [Transform] Schedule date ${gameDate} for ${gameId} disagrees with the box score date ${playedDate}; keeping the box score date.`);
+		}
 		gamesById.set(gameId, {
 			...(priorGame || {}), id: gameId, competition_id: 'bleague', season_id: String(fixture.season || year),
-			game_date: gameDate, home_team_id: homeTeamId, away_team_id: awayTeamId,
+			game_date: playedDate || gameDate, home_team_id: homeTeamId, away_team_id: awayTeamId,
 			home_score: priorGame?.home_score ?? (Number.isFinite(homeScore) ? homeScore : null),
 			away_score: priorGame?.away_score ?? (Number.isFinite(awayScore) ? awayScore : null),
 			game_state: isFinal ? 'final' : (['live', 'postponed', 'cancelled'].includes(fixture.gameState) ? fixture.gameState : 'scheduled'),
@@ -389,5 +400,14 @@ export async function transformBLeague(rawDir, year, options = {}) {
 	}
 
 	const games = [...gamesById.values()].sort((a, b) => a.game_date.localeCompare(b.game_date) || a.id.localeCompare(b.id));
-	return { players: allPlayers, teams: allTeams, competitions, catalog_teams: [...catalogTeams.values()], team_aliases: [...teamAliases.values()], catalog_players: [...catalogPlayers.values()], games };
+	const result = { players: allPlayers, teams: allTeams, competitions, catalog_teams: [...catalogTeams.values()], team_aliases: [...teamAliases.values()], catalog_players: [...catalogPlayers.values()], games };
+	// Only a payload the harvest finished without a failed daily request describes every fixture the
+	// provider published, so only then may the loader delete games this snapshot does not contain.
+	// A partial capture is loaded by upsert alone; the stale rows stay visible instead of being lost.
+	if (schedule && schedule.complete === true) {
+		result.authoritative_catalog_scopes = [{ competition_id: 'bleague', season_id: String(schedule.season || year) }];
+	} else {
+		console.warn(`⚠️ [Transform] B.League ${year} schedule capture is ${schedule ? 'incomplete' : 'absent'}; the loader will upsert without pruning stale catalog rows.`);
+	}
+	return result;
 }

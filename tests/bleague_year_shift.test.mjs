@@ -8,7 +8,6 @@ import {
 	YEAR_SHIFT_RULE_VERSION,
 	findYearShiftedGame,
 	loadPriorSeasonRows,
-	oneYearEarlier,
 	scheduleRowDate,
 } from '../src/scrapers/bleague/bleague_year_shift.mjs';
 import { BLeagueHarvester } from '../src/scrapers/bleague/harvesters/BLeagueHarvester.mjs';
@@ -23,13 +22,6 @@ describe('scheduleRowDate', () => {
 		assert.equal(scheduleRowDate({ gameDate: '' }), null);
 		assert.equal(scheduleRowDate({ gameDate: '2027-09' }), null);
 		assert.equal(scheduleRowDate(null), null);
-	});
-});
-
-describe('oneYearEarlier', () => {
-	it('moves only the year and keeps the calendar day', () => {
-		assert.equal(oneYearEarlier('2027-09-25'), '2026-09-25');
-		assert.equal(oneYearEarlier('2027-01-01'), '2026-01-01');
 	});
 });
 
@@ -48,6 +40,7 @@ describe('findYearShiftedGame', () => {
 			scheduleKey: '506379',
 			date: '2027-09-25',
 			priorDate: '2026-09-25',
+			dayGap: 365,
 			priorState: 'final',
 			homeTeamName: 'A',
 			awayTeamName: 'B',
@@ -56,7 +49,7 @@ describe('findYearShiftedGame', () => {
 
 	it('leaves a same-key fixture on another day alone', () => {
 		// Two meetings of the same clubs legitimately carry different schedule keys; a shared key
-		// on another day is not a year shift, and only an exact one-year difference is refused.
+		// days or half a season later is a reschedule inside its own season, not a year shift.
 		assert.equal(
 			findYearShiftedGame({ scheduleKey: '506379', gameDate: '2027-01-12' }, priorRows),
 			null
@@ -156,18 +149,27 @@ describe('dayDistance', () => {
 	});
 });
 
-describe('findYearShiftedGame round tolerance', () => {
-	it('refuses an echo whose requested day is one day off the recorded round date', () => {
-		// Captured case: key 506394 sits at 2026-09-27 in the 2025 payload, while a request for
-		// 2027-09-28 returns the same round. An exact-date guard admitted ten such rows.
+describe('findYearShiftedGame round drift', () => {
+	it('refuses the captured echo whose requested day is three days off the recorded round', () => {
+		// Captured cases: key 506394 sits at 2026-09-27 in the 2025 payload while the feed served it
+		// for 2027-09-30, and key 508102 sits at 2026-01-04 while the feed served it for 2027-01-07.
+		// Every echoed row in the 2026 harvest drifted by the same three days.
 		const rows = [{ scheduleKey: '506394', gameDate: '2026-09-27', gameState: 'final' }];
-		const refusal = findYearShiftedGame({ scheduleKey: '506394', gameDate: '2027-09-28' }, rows);
+		const refusal = findYearShiftedGame({ scheduleKey: '506394', gameDate: '2027-09-30' }, rows);
 		assert.equal(refusal?.priorDate, '2026-09-27');
 		assert.equal(refusal?.scheduleKey, '506394');
+		assert.equal(refusal?.dayGap, 368);
+		assert.equal(
+			findYearShiftedGame(
+				{ scheduleKey: '508102', gameDate: '2027-01-07' },
+				[{ scheduleKey: '508102', gameDate: '2026-01-04', gameState: 'final' }]
+			)?.priorDate,
+			'2026-01-04'
+		);
 	});
 
-	it('does not stretch the window to a different fixture weeks away', () => {
+	it('does not reach a same-key reschedule weeks later in the same season', () => {
 		const rows = [{ scheduleKey: '506394', gameDate: '2026-09-25', gameState: 'final' }];
-		assert.equal(findYearShiftedGame({ scheduleKey: '506394', gameDate: '2027-09-28' }, rows), null);
+		assert.equal(findYearShiftedGame({ scheduleKey: '506394', gameDate: '2026-10-15' }, rows), null);
 	});
 });

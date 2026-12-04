@@ -1,6 +1,6 @@
 /**
  * @file bleague_year_shift.mjs
- * @description Refuses B.League schedule rows whose provider date is exactly one year ahead
+ * @description Refuses B.League schedule rows whose provider date is about one year ahead
  * of the date the previous season's retained payload already gave the same schedule key.
  *
  * The defect this exists for is a provider labelling error, not a parser error: a B1 fixture
@@ -10,12 +10,18 @@
  * once, so at most one of those dates is true, and the earlier season's payload is the captured
  * evidence for it.
  *
- * The echoed date can be a day or two away from the date the prior payload recorded, because the
- * day-scoped feed serves a whole round and the harvester stamps the requested day onto every card
- * it returns. The captured case is key `506394`: the 2025 payload places it at 2026-09-27, while a
- * request for 2027-09-28 returns the same round byte-for-byte. An exact-date comparison therefore
- * missed the echo and admitted ten impossible future finals into the 2026 catalog, so the guard
- * tolerates a small round window instead of demanding an exact calendar match.
+ * The echoed date is not exactly one year later: the day-scoped feed serves a whole round and the
+ * harvester stamps the requested day onto every card it returns, so the first day the feed is
+ * willing to serve a round can be several days after the date the payload recorded. Measured on the
+ * captured 2026 harvest, every echoed row landed three days later than the prior payload's date
+ * (`2026-01-04` -> `2027-01-07`, `2026-02-17` -> `2027-02-20`, `2026-09-27` -> `2027-09-30`), which
+ * an exact-date comparison and a two-day window both missed. The guard therefore compares the gap
+ * between the two dates against a one-year band: a fixture the prior payload recorded roughly a
+ * year earlier is the same game, whatever day of that round the feed chose to return it on.
+ *
+ * The band is only ever applied to a schedule key the prior payload already contains, so it cannot
+ * reach a new fixture: a genuinely new round carries new keys. Within the band the later date is
+ * the impossible one, because the earlier capture is direct evidence that the game was played then.
  *
  * The guard refuses the row instead of repairing it. Moving a date back a year would invent a
  * timestamp that no captured payload reports, so a shifted fixture is dropped from the capture and
@@ -32,15 +38,23 @@ import path from 'path';
  * to the rule that produced it.
  * @type {string}
  */
-export const YEAR_SHIFT_RULE_VERSION = 'bleague-schedule-year-shift-v2';
+export const YEAR_SHIFT_RULE_VERSION = 'bleague-schedule-year-shift-v3';
 
 /**
- * @description Largest gap, in days, between the prior payload's date and the projected
- * one-year-earlier date that still counts as the same echoed round. Two days covers a weekend
- * round whose cards the feed serves for adjacent requested days.
+ * @description Smallest gap, in days, between the prior payload's date and the discovered date
+ * that still counts as a one-year echo. A fixture rescheduled inside its own season moves by days
+ * or weeks, never by most of a year.
  * @type {number}
  */
-export const YEAR_SHIFT_DAY_TOLERANCE = 2;
+export const YEAR_SHIFT_MIN_DAY_GAP = 300;
+
+/**
+ * @description Largest gap, in days, between the prior payload's date and the discovered date
+ * that still counts as a one-year echo. 430 days covers a round whose cards the feed serves up to
+ * two months after the recorded date, without reaching a second anniversary.
+ * @type {number}
+ */
+export const YEAR_SHIFT_MAX_DAY_GAP = 430;
 
 /**
  * @description Reads the calendar date a schedule row claims.
@@ -54,16 +68,6 @@ export const YEAR_SHIFT_DAY_TOLERANCE = 2;
 export function scheduleRowDate(row) {
 	const candidate = String(row?.gameDate ?? row?.scheduledStart ?? '').slice(0, 10);
 	return /^\d{4}-\d{2}-\d{2}$/.test(candidate) ? candidate : null;
-}
-
-/**
- * @description Returns the same calendar date one year earlier.
- * @param {string} date - `YYYY-MM-DD`
- * @returns {string} `YYYY-MM-DD` shifted back one year
- */
-export function oneYearEarlier(date) {
-	const year = Number(date.slice(0, 4));
-	return `${String(year - 1).padStart(4, '0')}${date.slice(4)}`;
 }
 
 /**
@@ -88,11 +92,11 @@ export function dayDistance(left, right) {
 
 /**
  * @description Decides whether one discovered fixture is a year-shifted copy of a fixture the
- * previous season's payload already places one year earlier.
+ * previous season's payload already places about a year earlier.
  *
- * Both rows must carry the same schedule key and dates within a small round window of one year
- * apart. A key that the prior payload does not contain is left alone: an unrecorded fixture is a
- * new game, not evidence of a shift.
+ * Both rows must carry the same schedule key and dates inside :data:`YEAR_SHIFT_MIN_DAY_GAP` to
+ * :data:`YEAR_SHIFT_MAX_DAY_GAP` days of each other. A key that the prior payload does not contain
+ * is left alone: an unrecorded fixture is a new game, not evidence of a shift.
  *
  * @param {Object} game - Fixture discovered by the current season's harvest
  * @param {Array<Object>} priorRows - Rows from the previous season's retained schedule payload
@@ -103,17 +107,18 @@ export function findYearShiftedGame(game, priorRows) {
 	const date = scheduleRowDate(game);
 	if (!scheduleKey || date === null) return null;
 	const rows = Array.isArray(priorRows) ? priorRows : [];
-	const expectedPriorDate = oneYearEarlier(date);
 	for (const priorRow of rows) {
 		if (String(priorRow?.scheduleKey ?? '').trim() !== scheduleKey) continue;
 		const priorDate = scheduleRowDate(priorRow);
 		if (priorDate === null) continue;
-		if (dayDistance(priorDate, expectedPriorDate) > YEAR_SHIFT_DAY_TOLERANCE) continue;
+		const gap = dayDistance(priorDate, date);
+		if (gap < YEAR_SHIFT_MIN_DAY_GAP || gap > YEAR_SHIFT_MAX_DAY_GAP) continue;
 		return {
 			rule: YEAR_SHIFT_RULE_VERSION,
 			scheduleKey,
 			date,
 			priorDate,
+			dayGap: gap,
 			priorState: priorRow?.gameState ?? null,
 			homeTeamName: game?.homeTeamName ?? '',
 			awayTeamName: game?.awayTeamName ?? '',

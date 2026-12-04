@@ -726,6 +726,35 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 		}
 	});
 
+	test('B.League transform keeps the box score date when the day feed labels the fixture a year ahead', async () => {
+		const rawDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bleague-transform-echo-'));
+		try {
+			const finalGame = await new BLeagueScraper().request('BLEAGUE2024_20001');
+			await fs.writeFile(path.join(rawDir, `${finalGame.gameId}.json`), JSON.stringify(finalGame));
+			// The captured defect: the day-scoped feed echoes a played fixture one year ahead, so the
+			// schedule row's date is not the date the game happened. The box score date is.
+			const echoedDate = `${Number(finalGame.gameDate.slice(0, 4)) + 1}${finalGame.gameDate.slice(4)}`;
+			const transformed = await transformBLeague(rawDir, finalGame.season, { schedule: {
+				season: String(finalGame.season), complete: true,
+				data: [{
+					scheduleKey: '20001', gameDate: echoedDate,
+					homeTeamName: '長崎', awayTeamName: '三河', isFinal: true,
+				}],
+			} });
+			const completed = transformed.games.find(game => game.id === 'BLEAGUE2024_20001');
+			assert.equal(completed.game_date, finalGame.gameDate, 'The played date from the box score wins over the echoed feed date');
+			assert.notEqual(completed.game_date, echoedDate);
+			assert.deepEqual(transformed.authoritative_catalog_scopes, [{ competition_id: 'bleague', season_id: String(finalGame.season) }]);
+
+			// A capture with a failed daily request only covers part of the season, so it must not
+			// license the loader to delete games it happens to omit.
+			const partial = await transformBLeague(rawDir, finalGame.season, { schedule: { season: '2024', complete: false, data: [] } });
+			assert.equal(partial.authoritative_catalog_scopes, undefined);
+		} finally {
+			await fs.rm(rawDir, { recursive: true, force: true });
+		}
+	});
+
 	test('Full Japan B.League Pipeline Integration: Extract -> Transform -> Load', async () => {
 		const databaseDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'bleague-pipeline-test-db-'));
 		// 1. STAGE 1: Extract (test mode serves mock official payloads)

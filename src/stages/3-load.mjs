@@ -538,7 +538,11 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 	try {
 		db.exec('BEGIN TRANSACTION');
 
-		if (catalogLeagueId === 'nbl' && Array.isArray(data.authoritative_catalog_scopes)) {
+		// A transform may declare its game list a complete snapshot of a competition/season. Anything
+		// the snapshot omits is then stale: the B.League fetch feed echoes the previous season's rounds
+		// one year ahead, so an upsert-only load keeps impossible future fixtures forever. A partial
+		// capture never declares a scope, so an interrupted harvest cannot delete real games.
+		if (Array.isArray(data.authoritative_catalog_scopes)) {
 			for (const scope of data.authoritative_catalog_scopes) {
 				if (scope.competition_id !== catalogLeagueId || String(scope.season_id) !== String(year)) continue;
 				const removed = pruneMissingCatalogGames(db, {
