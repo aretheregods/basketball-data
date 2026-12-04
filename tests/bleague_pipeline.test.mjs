@@ -726,6 +726,26 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 		}
 	});
 
+	test('B.League transform records an awarded forfeit as its own state, not a final', async () => {
+		const rawDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bleague-transform-forfeit-'));
+		try {
+			const transformed = await transformBLeague(rawDir, '2026', { schedule: { data: [
+				// The provider awards 20-0 and publishes no box score; the status text alone is
+				// the evidence, so the transform must recognise it without a separate flag.
+				{ scheduleKey: '506592', gameDate: '2027-02-07', homeTeamName: '信州', awayTeamName: '茨城', isFinal: true, sourceStatus: '不戦勝／不戦敗', homeScore: 20, awayScore: 0 },
+				{ scheduleKey: '506593', gameDate: '2027-02-07', homeTeamName: '長崎', awayTeamName: '三河', isFinal: true, gameState: 'final', sourceStatus: 'FINAL', homeScore: 81, awayScore: 74 }
+			] } });
+			const forfeit = transformed.games.find(game => game.id === 'BLEAGUE2026_506592');
+			assert.equal(forfeit.game_state, 'forfeit');
+			assert.equal(forfeit.home_score, 20);
+			assert.equal(forfeit.away_score, 0);
+			assert.equal(transformed.games.find(game => game.id === 'BLEAGUE2026_506593').game_state, 'final');
+			assert.equal(transformed.games.filter(game => game.game_state === 'final').length, 1);
+		} finally {
+			await fs.rm(rawDir, { recursive: true, force: true });
+		}
+	});
+
 	test('B.League transform keeps the box score date when the day feed labels the fixture a year ahead', async () => {
 		const rawDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bleague-transform-echo-'));
 		try {

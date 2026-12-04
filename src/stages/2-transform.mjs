@@ -360,13 +360,22 @@ export async function transformStage(league, year, options = {}) {
 					// The roster is the naming authority for a roster identifier, so each
 					// league's own box roster is loaded for the crosswalk. The shared
 					// transformed catalog carries only the last European league transformed,
-					// so it cannot name every game's roster.
-					const rosterRows = database.prepare('SELECT game_id, player_id, player_name FROM player_game_stats').all();
+					// so it cannot name every game's roster. ``team_id`` is part of the row:
+					// the crosswalk builds one index per side, and a roster without it
+					// resolves no alias at all, which clears every lineup the state
+					// machine had built.
+					const rosterRows = database.prepare('SELECT game_id, player_id, player_name, team_id FROM player_game_stats').all();
 					for (const row of rosterRows) {
 						const key = String(row.game_id);
 						const existing = playersByGame.get(key) || [];
-						if (existing.some((player) => String(player.player_id) === String(row.player_id))) continue;
-						playersByGame.set(key, [...existing, { player_id: row.player_id, player_name: row.player_name }]);
+						const entry = { player_id: row.player_id, player_name: row.player_name, team_id: row.team_id };
+						const position = existing.findIndex((player) => String(player.player_id) === String(row.player_id));
+						// The shared transformed catalog can already name this player
+						// without a side; the league database is the authority, so the row
+						// is merged rather than dropped.
+						playersByGame.set(key, position >= 0
+							? existing.map((player, index) => (index === position ? { ...player, ...entry } : player))
+							: [...existing, entry]);
 					}
 				} catch (error) {
 					console.warn(`⚠️ Could not read canonical schedule from ${databasePath}: ${error.message}`);

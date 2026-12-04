@@ -142,7 +142,7 @@ export async function transformBLeague(rawDir, year, options = {}) {
 				id: gameId, competition_id: 'bleague', season_id: String(rawData.season || year), game_date: String(rawData.gameDate).slice(0, 10),
 				home_team_id: homeTeamId, away_team_id: awayTeamId,
 				home_score: homeScore, away_score: awayScore,
-				game_state: 'final', scheduled_start: null
+				game_state: gamesById.get(gameId)?.game_state === 'forfeit' ? 'forfeit' : 'final', scheduled_start: null
 			});
 
 			const processBLeagueTeam = (teamObj, otherScore) => {
@@ -377,7 +377,17 @@ export async function transformBLeague(rawDir, year, options = {}) {
 			teamAliases.set(name.toUpperCase(), { alias: name, team_id: teamId });
 		}
 		const priorGame = gamesById.get(gameId);
-		const isFinal = Boolean(fixture.isFinal || fixture.gameState === 'final' || fixture.game_state === 'final' || priorGame);
+		// A forfeit is an awarded result, not a played game: it carries no box score and no
+		// play-by-play, so it is recorded as its own state instead of `final`. Otherwise every
+		// reconciliation of final rows against played data reports it as a missing capture.
+		const isForfeit = Boolean(
+			fixture.isForfeit
+			|| fixture.gameState === 'forfeit'
+			|| fixture.game_state === 'forfeit'
+			|| /不戦勝|不戦敗/i.test(String(fixture.sourceStatus || ''))
+			|| priorGame?.game_state === 'forfeit'
+		);
+		const isFinal = !isForfeit && Boolean(fixture.isFinal || fixture.gameState === 'final' || fixture.game_state === 'final' || priorGame);
 		const homeScore = Number(fixture.homeScore ?? fixture.home_score);
 		const awayScore = Number(fixture.awayScore ?? fixture.away_score);
 		// A box score exists only after the game was played, so the date it records is the date the
@@ -394,7 +404,7 @@ export async function transformBLeague(rawDir, year, options = {}) {
 			game_date: playedDate || gameDate, home_team_id: homeTeamId, away_team_id: awayTeamId,
 			home_score: priorGame?.home_score ?? (Number.isFinite(homeScore) ? homeScore : null),
 			away_score: priorGame?.away_score ?? (Number.isFinite(awayScore) ? awayScore : null),
-			game_state: isFinal ? 'final' : (['live', 'postponed', 'cancelled'].includes(fixture.gameState) ? fixture.gameState : 'scheduled'),
+			game_state: isForfeit ? 'forfeit' : isFinal ? 'final' : (['live', 'postponed', 'cancelled'].includes(fixture.gameState) ? fixture.gameState : 'scheduled'),
 			scheduled_start: fixture.scheduled_start || fixture.scheduledStart || null
 		});
 	}

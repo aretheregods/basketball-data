@@ -11,8 +11,9 @@ import { findYearShiftedGame, loadPriorSeasonRows } from '../bleague_year_shift.
  * @property {string} awayTeamName - Away team short name as rendered by the schedule feed
  * @property {string} gameDate - Scheduled calendar date in JST (`YYYY-MM-DD`)
  * @property {boolean} isFinal - True when the schedule fragment reports a final or awarded result
+ * @property {boolean} isForfeit - True when the result was awarded rather than played (不戦勝／不戦敗)
  * @property {string|null} sourceStatus - Official status text, retained for audit
- * @property {string} gameState - Normalized scheduled/live/final/postponed/cancelled state
+ * @property {string} gameState - Normalized scheduled/live/final/forfeit/postponed/cancelled state
  * @property {number|null} homeScore - Official home score when shown
  * @property {number|null} awayScore - Official away score when shown
  * @property {string|null} scheduledStart - Official local tip converted from JST to UTC
@@ -106,7 +107,11 @@ export class BLeagueHarvester extends HTTPClient {
 		const awayTeamName = names[1] || '';
 		const statusMatch = fragment.match(/class="info-scorestate"[\s\S]*?<span[^>]*>([^<]*)<\/span>/);
 		const sourceStatus = (statusMatch?.[1] || '').trim();
-		const isFinal = /\bFINAL\b|不戦勝|不戦敗|試合終了/.test(sourceStatus);
+		// A forfeit is a result, not a game: the provider awards 20-0 and publishes no box
+		// score or play-by-play. It is kept as its own state so completion checks that
+		// expect played data do not read it as a missing capture.
+		const isForfeit = /不戦勝|不戦敗|forfeit|walkover/i.test(sourceStatus);
+		const isFinal = isForfeit || /\bFINAL\b|試合終了/.test(sourceStatus);
 		const homeScoreMatch = fragment.match(/class="number home-score[^\"]*"[^>]*>\s*<span>(\d+)<\/span>/);
 		const awayScoreMatch = fragment.match(/class="number away-score[^\"]*"[^>]*>\s*<span>(\d+)<\/span>/);
 		const arena = fragment.match(/class="info-arena"[\s\S]*?<\/div>/)?.[0] || '';
@@ -125,7 +130,8 @@ export class BLeagueHarvester extends HTTPClient {
 			gameDate,
 			sourceStatus: sourceStatus || null,
 			isFinal,
-			gameState: isFinal ? 'final' : /延期|postpon/i.test(sourceStatus) ? 'postponed' : /中止|cancel/i.test(sourceStatus) ? 'cancelled' : (homeScoreMatch || awayScoreMatch) ? 'live' : 'scheduled',
+			isForfeit,
+			gameState: isForfeit ? 'forfeit' : isFinal ? 'final' : /延期|postpon/i.test(sourceStatus) ? 'postponed' : /中止|cancel/i.test(sourceStatus) ? 'cancelled' : (homeScoreMatch || awayScoreMatch) ? 'live' : 'scheduled',
 			homeScore: homeScoreMatch ? Number(homeScoreMatch[1]) : null,
 			awayScore: awayScoreMatch ? Number(awayScoreMatch[1]) : null,
 			scheduledStart,
