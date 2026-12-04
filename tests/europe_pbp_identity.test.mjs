@@ -9,6 +9,30 @@ import { buildGamePlayerCrosswalk, summarizePlayerCrosswalk } from '../src/analy
 import { DatabaseSync } from 'node:sqlite';
 import { applyVerifiedPlayerCrosswalk } from '../src/analysis/provider-player-crosswalk-sqlite.mjs';
 
+// EuroLeague/EuroCup's feed has no period-start lineup event, so the box score's
+// `IsStarter` flags are the declaration of the opening five. These fixtures assert
+// stint timing, possession and clock behavior, so they carry that declaration
+// instead of relying on which players happen to act first.
+const DECLARED_BOX = {
+	Stats: [
+		{ Team: 'HOME', PlayersStats: ['H1', 'H2', 'H3', 'H4', 'H5'].map((id) => ({ Player_ID: id, IsStarter: 1, Team: 'HOME' })) },
+		{ Team: 'AWAY', PlayersStats: ['A1', 'A2', 'A3', 'A4', 'A5'].map((id) => ({ Player_ID: id, IsStarter: 1, Team: 'AWAY' })) },
+	],
+};
+
+function withDeclaredFive(payload) {
+	const pbp = payload?.pbp && typeof payload.pbp === 'object' ? payload.pbp : {};
+	return {
+		...payload,
+		pbp: { ...pbp, TeamA: 'HOME', CodeTeamA: 'HOME', TeamB: 'AWAY', CodeTeamB: 'AWAY' },
+		box: payload?.box || DECLARED_BOX,
+	};
+}
+
+function transformWithDeclaredFive(gameCode, payload) {
+	return transformEuroleaguePbp(gameCode, withDeclaredFive(payload));
+}
+
 test('provider crosswalk matches only unique exact names in the supplied game and team scope', () => {
 	const input = {
 		leagueId: 'eurocup', providerNamespace: 'eurocup-official', gameId: 'U2026_1', seasonId: '2026', teamId: 'team-a',
@@ -101,7 +125,7 @@ test('EuroLeague and EuroCup box rows retain provider player IDs shared with PBP
 		assert.equal(playerIdByName.get('PLAYER ONE'), 'P001234');
 		assert.equal(playerIdByName.get('PLAYER THREE'), 'P005678');
 		assert.equal(playerIdByName.get('PLAYER TWO'), 'player-two');
-		const pbp = transformEuroleaguePbp('U2026_1', {
+		const pbp = transformWithDeclaredFive('U2026_1', {
 			seasonCode: 'U2026',
 			pbp: { TeamA: 'Home Club', TeamB: 'Away Club', Rows: [{
 				NUMBEROFPLAY: 1, PERIOD: 1, MARKERTIME: '09:30', PLAYTYPE: '2FGM',
@@ -128,7 +152,7 @@ test('European PBP OUT and IN event types create timed substitution stints', () 
 		{ NUMBEROFPLAY: 14, PERIOD: 1, MARKERTIME: '04:59', PLAYTYPE: '2FGM', CODETEAM: 'HOME', PLAYER_ID: 'H2', PLAYER: 'Player H2', POINTS_A: 2, POINTS_B: 0 },
 		{ NUMBEROFPLAY: 15, PERIOD: 1, MARKERTIME: '04:59', PLAYTYPE: 'C', CODETEAM: 'HOME', PLAYER_ID: 'CO_B', PLAYER: null },
 	);
-	const result = transformEuroleaguePbp('U2026_1', {
+	const result = transformWithDeclaredFive('U2026_1', {
 		seasonCode: 'U2026',
 		pbp: { TeamA: 'Home', TeamB: 'Away', Rows: rows },
 	});
@@ -157,7 +181,7 @@ test('European PBP carries the active lineup across period boundaries', () => {
 		{ NUMBEROFPLAY: 12, PERIOD: 2, MARKERTIME: '10:00', PLAYTYPE: '2FGA', CODETEAM: 'HOME', PLAYER_ID: 'H2', PLAYER: 'Player H2', POINTS_A: 0, POINTS_B: 0 },
 		{ NUMBEROFPLAY: 13, PERIOD: 2, MARKERTIME: '09:00', PLAYTYPE: '2FGA', CODETEAM: 'AWAY', PLAYER_ID: 'A2', PLAYER: 'Player A2', POINTS_A: 0, POINTS_B: 0 },
 	);
-	const result = transformEuroleaguePbp('U2026_2', { seasonCode: 'U2026', pbp: { Rows: rows } });
+	const result = transformWithDeclaredFive('U2026_2', { seasonCode: 'U2026', pbp: { Rows: rows } });
 	const secondPeriodStint = result.stints.find((stint) => stint.period === 2 && stint.duration_seconds > 0);
 	assert.ok(secondPeriodStint);
 	assert.equal(JSON.parse(secondPeriodStint.home_lineup_hash).length, 5);
@@ -165,7 +189,7 @@ test('European PBP carries the active lineup across period boundaries', () => {
 });
 
 test('European stint possession estimate counts rebounds but excludes timeout markers', () => {
-	const result = transformEuroleaguePbp('U2026_3', {
+	const result = transformWithDeclaredFive('U2026_3', {
 		seasonCode: 'U2026',
 		pbp: { Rows: [
 			{ NUMBEROFPLAY: 1, PERIOD: 1, MARKERTIME: '10:00', PLAYTYPE: 'BP', POINTS_A: 0, POINTS_B: 0 },
@@ -181,7 +205,7 @@ test('European stint possession estimate counts rebounds but excludes timeout ma
 });
 
 test('European transformer preserves same-clock possession counts without treating them as exposure', () => {
-	const result = transformEuroleaguePbp('U2026_4', {
+	const result = transformWithDeclaredFive('U2026_4', {
 		seasonCode: 'U2026',
 		pbp: { Rows: [
 			{ NUMBEROFPLAY: 1, PERIOD: 1, MARKERTIME: '10:00', PLAYTYPE: 'BP', POINTS_A: 0, POINTS_B: 0 },
@@ -194,7 +218,7 @@ test('European transformer preserves same-clock possession counts without treati
 });
 
 test('European blank-clock period markers use regulation start and end clocks', () => {
-	const result = transformEuroleaguePbp('E2026_5', {
+	const result = transformWithDeclaredFive('E2026_5', {
 		seasonCode: 'E2026',
 		pbp: { Rows: [
 			{ NUMBEROFPLAY: 1, PERIOD: 1, PLAYTYPE: 'BP', PLAYINFO: 'Begin Period', POINTS_A: 0, POINTS_B: 0 },
@@ -208,7 +232,7 @@ test('European blank-clock period markers use regulation start and end clocks', 
 });
 
 test('European raw events preserve provider sequence and clamp clock regressions', () => {
-	const result = transformEuroleaguePbp('E2026_6', {
+	const result = transformWithDeclaredFive('E2026_6', {
 		seasonCode: 'E2026',
 		pbp: { Rows: [
 			{ NUMBEROFPLAY: 1, PERIOD: 1, PLAYTYPE: 'BP', PLAYINFO: 'Begin Period', POINTS_A: 0, POINTS_B: 0 },

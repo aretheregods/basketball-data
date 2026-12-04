@@ -266,9 +266,23 @@ export async function extractStage(scraper, league, year, options = {}) {
 				if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
 					// Verify that for PBP runs, the cached payload is a valid non-empty PBP payload
 					if (isPbp) {
-						if (hasPbpContent(parsed)) {
+						// EuroLeague/EuroCup captures carry the provider box score beside the
+						// play-by-play because it is the only declaration of the starting five.
+						// A capture written before the box joined the payload cannot seed a
+						// lineup, so it is incomplete and must be refetched rather than
+						// reused as if it were a finished capture.
+						// Only EuroLeague and EuroCup captures carry a box score; the other
+						// European competitions reconstruct lineups from their own feeds.
+						const isEuroleaguePbp = league.toLowerCase().startsWith('europe')
+							&& /^(?:E|U)\d{2,4}_/.test(String(gameId));
+						const missingBox = isEuroleaguePbp && !(parsed && typeof parsed === 'object' && parsed.box);
+						if (hasPbpContent(parsed) && !missingBox) {
 							console.log(`⏭️ Game ID: ${gameId} already exists in raw PBP cache. Skipping...`);
 							continue;
+						}
+						if (missingBox) {
+							console.warn(`⚠️ Cached PBP for ${gameId} has no provider box score; refetching the complete capture.`);
+							await fs.rm(filePath, { force: true });
 						}
 						console.warn(`⚠️ Cached PBP for ${gameId} contains no event or period-summary rows; retrying extraction.`);
 						await fs.rm(filePath, { force: true });

@@ -250,7 +250,7 @@ function parseDurationSeconds(value) {
  * @param {string|null} awayTeamId - Resolved away team ID.
  * @returns {{ home: string[], away: string[] }} Starter IDs for each side (may be empty).
  */
-function extractStartingLineups(rawJson, homeTeamId, awayTeamId) {
+function extractStartingLineups(rawJson, homeTeamId, awayTeamId, orderedActions = []) {
 	const result = { home: [], away: [] };
 	const data = rawJson?.data ? rawJson.data : rawJson;
 	const rows = data && !Array.isArray(data) ? data.player_match_statistics : null;
@@ -276,10 +276,39 @@ function extractStartingLineups(rawJson, homeTeamId, awayTeamId) {
 		byMinutes.set(teamKey, [...entries].sort((a, b) => b.minutes - a.minutes).map(entry => entry.playerId));
 	}
 
+	// Some seasons omit the starter flag entirely (every 2022 row is `starter: false`).
+	// The feed still states who began the game: a player's first substitution in the
+	// game is an `Out` exactly when he was on court at tip-off, because a bench
+	// player can only enter (`In`) first. That gives the opening five per side from the
+	// retained event stream without guessing from minutes, which put a bench player in
+	// the five whenever the minutes ranked him higher.
+	const firstSubType = new Map();
+	for (const action of Array.isArray(orderedActions) ? orderedActions : []) {
+		const type = String(action?.action_type || '').toLowerCase();
+		if (!type.includes('sub')) continue;
+		const subType = String(action?.sub_type || action?.subType || '').toLowerCase();
+		const isOut = subType === 'out';
+		const isIn = subType === 'in';
+		if (!isOut && !isIn) continue;
+		const playerId = extractEntityId(action.player);
+		const teamKey = extractEntityId(action.team);
+		if (!playerId || !teamKey) continue;
+		if (!firstSubType.has(playerId)) firstSubType.set(playerId, { isOut, teamKey });
+	}
+	const startedBySubDirection = new Map();
+	for (const [playerId, entry] of firstSubType.entries()) {
+		if (!entry.isOut) continue;
+		if (!startedBySubDirection.has(entry.teamKey)) startedBySubDirection.set(entry.teamKey, []);
+		startedBySubDirection.get(entry.teamKey).push(playerId);
+	}
+
 	for (const [teamKey, entries] of byTeam.entries()) {
 		let chosen;
+		const subDirection = startedBySubDirection.get(teamKey) || [];
 		if (entries.some(entry => entry.starter)) {
 			chosen = entries.filter(entry => entry.starter).map(entry => entry.playerId);
+		} else if (subDirection.length === 5 && new Set(subDirection).size === 5) {
+			chosen = subDirection;
 		} else {
 			chosen = (byMinutes.get(teamKey) || []).slice(0, 5);
 		}
@@ -611,11 +640,21 @@ export function transformNblPbp(gameId, rawJson, competitionId = null) {
 		const teamId = extractEntityId(action.team)
 			|| (action.tno ? String(action.tno) : null)
 			|| (action.teamId ? String(action.teamId) : null);
+		// Rosetta emits fixture-level markers (`action_type: "fixture"`, or a `system_action_type`
+		// of `game`) for the game's start and end. They carry a constant system identifier in
+		// the `player` field and no team. Treating that identifier as an actor seeded the
+		// lineup with a non-roster player, so every stint in the game then failed roster
+		// identity even though the five real players were correct. A fixture marker is not a
+		// player event and must never update the on-court five.
+		const actionTypeLower = String(action.action_type || '').toLowerCase();
+		const systemTypeLower = String(action.system_action_type || '').toLowerCase();
+		const isStructuralMarker = actionTypeLower === 'fixture' || systemTypeLower === 'game';
 		const andOnePlayer = unattributedMakes.get(String(action.action_id));
-		const playerId = extractEntityId(action.player)
+		const playerId = isStructuralMarker ? null : extractEntityId(action.player)
 			|| (action.personId ? String(action.personId) : null)
 			|| (action.playerId ? String(action.playerId) : null)
 			|| (andOnePlayer ? extractEntityId(andOnePlayer) : null);
+		const structuralTeamId = isStructuralMarker ? null : teamId;
 		const secondaryPlayerId = action.subPersonId || action.secondaryPlayerId || action.assistPersonId || null;
 
 		const actionNum = action.action_id ?? action.actionNumber ?? action.actionId ?? action.eventNum ?? (i + 1);
@@ -634,7 +673,7 @@ export function transformNblPbp(gameId, rawJson, competitionId = null) {
 			game_seconds_remaining: gameSecondsRemaining,
 			event_type: normalizedType,
 			sub_type: action.sub_type || action.subType ? String(action.sub_type || action.subType) : null,
-			team_id: teamId,
+			team_id: structuralTeamId,
 			player_id: playerId,
 			secondary_player_id: secondaryPlayerId ? String(secondaryPlayerId) : null,
 			description: String(textDesc),
@@ -649,7 +688,7 @@ export function transformNblPbp(gameId, rawJson, competitionId = null) {
 
 	// Rosetta boxscores identify the true starting five; seeding lineups with them prevents
 	// early bench scorers from displacing starters and inflating lineups past five players.
-	const startingLineups = extractStartingLineups(rawJson, payloadHomeTeamId, payloadAwayTeamId);
+	const startingLineups = extractStartingLineups(rawJson, payloadHomeTeamId, payloadAwayTeamId, orderedActions);
 	const stintEvents = normalizePeriodStartScoreCorrectionsForStints(events);
 	const stints = buildStintsFromEvents(gameId, stintEvents, compId, payloadHomeTeamId, payloadAwayTeamId, startingLineups);
 

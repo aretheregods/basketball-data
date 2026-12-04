@@ -201,10 +201,15 @@ test.describe('WNBA Play-by-Play Scraper & Pipeline Integration', () => {
 		await fs.rm(cacheFile, { force: true });
 		try {
 			fetchMock = async (url) => {
+				if (String(url).includes('stats.wnba.com')) {
+					return { ok: false, status: 404, text: async () => 'Not Found' };
+				}
 				fetchedCdnUrl = url;
 				return {
 					ok: true,
 					status: 200,
+					headers: { get: () => 'application/json' },
+					text: async () => JSON.stringify(mockCdnPbpResponse),
 					json: async () => mockCdnPbpResponse
 				};
 			};

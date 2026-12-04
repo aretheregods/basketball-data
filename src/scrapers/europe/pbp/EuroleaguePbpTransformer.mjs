@@ -68,14 +68,109 @@ function formatEuropeanClock(secondsRemaining) {
 }
 
 /**
+ * @description Reads the provider's declared starting five from the box score captured
+ * beside the play-by-play. EuroLeague's feed has no period-start lineup events and no
+ * on-court marker, so the box score's `IsStarter` flags are the only declaration of
+ * which five began the game. Reconstructing that five from event order instead is what
+ * put a bench player in the lineup and left a real starter unaccounted for.
+ * @param {Object} rawJson - Raw payload holding the `pbp` and `box` captures.
+ * @returns {{home: string[], away: string[]}|null} Five distinct player ids per side, or
+ *   null when the payload carries no box score or does not declare exactly five per side.
+ */
+export function readEuroleagueStartingLineups(rawJson) {
+	const box = rawJson && typeof rawJson === 'object' ? rawJson.box : null;
+	if (!box || !Array.isArray(box.Stats)) return null;
+	const meta = rawJson.pbp && typeof rawJson.pbp === 'object' ? rawJson.pbp : rawJson;
+	const codeOf = (value) => String(value === null || value === undefined ? '' : value).trim().toUpperCase();
+	const homeAliases = new Set([meta?.CodeTeamA, meta?.TeamA].filter(Boolean).map(codeOf));
+	const awayAliases = new Set([meta?.CodeTeamB, meta?.TeamB].filter(Boolean).map(codeOf));
+	if (homeAliases.size === 0 || awayAliases.size === 0) return null;
+
+	const bySide = { home: null, away: null };
+	for (const team of box.Stats) {
+		const players = Array.isArray(team?.PlayersStats) ? team.PlayersStats : [];
+		if (players.length === 0) continue;
+		const teamCode = codeOf(players[0]?.Team);
+		const side = homeAliases.has(teamCode) ? 'home' : awayAliases.has(teamCode) ? 'away' : null;
+		if (!side || bySide[side]) return null;
+		bySide[side] = players
+			.filter((player) => Number(player?.IsStarter) === 1)
+			.map((player) => String(player?.Player_ID || '').trim())
+			.filter(Boolean);
+	}
+
+	for (const side of ['home', 'away']) {
+		const five = bySide[side];
+		if (!Array.isArray(five) || five.length !== 5 || new Set(five).size !== 5) return null;
+	}
+	return { home: bySide.home, away: bySide.away };
+}
+
+/**
+ * @description Reads the opening five from the direction of each player's first substitution.
+ * The feed states who began the game without any lineup event: a player whose first
+ * substitution is an `Out` was on court at tip-off, because a bench player can only enter
+ * (`In`) first. That is the same declaration the box score's `IsStarter` carries, so it
+ * seeds the lineup when the box score is not captured, and it never guesses from minutes or
+ * event order.
+ * @param {Object[]} events - Normalized events with `team_id` and `sub_type`.
+ * @param {string|null} homeTeamId - Home team id (canonical or provider).
+ * @param {string|null} awayTeamId - Away team id (canonical or provider).
+ * @returns {{home: string[], away: string[]}|null} Five distinct ids per side, or null.
+ */
+export function readEuroleagueSubDirectionStarters(events, homeTeamId = null, awayTeamId = null) {
+	if (!Array.isArray(events)) return null;
+	const firstSubType = new Map();
+	const firstSubTeam = new Map();
+	for (const event of events) {
+		const eventType = String(event?.event_type || '').toUpperCase();
+		const isSubRow = eventType === 'SUB';
+		const subType = isSubRow
+			? String(event?.sub_type || '').toUpperCase()
+			: (eventType === 'IN' || eventType === 'OUT' ? eventType : '');
+		if (subType !== 'IN' && subType !== 'OUT') continue;
+		const playerId = event?.player_id ? String(event.player_id) : '';
+		if (!playerId) continue;
+		if (!firstSubType.has(playerId)) {
+			firstSubType.set(playerId, subType);
+			firstSubTeam.set(playerId, event?.team_id ? String(event.team_id) : '');
+		}
+	}
+	if (firstSubType.size === 0) return null;
+
+	const teams = [homeTeamId, awayTeamId].filter(Boolean).map(String);
+	if (teams.length !== 2) {
+		// Without canonical sides, fall back to the order the provider's teams appear in.
+		for (const teamId of firstSubTeam.values()) {
+			if (teamId && !teams.includes(teamId)) teams.push(teamId);
+			if (teams.length === 2) break;
+		}
+	}
+	if (teams.length !== 2) return null;
+
+	const startersFor = (teamId) => [...firstSubType.entries()]
+		.filter(([playerId, subType]) => subType === 'OUT' && firstSubTeam.get(playerId) === teamId)
+		.map(([playerId]) => playerId);
+	const home = startersFor(teams[0]);
+	const away = startersFor(teams[1]);
+	for (const five of [home, away]) {
+		if (five.length !== 5 || new Set(five).size !== 5) return null;
+	}
+	return { home, away };
+}
+
+/**
  * @description Lineup State Machine for EuroLeague PBP events.
  * Partitions period events into 5-on-5 stint intervals.
  * @param {string} gameId
  * @param {string} seasonCode
  * @param {Object[]} events
+ * @param {string|null} expectedHomeId
+ * @param {string|null} expectedAwayId
+ * @param {{home: string[], away: string[]}|null} [startingLineups=null] - Declared starters
  * @returns {Object[]}
  */
-function buildStintsFromEvents(gameId, seasonCode, events, expectedHomeId = null, expectedAwayId = null) {
+function buildStintsFromEvents(gameId, seasonCode, events, expectedHomeId = null, expectedAwayId = null, startingLineups = null) {
 	const stints = [];
 
 	// Canonical game participants take precedence over provider first-seen event order.
@@ -104,8 +199,10 @@ function buildStintsFromEvents(gameId, seasonCode, events, expectedHomeId = null
 
 	// Period breaks do not reset the on-court five. Preserve state and let any
 	// provider substitutions at the new period's opening clock update it.
-	let homeLineup = new Set();
-	let awayLineup = new Set();
+	// The declared starting five is the initial state; without it the first five
+	// actors become the de-facto starters and a replaced starter is never removed.
+	let homeLineup = new Set(startingLineups?.home || []);
+	let awayLineup = new Set(startingLineups?.away || []);
 	for (const [period, pEvents] of periodMap.entries()) {
 		let stintIndex = 1;
 
@@ -379,7 +476,18 @@ export function transformEuroleaguePbp(gameCode, rawJson, canonicalTeams = null)
 		});
 	}
 
-	const stints = buildStintsFromEvents(gameCode, seasonCode, events, canonicalTeams?.homeTeamId || null, canonicalTeams?.awayTeamId || null);
+	// A missing or non-five starter declaration is a source-level lineup gap, not a
+	// lineup that may be guessed from event order. Emit the events with no stints so
+	// the absence is measured by the exposure gate instead of hidden inside it.
+	const startingLineups = readEuroleagueStartingLineups(rawJson)
+		|| readEuroleagueSubDirectionStarters(
+			events,
+			canonicalTeams?.homeTeamId || null,
+			canonicalTeams?.awayTeamId || null,
+		);
+	const stints = startingLineups
+		? buildStintsFromEvents(gameCode, seasonCode, events, canonicalTeams?.homeTeamId || null, canonicalTeams?.awayTeamId || null, startingLineups)
+		: [];
 
 	return { events, stints };
 }

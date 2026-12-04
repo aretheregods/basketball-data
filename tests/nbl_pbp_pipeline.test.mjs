@@ -285,6 +285,41 @@ test.describe('NBL Play-by-Play Unit Tests', () => {
 		}
 	});
 
+	test('transformNblPbp must not seat a fixture marker in the lineup', () => {
+		// Rosetta opens and closes every match with a `fixture` marker whose `player`
+		// field carries a constant system identifier and no team. That identifier is
+		// not a player; seating it in the home five made every lineup fail roster
+		// identity, which excluded 47 games of the 2022 season and 20 of 2024.
+		const payload = {
+			source: 'rosetta_live',
+			data: {
+				home_team: { id: 'home', external_id: 'home' },
+				away_team: { id: 'away', external_id: 'away' },
+				player_match_statistics: [
+					{ period: '0', starter: true, player: { external_id: 'h1' }, team: { external_id: 'home' } },
+					{ period: '0', starter: true, player: { external_id: 'h2' }, team: { external_id: 'home' } },
+					{ period: '0', starter: true, player: { external_id: 'h3' }, team: { external_id: 'home' } },
+					{ period: '0', starter: true, player: { external_id: 'h4' }, team: { external_id: 'home' } },
+					{ period: '0', starter: true, player: { external_id: 'h5' }, team: { external_id: 'home' } },
+					{ period: '0', starter: true, player: { external_id: 'a1' }, team: { external_id: 'away' } },
+					{ period: '0', starter: true, player: { external_id: 'a2' }, team: { external_id: 'away' } },
+					{ period: '0', starter: true, player: { external_id: 'a3' }, team: { external_id: 'away' } },
+					{ period: '0', starter: true, player: { external_id: 'a4' }, team: { external_id: 'away' } },
+					{ period: '0', starter: true, player: { external_id: 'a5' }, team: { external_id: 'away' } }
+				],
+				play_by_play: [
+					{ action_id: 1, period: 1, clock: '10:00', action_type: 'fixture', system_action_type: 'game', sub_type: 'Start', player: 'system-id', team: null },
+					{ action_id: 2, period: 1, clock: '09:50', action_type: '2pt', success: true, team: 'home', player: 'h1' },
+					{ action_id: 3, period: 1, clock: '00:00', action_type: 'fixture', system_action_type: 'game_game_finished', sub_type: 'End', player: 'system-id', team: null }
+				]
+			}
+		};
+		const result = transformNblPbp('O2026_fixture-marker', payload, 'NBL2026');
+		const first = JSON.parse(result.stints[0].home_lineup_hash);
+		assert.deepEqual(first, ['h1', 'h2', 'h3', 'h4', 'h5'], 'the fixture marker never joins the lineup');
+		assert.equal(result.events.filter((event) => event.player_id === null).length, 2, 'fixture markers stay in the event stream without an actor');
+	});
+
 	test('sortActionsChronologically should restore newest-first feeds and anchor clock-less markers', () => {
 		const reversed = [
 			{ action_id: 9, period: 2, clock: '09:50', action_type: 'main' },

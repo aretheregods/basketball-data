@@ -55,12 +55,17 @@ export class EuroleaguePbpHarvester extends HTTPClient {
 	}
 
 	/**
-	 * @description Fetches EuroLeague / EuroCup raw play-by-play and points data.
+	 * @description Fetches EuroLeague / EuroCup raw play-by-play, points and box-score data.
 	 * Checks raw cache first, falling back to live HTTP API or test mock payload.
+	 *
+	 * The box score is fetched with the play-by-play because it is the only place the
+	 * provider declares the starting five (`IsStarter`). Without it the on-court five has
+	 * to be inferred from whichever players appear first, and a starter who is replaced
+	 * before touching the ball is never on court in the reconstructed lineup.
 	 *
 	 * @param {string} gameId - Game identifier (slug or code)
 	 * @param {string|number} year - Season year
-	 * @returns {Promise<Object|null>} - Raw play-by-play payload object containing pbp and points
+	 * @returns {Promise<Object|null>} - Raw payload object containing pbp, points and box
 	 */
 	async fetchEuroleaguePbp(gameId, year) {
 		const { competition, seasonCode, gameCode } = this.parseGameId(gameId);
@@ -72,7 +77,12 @@ export class EuroleaguePbpHarvester extends HTTPClient {
 			const cached = await fs.readFile(cachePath, 'utf-8');
 			const parsed = JSON.parse(cached);
 			if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
-				return parsed;
+				// A capture written before the box score joined the payload cannot seed a
+				// starting five, so it is an incomplete capture and is refetched rather
+				// than silently reusing the previous inference.
+				if (parsed.box || this.bypassNetwork || process.env.NODE_ENV === 'test') {
+					return parsed;
+				}
 			}
 		} catch (e) {
 			// Cache miss, proceed
@@ -80,9 +90,11 @@ export class EuroleaguePbpHarvester extends HTTPClient {
 
 		const pbpUrl = `https://live.euroleague.net/api/PlaybyPlay?gamecode=${gameCode}&seasoncode=${seasonCode}`;
 		const pointsUrl = `https://live.euroleague.net/api/Points?gamecode=${gameCode}&seasoncode=${seasonCode}`;
+		const boxUrl = `https://live.euroleague.net/api/Boxscore?gamecode=${gameCode}&seasoncode=${seasonCode}`;
 
 		let pbpData = null;
 		let pointsData = null;
+		let boxData = null;
 
 		if (!this.bypassNetwork && process.env.NODE_ENV !== 'test') {
 			try {
@@ -97,11 +109,27 @@ export class EuroleaguePbpHarvester extends HTTPClient {
 				console.warn(`⚠️ [EuroleaguePbpHarvester] Failed fetching Game ${gameId} (${seasonCode}): ${err.message}`);
 				return null;
 			}
+
+			for (let attempt = 1; attempt <= 3 && !boxData; attempt += 1) {
+				try {
+					boxData = await this.request(boxUrl, {}, 0, 2000);
+				} catch (err) {
+					// The provider rate-limits bursts, and the box score is a separate request
+					// after the play-by-play. A missing box score withholds the lineup stints,
+					// so it is retried with a backoff rather than accepted at once.
+					console.warn(`⚠️ [EuroleaguePbpHarvester] Box score attempt ${attempt} failed for ${gameId} (${seasonCode}): ${err.message}`);
+					if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 2000 * attempt));
+				}
+			}
 		}
 
 		// Use mock payload in test environments or when bypassNetwork is explicitly set
 		if (!pbpData && (process.env.NODE_ENV === 'test' || this.bypassNetwork)) {
 			pbpData = {
+				TeamA: 'RMD',
+				CodeTeamA: 'RMD',
+				TeamB: 'PAN',
+				CodeTeamB: 'PAN',
 				Rows: [
 					{
 						NUMBEROFPLAY: 1,
@@ -145,10 +173,26 @@ export class EuroleaguePbpHarvester extends HTTPClient {
 					}
 				]
 			};
+			// The box score is the only declaration of the starting five, so the mock
+			// payload has to carry it or the integration test would see no stints.
+			boxData = {
+				Stats: [
+					{
+						Team: 'REAL MADRID',
+						PlayersStats: ['P005432', 'P010001', 'P010002', 'P010003', 'P010004']
+							.map((playerId) => ({ Player_ID: `${playerId}          `, IsStarter: 1, Team: 'RMD' }))
+					},
+					{
+						Team: 'PANATHINAIKOS',
+						PlayersStats: ['P009999', 'P020001', 'P020002', 'P020003', 'P020004']
+							.map((playerId) => ({ Player_ID: `${playerId}          `, IsStarter: 1, Team: 'PAN' }))
+					}
+				]
+			};
 		}
 
 		if (!pbpData) return null;
 
-		return { seasonCode, pbp: pbpData, points: pointsData };
+		return { seasonCode, pbp: pbpData, points: pointsData, box: boxData };
 	}
 }

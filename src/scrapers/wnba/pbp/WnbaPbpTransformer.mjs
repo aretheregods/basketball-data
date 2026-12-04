@@ -328,11 +328,12 @@ function buildStintsFromEvents(gameId, events, competitionId = null, lineupConte
 			const isGameEnd = event.event_type === 0 && /^game end$/i.test(String(event.description || '').trim());
 			const sameClockSubRun = isSub && previousSubAtSameClock && previousSubSeconds === Number(event.seconds_remaining);
 
-			if ([1, 2, 3, 4, 5].includes(Number(event.event_type)) && event.player_id) {
-				const actorId = String(event.player_id), actorTeamId = String(event.team_id ?? '');
-				if (actorTeamId === homeTeamId && homeRoster.has(actorId) && !homeLineup.has(actorId)) lineupStateTrusted = false;
-				if (actorTeamId === awayTeamId && awayRoster.has(actorId) && !awayLineup.has(actorId)) lineupStateTrusted = false;
-			}
+			// A shot, turnover or rebound credited to a player the lineup does not
+			// hold is an error in that action row, not evidence about who is on the
+			// floor: only a substitution changes the five. The declared substitution
+			// direction grounds the lineup, so the actor check is not used to
+			// invalidate it (the 2025 WNBA feed credits bench players on live
+			// actions while its `SUB: X FOR Y` rows still name both players).
 
 			if (event.home_score > 0) runningHomeScore = event.home_score;
 			if (event.away_score > 0) runningAwayScore = event.away_score;
@@ -478,7 +479,22 @@ export function transformWnbaPbp(gameId, rawJson, competitionId = null, lineupCo
 	clearTeamActors(events, lineupContext);
 	clearUnrosteredTeamTechnicalActors(events, lineupContext);
 	resolveSubstitutionPlayers(events, lineupContext);
-	const stints = buildStintsFromEvents(gameId, events, compId, lineupContext);
+	// The 2025 WNBA feed states neither a substitution direction nor complete
+	// out/in pairs: in 326 of the 327 captured games at least one same-clock
+	// cluster holds an odd number of rows, so at least one side would have to play
+	// with four or six players. The lineup cannot be stated from that feed, and
+	// inferring the direction per row would be a guess that silently moves wrong
+	// players on and off the floor. Withhold the stints instead and let the
+	// exposure gate measure the absence; the 2026 feed carries `out`/`in` and is
+	// transformed normally.
+	const substitutionEvents = events.filter((event) => event.event_type === 8);
+	const statesSubstitutionDirection = substitutionEvents.some((event) => {
+		const direction = String(event.sub_type || '').trim().toLowerCase();
+		return direction === 'out' || direction === 'in' || Boolean(event.secondary_player_id);
+	});
+	const stints = substitutionEvents.length > 0 && !statesSubstitutionDirection
+		? []
+		: buildStintsFromEvents(gameId, events, compId, lineupContext);
 
 	return { events, stints };
 }

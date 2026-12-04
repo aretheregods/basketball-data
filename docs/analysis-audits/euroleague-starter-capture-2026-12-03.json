@@ -1,0 +1,3532 @@
+{
+  "captureVersion": "euro-pbp-with-starters-v1",
+  "capturedAt": "2026-12-04T00:39:08.124Z",
+  "competition": "euroleague",
+  "seasons": [
+    "2026",
+    "2025"
+  ],
+  "captured": 267,
+  "blocked": 275,
+  "records": [
+    {
+      "gameId": "E2026_1",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 258286
+    },
+    {
+      "gameId": "E2026_10",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 204134
+    },
+    {
+      "gameId": "E2026_100",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 196560
+    },
+    {
+      "gameId": "E2026_101",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 279934
+    },
+    {
+      "gameId": "E2026_102",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 198033
+    },
+    {
+      "gameId": "E2026_103",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 216287
+    },
+    {
+      "gameId": "E2026_105",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 229369
+    },
+    {
+      "gameId": "E2026_104",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 228986
+    },
+    {
+      "gameId": "E2026_106",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 219275
+    },
+    {
+      "gameId": "E2026_107",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 190665
+    },
+    {
+      "gameId": "E2026_109",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 213122
+    },
+    {
+      "gameId": "E2026_108",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 227760
+    },
+    {
+      "gameId": "E2026_11",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 231795
+    },
+    {
+      "gameId": "E2026_110",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 221672
+    },
+    {
+      "gameId": "E2026_111",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 216751
+    },
+    {
+      "gameId": "E2026_112",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 249921
+    },
+    {
+      "gameId": "E2026_113",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 233336
+    },
+    {
+      "gameId": "E2026_114",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 195160
+    },
+    {
+      "gameId": "E2026_115",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 208762
+    },
+    {
+      "gameId": "E2026_116",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 253126
+    },
+    {
+      "gameId": "E2026_117",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_118",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_12",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_119",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_121",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_120",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_123",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_122",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_125",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_124",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_126",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_127",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_129",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_128",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_130",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_13",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_14",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_15",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_16",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_17",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_19",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_18",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_2",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_20",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_22",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_21",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_23",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_24",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_25",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_26",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_28",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_27",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_29",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 200227
+    },
+    {
+      "gameId": "E2026_3",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 208836
+    },
+    {
+      "gameId": "E2026_30",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 209064
+    },
+    {
+      "gameId": "E2026_31",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 240965
+    },
+    {
+      "gameId": "E2026_33",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 231491
+    },
+    {
+      "gameId": "E2026_32",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 211682
+    },
+    {
+      "gameId": "E2026_34",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 223350
+    },
+    {
+      "gameId": "E2026_35",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 224435
+    },
+    {
+      "gameId": "E2026_37",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 205067
+    },
+    {
+      "gameId": "E2026_36",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 227008
+    },
+    {
+      "gameId": "E2026_39",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 213116
+    },
+    {
+      "gameId": "E2026_38",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 237774
+    },
+    {
+      "gameId": "E2026_4",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 205953
+    },
+    {
+      "gameId": "E2026_40",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 209867
+    },
+    {
+      "gameId": "E2026_41",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 217258
+    },
+    {
+      "gameId": "E2026_42",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 220498
+    },
+    {
+      "gameId": "E2026_43",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 225501
+    },
+    {
+      "gameId": "E2026_44",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 216571
+    },
+    {
+      "gameId": "E2026_45",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 257645
+    },
+    {
+      "gameId": "E2026_46",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 206930
+    },
+    {
+      "gameId": "E2026_47",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_48",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_49",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_5",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_50",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_51",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_52",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_53",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_54",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_55",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_56",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_57",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_58",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_59",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_6",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_60",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_61",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_62",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_63",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_64",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_65",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_66",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_67",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_68",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_69",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_7",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_71",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_70",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_73",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_72",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_74",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_75",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_76",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_77",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_78",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_79",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_80",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_8",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_81",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_82",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 241080
+    },
+    {
+      "gameId": "E2026_83",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 230073
+    },
+    {
+      "gameId": "E2026_84",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 198128
+    },
+    {
+      "gameId": "E2026_85",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 219451
+    },
+    {
+      "gameId": "E2026_86",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 224097
+    },
+    {
+      "gameId": "E2026_87",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 232748
+    },
+    {
+      "gameId": "E2026_89",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 231821
+    },
+    {
+      "gameId": "E2026_88",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 208846
+    },
+    {
+      "gameId": "E2026_90",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 180266
+    },
+    {
+      "gameId": "E2026_9",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 227837
+    },
+    {
+      "gameId": "E2026_91",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 239468
+    },
+    {
+      "gameId": "E2026_92",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 226447
+    },
+    {
+      "gameId": "E2026_93",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 225699
+    },
+    {
+      "gameId": "E2026_94",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 220694
+    },
+    {
+      "gameId": "E2026_95",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 237374
+    },
+    {
+      "gameId": "E2026_96",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 221343
+    },
+    {
+      "gameId": "E2026_97",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 222653
+    },
+    {
+      "gameId": "E2026_98",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 219320
+    },
+    {
+      "gameId": "E2026_99",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 224645
+    },
+    {
+      "gameId": "E2026_131",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 230952
+    },
+    {
+      "gameId": "E2026_132",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 227243
+    },
+    {
+      "gameId": "E2026_133",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 218975
+    },
+    {
+      "gameId": "E2026_134",
+      "season": "2026",
+      "status": "captured",
+      "events": null,
+      "bytes": 216805
+    },
+    {
+      "gameId": "E2026_135",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_136",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_137",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_138",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_139",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2026_140",
+      "season": "2026",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_1",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_10",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_101",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_100",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_102",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_103",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_104",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_105",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_106",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_107",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_109",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_108",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_110",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_11",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_111",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_112",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_113",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_114",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_116",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_115",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_118",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_117",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_119",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_12",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_121",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_120",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_123",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_122",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_124",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_125",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_126",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_127",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_128",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 195737
+    },
+    {
+      "gameId": "E2025_129",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 228694
+    },
+    {
+      "gameId": "E2025_13",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 217020
+    },
+    {
+      "gameId": "E2025_130",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 210570
+    },
+    {
+      "gameId": "E2025_132",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 213657
+    },
+    {
+      "gameId": "E2025_131",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 236117
+    },
+    {
+      "gameId": "E2025_133",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 216385
+    },
+    {
+      "gameId": "E2025_134",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 200341
+    },
+    {
+      "gameId": "E2025_136",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 195625
+    },
+    {
+      "gameId": "E2025_135",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 250978
+    },
+    {
+      "gameId": "E2025_137",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 227265
+    },
+    {
+      "gameId": "E2025_138",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 217868
+    },
+    {
+      "gameId": "E2025_14",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 208357
+    },
+    {
+      "gameId": "E2025_139",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 236252
+    },
+    {
+      "gameId": "E2025_140",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 202092
+    },
+    {
+      "gameId": "E2025_141",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 228557
+    },
+    {
+      "gameId": "E2025_142",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 216060
+    },
+    {
+      "gameId": "E2025_143",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 202258
+    },
+    {
+      "gameId": "E2025_144",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 246339
+    },
+    {
+      "gameId": "E2025_145",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 226718
+    },
+    {
+      "gameId": "E2025_146",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 210385
+    },
+    {
+      "gameId": "E2025_147",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 240247
+    },
+    {
+      "gameId": "E2025_148",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 207662
+    },
+    {
+      "gameId": "E2025_149",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 212373
+    },
+    {
+      "gameId": "E2025_150",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 192926
+    },
+    {
+      "gameId": "E2025_15",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 269915
+    },
+    {
+      "gameId": "E2025_151",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 205141
+    },
+    {
+      "gameId": "E2025_152",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 211516
+    },
+    {
+      "gameId": "E2025_154",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 207070
+    },
+    {
+      "gameId": "E2025_153",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 219514
+    },
+    {
+      "gameId": "E2025_155",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_156",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_157",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_158",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_16",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_159",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_160",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_161",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_163",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_162",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_164",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_165",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_166",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_167",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_168",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_169",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_170",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_17",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_171",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_172",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_173",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_174",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_175",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_176",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_177",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_178",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_179",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_18",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_181",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_180",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_183",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_182",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_184",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_185",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_186",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_187",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_189",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_188",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_19",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_190",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_191",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 191183
+    },
+    {
+      "gameId": "E2025_192",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 228003
+    },
+    {
+      "gameId": "E2025_194",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 203134
+    },
+    {
+      "gameId": "E2025_193",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 201321
+    },
+    {
+      "gameId": "E2025_196",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 196500
+    },
+    {
+      "gameId": "E2025_195",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 204974
+    },
+    {
+      "gameId": "E2025_198",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 218683
+    },
+    {
+      "gameId": "E2025_197",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 209494
+    },
+    {
+      "gameId": "E2025_199",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 206683
+    },
+    {
+      "gameId": "E2025_2",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 239776
+    },
+    {
+      "gameId": "E2025_20",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 232008
+    },
+    {
+      "gameId": "E2025_200",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 211003
+    },
+    {
+      "gameId": "E2025_201",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 211282
+    },
+    {
+      "gameId": "E2025_202",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 215673
+    },
+    {
+      "gameId": "E2025_203",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 220226
+    },
+    {
+      "gameId": "E2025_204",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 209689
+    },
+    {
+      "gameId": "E2025_205",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 216303
+    },
+    {
+      "gameId": "E2025_206",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 221917
+    },
+    {
+      "gameId": "E2025_207",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 189257
+    },
+    {
+      "gameId": "E2025_208",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 201140
+    },
+    {
+      "gameId": "E2025_209",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 199852
+    },
+    {
+      "gameId": "E2025_21",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 200052
+    },
+    {
+      "gameId": "E2025_210",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 213576
+    },
+    {
+      "gameId": "E2025_211",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 224085
+    },
+    {
+      "gameId": "E2025_212",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 182288
+    },
+    {
+      "gameId": "E2025_213",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 226611
+    },
+    {
+      "gameId": "E2025_214",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 229718
+    },
+    {
+      "gameId": "E2025_215",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 209718
+    },
+    {
+      "gameId": "E2025_216",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 224216
+    },
+    {
+      "gameId": "E2025_217",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 225516
+    },
+    {
+      "gameId": "E2025_218",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_219",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_22",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_220",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 193285
+    },
+    {
+      "gameId": "E2025_221",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 247300
+    },
+    {
+      "gameId": "E2025_222",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 181987
+    },
+    {
+      "gameId": "E2025_223",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 190775
+    },
+    {
+      "gameId": "E2025_224",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 206713
+    },
+    {
+      "gameId": "E2025_226",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 192112
+    },
+    {
+      "gameId": "E2025_225",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 203439
+    },
+    {
+      "gameId": "E2025_227",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 197092
+    },
+    {
+      "gameId": "E2025_228",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 252071
+    },
+    {
+      "gameId": "E2025_229",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 214038
+    },
+    {
+      "gameId": "E2025_23",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 213231
+    },
+    {
+      "gameId": "E2025_230",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 220589
+    },
+    {
+      "gameId": "E2025_231",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 199250
+    },
+    {
+      "gameId": "E2025_233",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 202013
+    },
+    {
+      "gameId": "E2025_232",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 241787
+    },
+    {
+      "gameId": "E2025_235",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 199201
+    },
+    {
+      "gameId": "E2025_234",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 228871
+    },
+    {
+      "gameId": "E2025_236",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 215060
+    },
+    {
+      "gameId": "E2025_237",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 227534
+    },
+    {
+      "gameId": "E2025_238",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 197936
+    },
+    {
+      "gameId": "E2025_239",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 243121
+    },
+    {
+      "gameId": "E2025_240",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 217855
+    },
+    {
+      "gameId": "E2025_24",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 252259
+    },
+    {
+      "gameId": "E2025_242",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 197152
+    },
+    {
+      "gameId": "E2025_241",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 224516
+    },
+    {
+      "gameId": "E2025_244",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 204555
+    },
+    {
+      "gameId": "E2025_243",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 190845
+    },
+    {
+      "gameId": "E2025_246",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 207680
+    },
+    {
+      "gameId": "E2025_245",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 233247
+    },
+    {
+      "gameId": "E2025_247",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 195404
+    },
+    {
+      "gameId": "E2025_248",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 225763
+    },
+    {
+      "gameId": "E2025_249",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 228332
+    },
+    {
+      "gameId": "E2025_25",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 210995
+    },
+    {
+      "gameId": "E2025_250",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 232792
+    },
+    {
+      "gameId": "E2025_251",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 219497
+    },
+    {
+      "gameId": "E2025_252",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 204813
+    },
+    {
+      "gameId": "E2025_253",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 243779
+    },
+    {
+      "gameId": "E2025_254",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 219822
+    },
+    {
+      "gameId": "E2025_255",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 212655
+    },
+    {
+      "gameId": "E2025_256",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 242886
+    },
+    {
+      "gameId": "E2025_257",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 206198
+    },
+    {
+      "gameId": "E2025_258",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 207219
+    },
+    {
+      "gameId": "E2025_259",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 233518
+    },
+    {
+      "gameId": "E2025_26",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 209789
+    },
+    {
+      "gameId": "E2025_260",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 201464
+    },
+    {
+      "gameId": "E2025_261",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 222143
+    },
+    {
+      "gameId": "E2025_262",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 193105
+    },
+    {
+      "gameId": "E2025_263",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 246304
+    },
+    {
+      "gameId": "E2025_264",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 252808
+    },
+    {
+      "gameId": "E2025_265",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 205679
+    },
+    {
+      "gameId": "E2025_266",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 200528
+    },
+    {
+      "gameId": "E2025_267",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 227453
+    },
+    {
+      "gameId": "E2025_268",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 221492
+    },
+    {
+      "gameId": "E2025_269",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 198374
+    },
+    {
+      "gameId": "E2025_27",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 204422
+    },
+    {
+      "gameId": "E2025_270",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 200732
+    },
+    {
+      "gameId": "E2025_271",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 203294
+    },
+    {
+      "gameId": "E2025_272",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 212941
+    },
+    {
+      "gameId": "E2025_274",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_273",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 241383
+    },
+    {
+      "gameId": "E2025_275",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_276",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_277",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_278",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_279",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_28",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_280",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_281",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_282",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_283",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_284",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_285",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_286",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_287",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_288",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_289",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_29",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_290",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_291",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_292",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_293",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_294",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_295",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_296",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_297",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_298",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_299",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_3",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_30",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_300",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_301",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_302",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_303",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_304",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_305",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_306",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_307",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_308",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_309",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 234991
+    },
+    {
+      "gameId": "E2025_31",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 233755
+    },
+    {
+      "gameId": "E2025_310",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 195860
+    },
+    {
+      "gameId": "E2025_311",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 187461
+    },
+    {
+      "gameId": "E2025_312",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 210710
+    },
+    {
+      "gameId": "E2025_313",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 215427
+    },
+    {
+      "gameId": "E2025_314",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 241555
+    },
+    {
+      "gameId": "E2025_315",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 194254
+    },
+    {
+      "gameId": "E2025_316",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 212869
+    },
+    {
+      "gameId": "E2025_317",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 206954
+    },
+    {
+      "gameId": "E2025_318",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 227565
+    },
+    {
+      "gameId": "E2025_319",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 208882
+    },
+    {
+      "gameId": "E2025_32",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 193799
+    },
+    {
+      "gameId": "E2025_320",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 211506
+    },
+    {
+      "gameId": "E2025_321",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 197033
+    },
+    {
+      "gameId": "E2025_322",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 212662
+    },
+    {
+      "gameId": "E2025_323",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 184342
+    },
+    {
+      "gameId": "E2025_324",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 251223
+    },
+    {
+      "gameId": "E2025_325",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 217960
+    },
+    {
+      "gameId": "E2025_326",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 199741
+    },
+    {
+      "gameId": "E2025_327",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 221756
+    },
+    {
+      "gameId": "E2025_328",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 227706
+    },
+    {
+      "gameId": "E2025_329",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 197143
+    },
+    {
+      "gameId": "E2025_330",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_33",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 208014
+    },
+    {
+      "gameId": "E2025_331",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_332",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_333",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_334",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_335",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_336",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_337",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_338",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_339",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_34",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_340",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_341",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_342",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_343",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_344",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_345",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_346",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_347",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_348",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_349",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_35",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_350",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_351",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_352",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_353",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_354",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_355",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_356",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_357",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_358",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_359",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_36",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_360",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_361",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_362",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_363",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_365",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_364",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_367",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 198345
+    },
+    {
+      "gameId": "E2025_366",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 189655
+    },
+    {
+      "gameId": "E2025_369",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 197988
+    },
+    {
+      "gameId": "E2025_368",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 211402
+    },
+    {
+      "gameId": "E2025_370",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 233209
+    },
+    {
+      "gameId": "E2025_371",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 216145
+    },
+    {
+      "gameId": "E2025_37",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 263788
+    },
+    {
+      "gameId": "E2025_372",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 215519
+    },
+    {
+      "gameId": "E2025_373",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 226590
+    },
+    {
+      "gameId": "E2025_374",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 221267
+    },
+    {
+      "gameId": "E2025_375",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 196937
+    },
+    {
+      "gameId": "E2025_376",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 200102
+    },
+    {
+      "gameId": "E2025_377",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 199572
+    },
+    {
+      "gameId": "E2025_379",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 183218
+    },
+    {
+      "gameId": "E2025_378",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 243921
+    },
+    {
+      "gameId": "E2025_380",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 232083
+    },
+    {
+      "gameId": "E2025_38",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 199913
+    },
+    {
+      "gameId": "E2025_381",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 192049
+    },
+    {
+      "gameId": "E2025_382",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 200133
+    },
+    {
+      "gameId": "E2025_383",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 180418
+    },
+    {
+      "gameId": "E2025_384",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_385",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_386",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_387",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_388",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_389",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_39",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_390",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_392",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_391",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_393",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_394",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_395",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_397",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_399",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_398",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_4",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_40",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_403",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_404",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_406",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_405",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_41",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_42",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_43",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_44",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_45",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_46",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_47",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_48",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_49",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_5",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_51",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_50",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_52",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_53",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_54",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_55",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_56",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 230793
+    },
+    {
+      "gameId": "E2025_57",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 206188
+    },
+    {
+      "gameId": "E2025_58",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 192266
+    },
+    {
+      "gameId": "E2025_59",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 241278
+    },
+    {
+      "gameId": "E2025_6",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 217084
+    },
+    {
+      "gameId": "E2025_60",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 212136
+    },
+    {
+      "gameId": "E2025_61",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 218773
+    },
+    {
+      "gameId": "E2025_62",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 208558
+    },
+    {
+      "gameId": "E2025_63",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 190362
+    },
+    {
+      "gameId": "E2025_64",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 218314
+    },
+    {
+      "gameId": "E2025_65",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 222182
+    },
+    {
+      "gameId": "E2025_66",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 257412
+    },
+    {
+      "gameId": "E2025_67",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 239829
+    },
+    {
+      "gameId": "E2025_68",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 198863
+    },
+    {
+      "gameId": "E2025_69",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 201932
+    },
+    {
+      "gameId": "E2025_7",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 192640
+    },
+    {
+      "gameId": "E2025_70",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 200243
+    },
+    {
+      "gameId": "E2025_72",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 213386
+    },
+    {
+      "gameId": "E2025_71",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 250742
+    },
+    {
+      "gameId": "E2025_74",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 212447
+    },
+    {
+      "gameId": "E2025_73",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 263271
+    },
+    {
+      "gameId": "E2025_75",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 211926
+    },
+    {
+      "gameId": "E2025_76",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 208871
+    },
+    {
+      "gameId": "E2025_77",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 199557
+    },
+    {
+      "gameId": "E2025_79",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 187007
+    },
+    {
+      "gameId": "E2025_78",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 217259
+    },
+    {
+      "gameId": "E2025_80",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 206496
+    },
+    {
+      "gameId": "E2025_8",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 269628
+    },
+    {
+      "gameId": "E2025_81",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 244713
+    },
+    {
+      "gameId": "E2025_82",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 215424
+    },
+    {
+      "gameId": "E2025_83",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 224174
+    },
+    {
+      "gameId": "E2025_84",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 218729
+    },
+    {
+      "gameId": "E2025_85",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 208559
+    },
+    {
+      "gameId": "E2025_86",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 250883
+    },
+    {
+      "gameId": "E2025_87",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 224288
+    },
+    {
+      "gameId": "E2025_88",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 196445
+    },
+    {
+      "gameId": "E2025_89",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 195089
+    },
+    {
+      "gameId": "E2025_9",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 204928
+    },
+    {
+      "gameId": "E2025_90",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 221550
+    },
+    {
+      "gameId": "E2025_91",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 238564
+    },
+    {
+      "gameId": "E2025_92",
+      "season": "2025",
+      "status": "captured",
+      "events": null,
+      "bytes": 207144
+    },
+    {
+      "gameId": "E2025_93",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_94",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_95",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_96",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_97",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_98",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    },
+    {
+      "gameId": "E2025_99",
+      "season": "2025",
+      "status": "blocked",
+      "reason": "no box-score declared starting five"
+    }
+  ]
+}

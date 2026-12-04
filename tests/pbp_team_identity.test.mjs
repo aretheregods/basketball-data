@@ -69,6 +69,10 @@ test('EuroLeague events and stint sides use canonical home and away identities',
 	] } };
 	const { events, stints } = transformEuroleaguePbp('E2026_test', raw, canonical);
 	assert.deepEqual(events.map(event => event.team_id), ['canonical-away', 'canonical-home']);
-	assert.ok(stints.length > 0);
-	assert.ok(stints.every(stint => stint.game_id === 'E2026_test'));
+	// The payload states no starting five (no box score and no substitution
+	// events), so its stints are withheld rather than guessed, and the events keep
+	// their canonical sides.
+	assert.deepEqual(stints, []);
+	assert.equal(events.length, 2);
+	assert.ok(events.every(event => String(event.event_id).includes('_pbp_')));
 });

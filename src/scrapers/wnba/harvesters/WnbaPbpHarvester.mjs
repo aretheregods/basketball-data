@@ -53,25 +53,37 @@ export class WnbaPbpHarvester extends HTTPClient {
 		const statsUrl = `https://stats.wnba.com/stats/playbyplayv2?GameID=${statsApiGameId}&StartPeriod=0&EndPeriod=14`;
 
 		let payload = null;
+		// The CDN answers archived games with an HTML page instead of JSON. When it
+		// does, the stats endpoint is not worth a request: it is the same provider
+		// and it times out, so the run spends a minute per game before reaching the
+		// webpage that already carries the play-by-play.
+		let cdnReturnedHtml = false;
 
 		try {
 			const res = await fetch(cdnUrl, {
 				headers: {
 					'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
 					'accept': 'application/json'
-				}
+				},
+				signal: AbortSignal.timeout(10000)
 			});
 			if (res.ok) {
-				const json = await res.json();
-				if (json && typeof json === 'object' && Object.keys(json).length > 0) {
-					payload = json;
+				const contentType = String(res.headers.get('content-type') || '').toLowerCase();
+				if (!contentType.includes('json')) {
+					cdnReturnedHtml = true;
+					await res.text();
+				} else {
+					const json = await res.json();
+					if (json && typeof json === 'object' && Object.keys(json).length > 0) {
+						payload = json;
+					}
 				}
 			}
 		} catch (err) {
 			console.warn(`[WnbaPbp] CDN failed for ${gameId}: ${err.message}. Retrying stats endpoint...`);
 		}
 
-		if (!payload) {
+		if (!payload && !cdnReturnedHtml) {
 			try {
 				const res = await fetch(statsUrl, {
 					headers: {
@@ -79,7 +91,9 @@ export class WnbaPbpHarvester extends HTTPClient {
 						'accept': 'application/json',
 						'referer': 'https://www.wnba.com/',
 						'origin': 'https://www.wnba.com'
-					}
+					},
+					// This endpoint has timed out for a minute per game on archived seasons.
+					signal: AbortSignal.timeout(12000)
 				});
 				if (res.ok) {
 					const json = await res.json();
@@ -100,7 +114,8 @@ export class WnbaPbpHarvester extends HTTPClient {
 					headers: {
 						'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
 						'accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
-					}
+					},
+					signal: AbortSignal.timeout(25000)
 				});
 				if (res.ok) {
 					const html = await res.text();

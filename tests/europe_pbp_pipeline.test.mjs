@@ -16,6 +16,7 @@ import { KorisliigaPbpHarvester } from '../src/scrapers/europe/pbp/KorisliigaPbp
 import {
 	calculateGameSecondsRemaining,
 	parseEuroClock,
+	readEuroleagueSubDirectionStarters,
 	transformEuroleaguePbp
 } from '../src/scrapers/europe/pbp/EuroleaguePbpTransformer.mjs';
 import {
@@ -1002,6 +1003,10 @@ test('EuroLeague PBP Harvester & Transformer Unit Tests', async (t) => {
 		const rawPayload = {
 			seasonCode: 'E2024',
 			pbp: {
+				TeamA: 'RMD',
+				CodeTeamA: 'RMD',
+				TeamB: 'PAN',
+				CodeTeamB: 'PAN',
 				Rows: [
 					{
 						NUMBEROFPLAY: 1,
@@ -1036,6 +1041,12 @@ test('EuroLeague PBP Harvester & Transformer Unit Tests', async (t) => {
 				Rows: [
 					{ NUM_ANOT: 1, COORD_X: 15.0, COORD_Y: 20.0, DISTANCE: 3.5 }
 				]
+			},
+			box: {
+				Stats: [
+					{ Team: 'REAL MADRID', PlayersStats: ['P001', 'P002', 'P004', 'P005', 'P006'].map((id) => ({ Player_ID: id, IsStarter: 1, Team: 'RMD' })) },
+					{ Team: 'PANATHINAIKOS', PlayersStats: ['P003', 'P007', 'P008', 'P009', 'P010'].map((id) => ({ Player_ID: id, IsStarter: 1, Team: 'PAN' })) }
+				]
 			}
 		};
 
@@ -1057,6 +1068,10 @@ test('EuroLeague PBP Harvester & Transformer Unit Tests', async (t) => {
 		const quarterPayload = {
 			seasonCode: 'E2021',
 			pbp: {
+				TeamA: 'MCO',
+				CodeTeamA: 'MCO',
+				TeamB: 'PAN',
+				CodeTeamB: 'PAN',
 				FirstQuarter: [
 					{
 						NUMBEROFPLAY: 1,
@@ -1083,6 +1098,12 @@ test('EuroLeague PBP Harvester & Transformer Unit Tests', async (t) => {
 						PLAYINFO: '3PT Shot Made'
 					}
 				]
+			},
+			box: {
+				Stats: [
+					{ Team: 'MONACO', PlayersStats: ['P100', 'P101', 'P102', 'P103', 'P104'].map((id) => ({ Player_ID: id, IsStarter: 1, Team: 'MCO' })) },
+					{ Team: 'PANATHINAIKOS', PlayersStats: ['P200', 'P201', 'P202', 'P203', 'P204'].map((id) => ({ Player_ID: id, IsStarter: 1, Team: 'PAN' })) }
+				]
 			}
 		};
 
@@ -1099,6 +1120,116 @@ test('EuroLeague PBP Harvester & Transformer Unit Tests', async (t) => {
 		// zero-duration row is not valid lineup exposure.
 		assert.equal(stints.length, 2);
 		assert.ok(stints.every((stint) => stint.duration_seconds === 0));
+	});
+
+	await t.test('transformEuroleaguePbp withholds lineup stints when no declared starting five exists', () => {
+		// The feed carries no period-start lineup events, so a payload without the
+		// box score cannot state who began the game. Guessing from event order puts a
+		// bench player on the floor and leaves a real starter unaccounted for, which
+		// is a wrong lineup rather than a missing one.
+		const rawPayload = {
+			seasonCode: 'E2024',
+			pbp: {
+				TeamA: 'RMD',
+				CodeTeamA: 'RMD',
+				TeamB: 'PAN',
+				CodeTeamB: 'PAN',
+				Rows: [
+					{ NUMBEROFPLAY: 1, PERIOD: 1, MINUTE: 1, MARKERTIME: '09:45', PLAYTYPE: '2FGM', TEAM: 'RMD', PLAYER_ID: 'P001', POINTS_A: 2, POINTS_B: 0 },
+					{ NUMBEROFPLAY: 2, PERIOD: 1, MINUTE: 1, MARKERTIME: '09:30', PLAYTYPE: 'SUB', TYPE: 'IN', TEAM: 'RMD', PLAYER_ID: 'P011', POINTS_A: 2, POINTS_B: 0 }
+				]
+			}
+		};
+
+		const { events, stints } = transformEuroleaguePbp('E2024_2', rawPayload);
+		assert.equal(events.length, 2);
+		assert.deepEqual(stints, []);
+	});
+
+	await t.test('transformEuroleaguePbp seeds the declared five instead of the first-seen actors', () => {
+		// The first event belongs to a bench player, and a starter is replaced
+		// before he acts. Only the declared five can produce the correct lineup.
+		const rawPayload = {
+			seasonCode: 'E2024',
+			pbp: {
+				TeamA: 'RMD',
+				CodeTeamA: 'RMD',
+				TeamB: 'PAN',
+				CodeTeamB: 'PAN',
+				Rows: [
+					{ NUMBEROFPLAY: 1, PERIOD: 1, MINUTE: 1, MARKERTIME: '09:45', PLAYTYPE: '2FGM', TEAM: 'RMD', PLAYER_ID: 'P011', POINTS_A: 2, POINTS_B: 0 },
+					{ NUMBEROFPLAY: 2, PERIOD: 1, MINUTE: 1, MARKERTIME: '09:00', PLAYTYPE: 'SUB', TYPE: 'OUT', TEAM: 'RMD', PLAYER_ID: 'P001', POINTS_A: 2, POINTS_B: 0 },
+					{ NUMBEROFPLAY: 3, PERIOD: 1, MINUTE: 1, MARKERTIME: '09:00', PLAYTYPE: 'SUB', TYPE: 'IN', TEAM: 'RMD', PLAYER_ID: 'P012', POINTS_A: 2, POINTS_B: 0 },
+					{ NUMBEROFPLAY: 4, PERIOD: 1, MINUTE: 1, MARKERTIME: '08:30', PLAYTYPE: '2FGM', TEAM: 'RMD', PLAYER_ID: 'P012', POINTS_A: 4, POINTS_B: 0 }
+				]
+			},
+			box: {
+				Stats: [
+					{ Team: 'REAL MADRID', PlayersStats: ['P001', 'P002', 'P004', 'P005', 'P006'].map((id) => ({ Player_ID: id, IsStarter: 1, Team: 'RMD' })) },
+					{ Team: 'PANATHINAIKOS', PlayersStats: ['P003', 'P007', 'P008', 'P009', 'P010'].map((id) => ({ Player_ID: id, IsStarter: 1, Team: 'PAN' })) }
+				]
+			}
+		};
+
+		const { stints } = transformEuroleaguePbp('E2024_3', rawPayload);
+		assert.ok(stints.length >= 2);
+		const first = JSON.parse(stints[0].home_lineup_hash);
+		assert.equal(first.length, 5);
+		assert.ok(first.includes('P001'));
+		assert.ok(!first.includes('P011'));
+		const last = JSON.parse(stints.at(-1).home_lineup_hash);
+		assert.ok(last.includes('P012'));
+		assert.ok(!last.includes('P001'));
+		assert.equal(last.length, 5);
+	});
+
+	await t.test('transformEuroleaguePbp reads the opening five from the first substitution direction without a box score', () => {
+		// Older EuroLeague captures state the substitution direction inline
+		// (`PLAYTYPE` = `OUT`/`IN`) and carry no box score. A player whose first
+		// substitution is an `Out` began the game, because a bench player can only
+		// enter first, so the direction states the opening five with no guess.
+		const rows = [];
+		let play = 1;
+		for (const id of ['P001', 'P002', 'P003', 'P004', 'P005']) {
+			rows.push({ NUMBEROFPLAY: play++, PERIOD: 1, MINUTE: 1, MARKERTIME: '09:30', PLAYTYPE: 'OUT', TEAM: 'RMD', PLAYER_ID: id, POINTS_A: 0, POINTS_B: 0 });
+		}
+		for (const id of ['P101', 'P102', 'P103', 'P104', 'P105']) {
+			rows.push({ NUMBEROFPLAY: play++, PERIOD: 1, MINUTE: 1, MARKERTIME: '09:30', PLAYTYPE: 'OUT', TEAM: 'PAN', PLAYER_ID: id, POINTS_A: 0, POINTS_B: 0 });
+		}
+		rows.push({ NUMBEROFPLAY: play++, PERIOD: 1, MINUTE: 1, MARKERTIME: '09:00', PLAYTYPE: 'SUB', TYPE: 'OUT', TEAM: 'RMD', PLAYER_ID: 'P001', POINTS_A: 0, POINTS_B: 0 });
+		rows.push({ NUMBEROFPLAY: play++, PERIOD: 1, MINUTE: 1, MARKERTIME: '09:00', PLAYTYPE: 'SUB', TYPE: 'IN', TEAM: 'RMD', PLAYER_ID: 'P006', POINTS_A: 0, POINTS_B: 0 });
+		for (const [outId, inId] of [['P002', 'P007'], ['P003', 'P008'], ['P004', 'P009'], ['P005', 'P010']]) {
+			rows.push({ NUMBEROFPLAY: play++, PERIOD: 1, MINUTE: 1, MARKERTIME: '09:00', PLAYTYPE: 'SUB', TYPE: 'OUT', TEAM: 'RMD', PLAYER_ID: outId, POINTS_A: 0, POINTS_B: 0 });
+			rows.push({ NUMBEROFPLAY: play++, PERIOD: 1, MINUTE: 1, MARKERTIME: '09:00', PLAYTYPE: 'SUB', TYPE: 'IN', TEAM: 'RMD', PLAYER_ID: inId, POINTS_A: 0, POINTS_B: 0 });
+		}
+		for (const [outId, inId] of [['P101', 'P106'], ['P102', 'P107'], ['P103', 'P108'], ['P104', 'P109'], ['P105', 'P110']]) {
+			rows.push({ NUMBEROFPLAY: play++, PERIOD: 1, MINUTE: 1, MARKERTIME: '08:40', PLAYTYPE: 'SUB', TYPE: 'OUT', TEAM: 'PAN', PLAYER_ID: outId, POINTS_A: 0, POINTS_B: 0 });
+			rows.push({ NUMBEROFPLAY: play++, PERIOD: 1, MINUTE: 1, MARKERTIME: '08:40', PLAYTYPE: 'SUB', TYPE: 'IN', TEAM: 'PAN', PLAYER_ID: inId, POINTS_A: 0, POINTS_B: 0 });
+		}
+		rows.push({ NUMBEROFPLAY: play++, PERIOD: 1, MINUTE: 1, MARKERTIME: '08:20', PLAYTYPE: '2FGM', TEAM: 'RMD', PLAYER_ID: 'P006', POINTS_A: 2, POINTS_B: 0 });
+
+		const rawPayload = {
+			seasonCode: 'E2025',
+			pbp: {
+				TeamA: 'RMD',
+				CodeTeamA: 'RMD',
+				TeamB: 'PAN',
+				CodeTeamB: 'PAN',
+				Rows: rows
+			}
+		};
+
+		const { events } = transformEuroleaguePbp('E2025_1', rawPayload);
+		const starters = readEuroleagueSubDirectionStarters(events, 'RMD', 'PAN');
+		assert.ok(starters);
+		assert.deepEqual(starters.home.slice().sort(), ['P001', 'P002', 'P003', 'P004', 'P005']);
+		assert.deepEqual(starters.away.slice().sort(), ['P101', 'P102', 'P103', 'P104', 'P105']);
+		const benchFirst = readEuroleagueSubDirectionStarters(
+			[{ event_type: 'IN', team_id: 'RMD', player_id: 'P001' }],
+			'RMD',
+			'PAN',
+		);
+		assert.equal(benchFirst, null);
 	});
 });
 
@@ -1130,6 +1261,22 @@ test('Europe, ACB, LNB, LBA, GBL, BBL, ABA, BNXT & Korisliiga PBP Full Pipeline 
 	};
 
 	await t.test('Full Europe, ACB, LNB, LBA, GBL, BBL, ABA, BNXT & Korisliiga PBP Pipeline Execution: Extract -> Transform -> Load -> SQLite Audit', async () => {
+		// Korisliiga's harvester deliberately returns an unavailable payload instead of
+		// inventing player events, and no provider capture is retained for this fixture.
+		// Seed the raw file with the same declared payload the transformer test uses so
+		// the pipeline runs from a clean checkout instead of depending on an untracked
+		// local capture that happened to exist beside the test directory.
+		const korisliigaRawPath = path.resolve(`data/raw/${league}/pbp/korisliiga/${year}/F2024_431de40c.json`);
+		await fs.mkdir(path.dirname(korisliigaRawPath), { recursive: true });
+		await fs.writeFile(korisliigaRawPath, JSON.stringify({
+			seasonYear: year,
+			competitionId: 'KORISLIIGA2024',
+			actions: [
+				{ id: 1, period: 1, gameTime: '00:09:50', type: '3P', isSuccessful: true, teamId: 'PYR', playerId: 'topias-palmi', homeScore: 3, awayScore: 0, description: 'Topias Palmi 3p' },
+				{ id: 2, period: 1, gameTime: '00:09:30', type: 'VAIHTO', teamId: 'KAT', playerId: 'tuomas-hirvonen', subType: 'IN', homeScore: 3, awayScore: 0, description: 'Vaihto: Tuomas Hirvonen sisään' }
+			]
+		}));
+
 		// Stage 1: Extract
 		const extractedGameIds = await extractStage(scraper, league, year, { type: 'pbp', competitions: 'acb,lnb,lba,gbl,bbl,aba,bnxt,korisliiga,euroleague' });
 		assert.equal(extractedGameIds.length, 9);
