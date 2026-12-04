@@ -16,6 +16,7 @@ import {
 	deriveCbaPeriodStartLineup,
 	resolveCbaPeriodStartLineups,
 	detectCbaDeletedBreakRows,
+	normalizeCbaListRow,
 } from '../src/scrapers/cba/pbp/CbaPbpTransformer.mjs';
 import { normalizeCbaSupplement } from '../src/scrapers/cba/providers/CbaSupplementProvider.mjs';
 import { buildCbaPlayerCrosswalk } from '../src/scrapers/cba/providers/CbaPlayerCrosswalk.mjs';
@@ -205,6 +206,21 @@ test.describe('CBA PBP Unit Tests', () => {
 			deriveCbaPeriodStartLineup([['x1', 'h1'], ['x2', 'h1']], new Set(['h1', 'h2', 'h3', 'h4', 'h5']), [...candidates, 'x1', 'x2']),
 			['h1', 'h2', 'h3', 'h4', 'h5'],
 		);
+	});
+
+	test('normalizeCbaListRow maps the rich feed row to the filterPage shape', () => {
+		const row = {
+			playerCNName1: '刘铮', playerCNName2: '李添荣', playerCNName3: null,
+			teamID1: 29125, textualFormat: '上海久事队换人，刘铮换下了李添荣', minutes: 3, seconds: 0,
+		};
+		assert.deepEqual(normalizeCbaListRow(row, { homeTeamId: '29124', awayTeamId: '29125' }), {
+			...row, playerCNNames: ['刘铮', '李添荣'], type: 2,
+		});
+		assert.deepEqual(
+			normalizeCbaListRow({ ...row, teamID1: 29124 }, { homeTeamId: '29124', awayTeamId: '29125' }).playerCNNames,
+			['刘铮', '李添荣'],
+		);
+		assert.equal(normalizeCbaListRow({ ...row, teamID1: 29124 }, { homeTeamId: '29124', awayTeamId: '29125' }).type, 1);
 	});
 
 	test('detectCbaDeletedBreakRows reports the row deleted at each period break', () => {

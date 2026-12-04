@@ -1,7 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { CbaEncryptedApiClient } from './CbaEncryptedApiClient.mjs';
-import { detectCbaDeletedBreakRows } from './pbp/CbaPbpTransformer.mjs';
+import { detectCbaDeletedBreakRows, normalizeCbaListRow } from './pbp/CbaPbpTransformer.mjs';
 import { CbaHarvester } from './harvesters/CbaHarvester.mjs';
 import { CbaClubCupClient } from './CbaClubCupClient.mjs';
 import { parseCbaGame, createUnplayedSkeleton } from './parsers/CbaParser.mjs';
@@ -425,9 +425,14 @@ export class CbaScraper extends CbaEncryptedApiClient {
 			throw new Error(`Unable to derive a CBA schedule key from game ID ${gameId}.`);
 		}
 
-		// 1. Event rows: one request returns the entire game. The unfiltered `/list`
+		// 1. Team IDs so every event's `team_id` joins the box score tables, and so the
+		//    rich feed's rows can be assigned a side before the events are normalized.
+		const { homeTeamId, awayTeamId } = await this.fetchTeamIds(scheduleKey);
+
+		// 2. Event rows: one request returns the entire game. The unfiltered `/list`
 		//    payload is preferred: it keeps the same events plus `sequenceNum` and the
-		//    period-boundary rows, so the deleted break substitution is detectable.
+		//    period-boundary rows, so the deleted break substitution is detectable and its
+		//    `playerCNName1..3`/missing `type` are normalized to the `filterPage` shape.
 		//    `filterPage` remains the fallback when the richer feed is unavailable.
 		let events = [];
 		let sequenceSource = 'filterPage';
@@ -438,7 +443,9 @@ export class CbaScraper extends CbaEncryptedApiClient {
 				body: JSON.stringify({ scheduleId: scheduleKey })
 			}, 2, 1000);
 			if (Array.isArray(listed) && listed.length > 0) {
-				events = listed;
+				events = [...listed]
+					.sort((a, b) => Number(a.sequenceNum) - Number(b.sequenceNum))
+					.map((row) => normalizeCbaListRow(row, { homeTeamId, awayTeamId }));
 				sequenceSource = 'list';
 			}
 		} catch (error) {
@@ -491,9 +498,6 @@ export class CbaScraper extends CbaEncryptedApiClient {
 		} catch (error) {
 			console.warn(`⚠️ [CbaScraper] schedule-other-data failed for ${scheduleKey}: ${error.message}. Player IDs will not resolve.`);
 		}
-
-		// 3. Team IDs so every event's `team_id` joins the box score tables.
-		const { homeTeamId, awayTeamId } = await this.fetchTeamIds(scheduleKey);
 
 		if (events.length === 0) {
 			console.warn(`⚠️ [CbaScraper] Play-by-play feed for ${gameId} returned 0 rows. Returning empty play-by-play.`);

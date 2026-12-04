@@ -421,6 +421,25 @@ export function applyCbaSubstitution(onCourt, swap) {
  * @param {Array<Record<string, any>>} rows - Raw feed rows
  * @returns {Array<{period: number, sequence: number, missing: number}>} Deleted break rows
  */
+/**
+ * @description Normalizes an unfiltered `/schedule-eventses/list` row to the `filterPage`
+ * shape the transformer consumes. The rich feed spells the actors as `playerCNName1..3` and
+ * omits `type`; the side comes from the row's numeric `teamID1`, which is exact for a
+ * substitution and otherwise follows the feed's primary actor.
+ * @param {Record<string, any>} row - `list` feed row
+ * @param {{homeTeamId?: string|null, awayTeamId?: string|null}} [teams={}] - Box-score team ids
+ * @returns {Record<string, any>} Row in the `filterPage` shape
+ */
+export function normalizeCbaListRow(row, teams = {}) {
+	const names = [row.playerCNName1, row.playerCNName2, row.playerCNName3]
+		.filter(name => name !== null && name !== undefined && String(name).trim() !== '')
+		.map(String);
+	const home = teams.homeTeamId !== null && teams.homeTeamId !== undefined ? String(teams.homeTeamId) : '';
+	const away = teams.awayTeamId !== null && teams.awayTeamId !== undefined ? String(teams.awayTeamId) : '';
+	const teamId = row.teamID1 !== null && row.teamID1 !== undefined ? String(row.teamID1) : '';
+	return { ...row, playerCNNames: names, type: away && teamId === away ? 2 : 1 };
+}
+
 export function detectCbaDeletedBreakRows(rows) {
 	const sorted = (Array.isArray(rows) ? rows : [])
 		.filter(row => row && Number.isFinite(Number(row.sequenceNum)))
