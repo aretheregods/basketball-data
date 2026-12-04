@@ -608,9 +608,14 @@ test('Korisliiga PBP Harvester & Transformer Unit Tests', async (t) => {
 		assert.equal(events[0].is_scoring_play, 1);
 		assert.equal(events[0].game_seconds_remaining, 2390);
 
-		assert.equal(stints.length, 1);
+		// A period runs 10:00 → 0:00, so the fixture's two events give the
+		// declared five the whole period: 10:00 → 09:30 and 09:30 → 0:00.
+		assert.equal(stints.length, 2);
 		assert.equal(stints[0].period, 1);
-		assert.equal(stints[0].duration_seconds, 20);
+		assert.equal(stints[0].start_clock, '10:00');
+		assert.equal(stints[0].duration_seconds, 30);
+		assert.equal(stints[1].duration_seconds, 570);
+		assert.equal(stints[1].end_clock, '00:00');
 		assert.deepEqual(JSON.parse(stints[0].home_lineup_hash), [
 			'joona-heinonen', 'rasmus-lindberg', 'teemu-kristeri', 'timi-puittinen', 'topias-palmi',
 		]);
@@ -1419,7 +1424,11 @@ test('Europe, ACB, LNB, LBA, GBL, BBL, ABA, BNXT & Korisliiga PBP Full Pipeline 
 					: await initDatabase(league, competition, testDatabaseDirectory);
 				try {
 					assert.equal(competitionDb.prepare('SELECT COUNT(*) AS count FROM game_play_by_play WHERE game_id = ?').get(gameId).count, 2, `${competition} events`);
-					assert.equal(competitionDb.prepare('SELECT COUNT(*) AS count FROM game_stints WHERE game_id = ?').get(gameId).count, 1, `${competition} stints`);
+					// Korisliiga's fixture has a declared five and two events, so the
+					// period-boundary close gives it two stints; the other fixtures
+					// carry an explicit period-end row.
+					const expectedStints = competition === 'korisliiga' ? 2 : 1;
+					assert.equal(competitionDb.prepare('SELECT COUNT(*) AS count FROM game_stints WHERE game_id = ?').get(gameId).count, expectedStints, `${competition} stints`);
 				} finally {
 					if (competitionDb !== db) competitionDb.close();
 				}

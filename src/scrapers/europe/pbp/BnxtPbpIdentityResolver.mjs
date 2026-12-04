@@ -3,6 +3,17 @@ function normalize(value) {
 	return String(value ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
+const GENERATIONAL_SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv', 'v']);
+
+/** Splits a name into its first name and surname components, dropping a generational suffix. */
+function nameSegments(name) {
+	const parts = String(name ?? '').trim().split(/[\s-]+/).filter(Boolean);
+	const withoutSuffix = parts.length > 1 && GENERATIONAL_SUFFIXES.has(normalize(parts.at(-1)))
+		? parts.slice(0, -1)
+		: parts;
+	return { first: withoutSuffix[0] || '', surname: withoutSuffix.slice(1) };
+}
+
 function buildRosterIndex(roster) {
 	const exact = new Map();
 	const initialSurname = new Map();
@@ -13,11 +24,46 @@ function buildRosterIndex(roster) {
 		for (const key of [normalize(id), normalize(name)]) {
 			if (key) exact.set(key, [...(exact.get(key) || []), id]);
 		}
-		const parts = name.split(/\s+/);
-		const alias = `${normalize(parts[0])[0] || ''}${normalize(parts.at(-1))}`;
-		if (alias) initialSurname.set(alias, [...(initialSurname.get(alias) || []), id]);
+		// A provider may shorten a compound surname to one of its components
+		// (`J. Thomas` for `Jamarii D'Aje Johnson-Thomas`), so the whole
+		// surname and every surname component are indexed. A key shared by two
+		// players stays ambiguous and is refused rather than guessed.
+		const { first, surname } = nameSegments(name);
+		const initial = normalize(first)[0] || '';
+		const keys = new Set();
+		if (surname.length > 0) {
+			keys.add(`${initial}${surname.map(normalize).join('')}`);
+			for (const segment of surname) keys.add(`${initial}${normalize(segment)}`);
+		}
+		for (const key of keys) {
+			if (key) initialSurname.set(key, [...(initialSurname.get(key) || []), id]);
+		}
 	}
 	return { exact, initialSurname };
+}
+
+/**
+ * Builds a per-team alias resolver for one game's box roster.
+ *
+ * The play-by-play must run its lineup state machine on canonical player ids:
+ * the provider spells the same player two ways inside one game (`J. Thomas` and
+ * `J. Johnson-Thomas`), and tracking aliases would seat one player twice and
+ * leave the real fifth unseated.
+ *
+ * @param {Record<string, any>[]} roster - Same-game player box rows.
+ * @param {{homeTeamId: string|number, awayTeamId: string|number}} teams - Canonical sides.
+ * @returns {(teamId: string|number, alias: string) => string|null} Resolver.
+ */
+export function createBnxtAliasResolver(roster, teams) {
+	const indexes = new Map();
+	for (const teamId of [String(teams.homeTeamId), String(teams.awayTeamId)]) {
+		indexes.set(teamId, buildRosterIndex((roster || []).filter((player) => String(player.team_id ?? player.teamId) === teamId)));
+	}
+	return (teamId, alias) => {
+		const index = indexes.get(String(teamId));
+		if (!index) return null;
+		return resolveAlias(alias, index).id;
+	};
 }
 
 function resolveAlias(alias, index) {
@@ -25,14 +71,22 @@ function resolveAlias(alias, index) {
 	const exactCandidates = [...new Set(index.exact.get(normalized) || [])];
 	if (exactCandidates.length === 1) return { id: exactCandidates[0], status: 'exact' };
 	if (exactCandidates.length > 1) return { id: null, status: 'ambiguous' };
-	const parts = String(alias ?? '').trim().split(/\s+/);
-	if (parts.length < 2) return { id: null, status: 'unmatched' };
-	const initials = normalize(parts.slice(0, -1).join(''));
-	const firstInitial = initials[0] || '';
-	const key = `${firstInitial}${normalize(parts.at(-1))}`;
-	const candidates = [...new Set(index.initialSurname.get(key) || [])];
-	if (candidates.length === 1) return { id: candidates[0], status: 'initial_surname' };
-	return { id: null, status: candidates.length > 1 ? 'ambiguous' : 'unmatched' };
+	const { first, surname } = nameSegments(alias);
+	if (surname.length === 0) return { id: null, status: 'unmatched' };
+	const initial = normalize(first)[0] || '';
+	const keys = [`${initial}${surname.map(normalize).join('')}`];
+	for (const segment of surname) keys.push(`${initial}${normalize(segment)}`);
+	// A discriminating surname component is preferred over a common one: the
+	// alias `B. van der Vuurst` matches on `Vuurst` even when `van` is shared by
+	// several players. A component that is still shared is ambiguous, and only a
+	// full name plus component set with no unique candidate is ambiguous.
+	let sawAmbiguous = false;
+	for (const key of keys) {
+		const candidates = [...new Set(index.initialSurname.get(key) || [])];
+		if (candidates.length === 1) return { id: candidates[0], status: 'initial_surname' };
+		if (candidates.length > 1) sawAmbiguous = true;
+	}
+	return { id: null, status: sawAmbiguous ? 'ambiguous' : 'unmatched' };
 }
 
 /**

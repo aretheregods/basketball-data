@@ -262,8 +262,12 @@ function buildStintsFromEvents(gameId, competitionId, events, starters = null) {
 	for (const [period, pEvents] of periodMap.entries()) {
 		let stintIndex = 1;
 
-		let stintStartClock = pEvents[0]?.clock || (period <= 4 ? "10:00" : "05:00");
-		let stintStartSecs = pEvents[0]?.seconds_remaining ?? (period <= 4 ? 600 : 300);
+		// A period starts on the rule's clock, not on its first event. The
+		// declared five is already on court at the period boundary, so the
+		// seconds before the first event belong to that lineup rather than to no
+		// lineup at all.
+		let stintStartClock = period <= 4 ? '10:00' : '05:00';
+		let stintStartSecs = period <= 4 ? 600 : 300;
 		let stintStartHomePts = pEvents[0]?.home_score || 0;
 		let stintStartAwayPts = pEvents[0]?.away_score || 0;
 		let stintFga = 0;
@@ -273,6 +277,24 @@ function buildStintsFromEvents(gameId, competitionId, events, starters = null) {
 
 		let runningHomeScore = stintStartHomePts;
 		let runningAwayScore = stintStartAwayPts;
+
+		const pushStint = (durationSecs, endClock, homeScore, awayScore, possEst) => {
+			stints.push({
+				stint_id: `${competitionId}_${gameId}_stint_${period}_${stintIndex}`,
+				game_id: String(gameId),
+				competition_id: competitionId,
+				period: Number(period),
+				start_clock: stintStartClock,
+				end_clock: endClock,
+				duration_seconds: durationSecs,
+				home_lineup_hash: JSON.stringify(Array.from(homeLineup).sort()),
+				away_lineup_hash: JSON.stringify(Array.from(awayLineup).sort()),
+				home_pts: homeScore - stintStartHomePts,
+				away_pts: awayScore - stintStartAwayPts,
+				possessions: possEst
+			});
+			stintIndex += 1;
+		};
 
 		for (let i = 0; i < pEvents.length; i++) {
 			const evt = pEvents[i];
@@ -297,32 +319,16 @@ function buildStintsFromEvents(gameId, competitionId, events, starters = null) {
 			const isSub = typeUpper === 'SUB' || subTypeUpper === 'IN' || subTypeUpper === 'OUT' ||
 				descLower.includes('vaihto') || descLower.includes('sisään') || descLower.includes('pois');
 
-			if (isSub || i === pEvents.length - 1) {
+			if (isSub) {
 				const durationSecs = Math.max(0, stintStartSecs - evt.seconds_remaining);
 				const possEst = Math.max(0, Number((stintFga + (0.44 * stintFta) - stintOreb + stintTov).toFixed(1)));
 
-				const homeArray = Array.from(homeLineup).sort();
-				const awayArray = Array.from(awayLineup).sort();
 
 				// Only an interval where both sides hold exactly five players is a
 				// lineup stint. A half-completed substitution interval is skipped and
 				// its points are not carried into the next one.
 				if (homeLineup.size === 5 && awayLineup.size === 5 && durationSecs > 0) {
-					stints.push({
-						stint_id: `${competitionId}_${gameId}_stint_${period}_${stintIndex}`,
-						game_id: String(gameId),
-						competition_id: competitionId,
-						period: Number(period),
-						start_clock: stintStartClock,
-						end_clock: evt.clock,
-						duration_seconds: durationSecs,
-						home_lineup_hash: JSON.stringify(homeArray),
-						away_lineup_hash: JSON.stringify(awayArray),
-						home_pts: runningHomeScore - stintStartHomePts,
-						away_pts: runningAwayScore - stintStartAwayPts,
-						possessions: possEst
-					});
-					stintIndex++;
+					pushStint(durationSecs, evt.clock, runningHomeScore, runningAwayScore, possEst);
 				}
 				stintStartClock = evt.clock;
 				stintStartSecs = evt.seconds_remaining;
@@ -353,6 +359,13 @@ function buildStintsFromEvents(gameId, competitionId, events, starters = null) {
 					}
 				}
 			}
+		}
+
+		// The period's final interval runs to its rule clock: the seconds after
+		// the last event are still played by the same five.
+		if (stintStartSecs > 0 && homeLineup.size === 5 && awayLineup.size === 5) {
+			const possEst = Math.max(0, Number((stintFga + (0.44 * stintFta) - stintOreb + stintTov).toFixed(1)));
+			pushStint(stintStartSecs, '00:00', runningHomeScore, runningAwayScore, possEst);
 		}
 	}
 

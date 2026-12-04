@@ -303,9 +303,11 @@ function getFibaStartingLineups(payload) {
  * @description Transforms raw BNXT play-by-play payload into standardized event rows and stint intervals.
  * @param {string} gameId - Game identifier
  * @param {Object} rawPayload - Raw BNXT play-by-play payload object
+ * @param {{homeTeamId: string|number, awayTeamId: string|number}|null} [canonicalTeams] - Canonical sides.
+ * @param {((teamId: string|number, alias: string) => string|null)|null} [resolvePlayer] - Alias to roster id.
  * @returns {{ events: Object[], stints: Object[] }}
  */
-export function transformBnxtPbp(gameId, rawPayload, canonicalTeams = null) {
+export function transformBnxtPbp(gameId, rawPayload, canonicalTeams = null, resolvePlayer = null) {
 	if (!rawPayload) return { events: [], stints: [] };
 	// Period score summaries are not play-by-play. Keep their raw payload archived,
 	// but don't manufacture event rows or lineup stints from quarter totals.
@@ -431,6 +433,21 @@ export function transformBnxtPbp(gameId, rawPayload, canonicalTeams = null) {
 			shot_distance: action.shotDistance ?? action.distance ?? null,
 			is_scoring_play: isScoring
 		});
+	}
+
+	// The provider spells one player two ways inside a game, so the lineup
+	// state machine runs on canonical roster ids when the box roster is supplied.
+	if (typeof resolvePlayer === 'function') {
+		for (const event of events) {
+			if (event.player_id) {
+				const canonical = resolvePlayer(event.team_id, event.player_id);
+				if (canonical) event.player_id = canonical;
+			}
+			if (event.secondary_player_id) {
+				const canonical = resolvePlayer(event.team_id, event.secondary_player_id);
+				if (canonical) event.secondary_player_id = canonical;
+			}
+		}
 	}
 
 	const sourceStarters = rawPayload.source === 'fiba_livestats'

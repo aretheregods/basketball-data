@@ -15,7 +15,7 @@ import { transformBLeague } from '../scrapers/bleague/bleague_transform.mjs';
 import { transformCBA } from '../scrapers/cba/cba_transform.mjs';
 import { getEuropeGamePrefix } from '../scrapers/europe/europe.mjs';
 import { EUROPE_LEAGUE_REGISTRY, resolveLeagueForCompetition } from '../db/europe_league_registry.mjs';
-import { resolveBnxtPbpIdentities } from '../scrapers/europe/pbp/BnxtPbpIdentityResolver.mjs';
+import { createBnxtAliasResolver, resolveBnxtPbpIdentities } from '../scrapers/europe/pbp/BnxtPbpIdentityResolver.mjs';
 
 /**
  * @description Map helper to convert a Stats API result set (headers + rowSet) to objects.
@@ -357,6 +357,17 @@ export async function transformStage(league, year, options = {}) {
 						catalogGamesById.set(String(game.id), catalogGame);
 						canonicalTeamsByGame.set(String(game.id), { homeTeamId: game.home_team_id, awayTeamId: game.away_team_id });
 					}
+					// The roster is the naming authority for a roster identifier, so each
+					// league's own box roster is loaded for the crosswalk. The shared
+					// transformed catalog carries only the last European league transformed,
+					// so it cannot name every game's roster.
+					const rosterRows = database.prepare('SELECT game_id, player_id, player_name FROM player_game_stats').all();
+					for (const row of rosterRows) {
+						const key = String(row.game_id);
+						const existing = playersByGame.get(key) || [];
+						if (existing.some((player) => String(player.player_id) === String(row.player_id))) continue;
+						playersByGame.set(key, [...existing, { player_id: row.player_id, player_name: row.player_name }]);
+					}
 				} catch (error) {
 					console.warn(`⚠️ Could not read canonical schedule from ${databasePath}: ${error.message}`);
 				} finally {
@@ -549,7 +560,14 @@ export async function transformStage(league, year, options = {}) {
 					return transformAbaPbp(gameId, rawData);
 				}
 				if (prefix === 'N' || clean.includes('_bnxt_') || compId.includes('bnxt')) {
-					return transformBnxtPbp(gameId, rawData, canonicalTeamsByGame.get(String(gameId)) || null);
+					// The lineup state machine must run on canonical roster ids: the
+					// provider spells one player two ways inside a game.
+					const teams = canonicalTeamsByGame.get(String(gameId)) || null;
+					const roster = playersByGame.get(String(gameId)) || [];
+					const resolvePlayer = teams && roster.length > 0
+						? createBnxtAliasResolver(roster, teams)
+						: null;
+					return transformBnxtPbp(gameId, rawData, teams, resolvePlayer);
 				}
 				if (prefix === 'F' || clean.includes('_korisliiga_') || compId.includes('korisliiga') || compId.includes('korisliiga')) {
 					// The declared opening five and the provider-id crosswalk both come from
