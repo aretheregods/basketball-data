@@ -108,6 +108,7 @@ function simulate(start, events, periodLength, side, index) {
 	const points = new Int32Array(index.size);
 	const lineup = new Set(start);
 	let clock = periodLength;
+	let reduced = 0;
 	for (const event of events) {
 		const elapsed = clock - event.secs;
 		if (elapsed < 0) return null;
@@ -115,11 +116,11 @@ function simulate(start, events, periodLength, side, index) {
 		clock = event.secs;
 		if (event.kind === 'sub') {
 			if (event.side !== side) continue;
-			if (!lineup.has(event.outId)) {
-				return { seconds, points, failure: { secs: event.secs, description: event.description, reason: 'out-not-on-court', inId: event.inId, outId: event.outId } };
-			}
-			if (lineup.has(event.inId)) {
-				return { seconds, points, failure: { secs: event.secs, description: event.description, reason: 'in-already-on-court', inId: event.inId, outId: event.outId } };
+			// A row that cannot apply is reduced (skipped and counted) instead of
+			// rejecting the candidate, matching the pipeline's exposure replay.
+			if (!lineup.has(event.outId) || lineup.has(event.inId)) {
+				reduced++;
+				continue;
 			}
 			lineup.delete(event.outId);
 			lineup.add(event.inId);
@@ -130,7 +131,7 @@ function simulate(start, events, periodLength, side, index) {
 		for (const id of lineup) points[index.get(id)] += own - opp;
 	}
 	for (const id of lineup) seconds[index.get(id)] += clock;
-	return { seconds, points, failure: null };
+	return { seconds, points, reduced };
 }
 
 /**
@@ -215,6 +216,7 @@ const report = {
 	cohort: { games: gamesById.size },
 	unsatisfiableGames: 0,
 	unsatisfiablePeriodSides: 0,
+	reducedSubstitutions: 0,
 	patterns: {
 		noReplayableFive: 0,
 		noUpTimeMatch: 0,
@@ -269,15 +271,19 @@ for (const [gameId, context] of gamesById) {
 			for (const start of combinations(eligible, 5)) {
 				const simulated = simulate(start, events, length, side, localIndex);
 				if (!simulated) continue;
-				if (simulated.failure) {
-					failuresBySwap.push(simulated.failure);
-					continue;
-				}
 				replayable++;
-				candidates.push({ seconds: simulated.seconds, points: simulated.points });
+				candidates.push({ seconds: simulated.seconds, points: simulated.points, reduced: simulated.reduced });
 			}
-			candidatesByPeriod.push(candidates);
-			periodDetails.push({ period, replayable, failuresBySwap, candidates, events });
+			// A five that needs an impossible row reduced is only admitted when no five
+			// replays the whole log, so a clean candidate still wins outright.
+			const cleanCandidates = candidates.filter((candidate) => candidate.reduced === 0);
+			const admitted = cleanCandidates.length > 0 ? cleanCandidates : candidates;
+			candidatesByPeriod.push(admitted);
+			const minimumReduced = candidates.length > 0
+				? Math.min(...candidates.map((candidate) => candidate.reduced))
+				: 0;
+			if (minimumReduced > 0) report.reducedSubstitutions += minimumReduced;
+			periodDetails.push({ period, replayable, candidates: admitted, events, minimumReduced });
 		}
 		// Classify on upTime alone: the target set is the audit's `upTime-none` games, and
 		// plus/minus is a comparator, never a reason to call the log replayable.
@@ -287,17 +293,10 @@ for (const [gameId, context] of gamesById) {
 			const detail = periodDetails[i];
 			if (detail.candidates.length === 0) {
 				report.patterns.noReplayableFive++;
-				const firstFailure = detail.failuresBySwap[0] ?? null;
 				failures.push({
 					side,
 					period: detail.period,
-					detail: {
-						kind: 'noReplayableFive',
-						swapRows: detail.failuresBySwap.length > 0
-							? [...new Set(detail.failuresBySwap.map((failure) => `${failure.description}|${failure.reason}`))].slice(0, 3)
-							: [],
-						firstFailure,
-					},
+					detail: { kind: 'noReplayableFive' },
 				});
 				continue;
 			}
