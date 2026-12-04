@@ -3,12 +3,61 @@ import path from 'path';
 import { HTTPClient, validateSchema } from '#utils';
 
 /**
+ * @description Number of periods an NBA game must reach before it can be final. A capture that
+ * stops earlier is a mid-game snapshot, not a finished game.
+ * @type {number}
+ */
+export const NBA_FINAL_MIN_PERIODS = 4;
+
+/**
+ * @description Reads a score from whichever field the payload uses. `Number('')` is 0, so an
+ * empty or missing score must not be mistaken for a real zero.
+ * @param {any} value - Raw score value.
+ * @returns {number} Finite score, or NaN when the payload carries none.
+ */
+function readScore(value) {
+	if (value === null || value === undefined || value === '') return Number.NaN;
+	const parsed = Number(value);
+	return Number.isFinite(parsed) ? parsed : Number.NaN;
+}
+
+/**
+ * @description Extracts the play array from any supported NBA PBP payload shape.
+ * @param {any} payload - Raw PBP payload.
+ * @returns {Object[]} Play rows, or an empty array when none are present.
+ */
+function readActions(payload) {
+	const actions = payload?.game?.actions || payload?.game?.plays || payload?.actions || payload?.plays;
+	return Array.isArray(actions) ? actions : [];
+}
+
+/**
+ * @description Decides whether a PBP payload can only describe a finished NBA game. The game page
+ * embeds a live snapshot while a game is in progress: it stops in the current period and carries no
+ * final score. Reusing that snapshot after the game ends silently freezes a partial capture, which
+ * is how 14 finished games ended up with no loadable events (the transform refused them for a score
+ * mismatch). A finished payload reaches at least the fourth period and its last play states a score.
+ * @param {any} payload - Raw PBP payload.
+ * @returns {boolean} True when the payload reaches a final period with a numeric score.
+ */
+export function isFinalNbaPbpPayload(payload) {
+	const actions = readActions(payload);
+	if (actions.length === 0) return false;
+	const last = actions.at(-1);
+	const period = Number(last?.period);
+	const home = readScore(last?.scoreHome ?? last?.homeScore);
+	const away = readScore(last?.scoreAway ?? last?.awayScore);
+	return Number.isInteger(period) && period >= NBA_FINAL_MIN_PERIODS
+		&& Number.isFinite(home) && Number.isFinite(away);
+}
+
+/**
  * @description Harvester & Network scraper for NBA Play-By-Play feeds.
  */
 export class NbaPbpHarvester extends HTTPClient {
 	/**
 	 * @description Creates a harvester with a bounded timeout for each source, including response bodies.
-	 * @param {{requestTimeoutMs?: number}} [options={}] - Network configuration.
+	 * @param {{requestTimeoutMs?: number, cacheRoot?: string}} [options={}] - Network and cache configuration.
 	 * @throws {RangeError} If the timeout is not a positive integer.
 	 */
 	constructor(options = {}) {
@@ -17,6 +66,7 @@ export class NbaPbpHarvester extends HTTPClient {
 			'accept': 'application/json'
 		});
 		this.requestTimeoutMs = options.requestTimeoutMs ?? 15000;
+		this.cacheRoot = options.cacheRoot || path.resolve('data/raw/nba/pbp');
 		if (!Number.isInteger(this.requestTimeoutMs) || this.requestTimeoutMs <= 0) {
 			throw new RangeError('requestTimeoutMs must be a positive integer');
 		}
@@ -68,22 +118,30 @@ export class NbaPbpHarvester extends HTTPClient {
 
 	/**
 	 * @description Fetches raw NBA Play-by-play payload for a given game ID with fallback mechanism.
-	 * Uses the NBA play-by-play webpage first, with CDN and Stats API fallbacks.
+	 * Uses the NBA play-by-play webpage first, with CDN and Stats API fallbacks. A cached page
+	 * payload is only reused when it is complete for the game's state: for a game the catalog
+	 * already marks final, a snapshot that stops before the fourth period is refetched rather than
+	 * trusted, because the page stores whatever was on screen while the game was live.
 	 * @param {string} gameId - Game ID (e.g. 0022300001)
 	 * @param {string|number} year - Season year
+	 * @param {{expectFinal?: boolean}} [options={}] - Set `expectFinal` when the catalog says the game is final.
 	 * @returns {Promise<Object>} - Raw PBP JSON payload
-	 * @throws {Error} If every source fails or contains no plays.
+	 * @throws {Error} If every source fails, contains no plays, or only returns a partial capture for a final game.
 	 */
-	async fetchNbaPbp(gameId, year) {
+	async fetchNbaPbp(gameId, year, options = {}) {
 		const cleanGameId = String(gameId).trim();
-		const cachePath = path.resolve(`data/raw/nba/pbp/${year}/${cleanGameId}.json`);
+		const expectFinal = options.expectFinal === true;
+		const cachePath = path.join(this.cacheRoot, String(year), `${cleanGameId}.json`);
 
 		try {
 			const cached = await fs.readFile(cachePath, 'utf-8');
 			if (cached && cached.trim().length > 0) {
 				const parsed = JSON.parse(cached);
 				validateSchema('nba/pbp.json', parsed);
-				if (hasNbaPbpActions(parsed)) return parsed;
+				if (hasNbaPbpActions(parsed) && (!expectFinal || isFinalNbaPbpPayload(parsed))) return parsed;
+				if (hasNbaPbpActions(parsed)) {
+					console.warn(`[NbaPbpHarvester] ${cleanGameId}: cached capture stops before the final period; refetching.`);
+				}
 			}
 		} catch (e) {
 			// Cache miss, proceed to network fetch
@@ -97,7 +155,11 @@ export class NbaPbpHarvester extends HTTPClient {
 		const failures = [];
 		for (const url of sources) {
 			try {
-				return await this.fetchSource(url, url === gameUrl);
+				const payload = await this.fetchSource(url, url === gameUrl);
+				if (expectFinal && !isFinalNbaPbpPayload(payload)) {
+					throw new Error('payload stops before the final period or carries no final score');
+				}
+				return payload;
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				failures.push(`${url}: ${message}`);

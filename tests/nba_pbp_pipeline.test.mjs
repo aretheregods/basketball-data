@@ -562,3 +562,80 @@ test('NBA PBP reports a page shell without embedded data and uses the V3 Stats f
 	assert.deepEqual(await new NbaPbpHarvester().fetchNbaPbp('0022300999', 'page_shell_test'), mockStatsApiPbpResponse);
 	assert.match(urls[2], /playbyplayv3\?GameID=0022300999/);
 });
+
+test('NBA PBP treats a capture that stops before the fourth period as mid-game', async () => {
+	const { isFinalNbaPbpPayload } = await import('../src/scrapers/nba/harvesters/NbaPbpHarvester.mjs');
+	const partial = {
+		game: {
+			gameId: '0022600158',
+			actions: [
+				{ actionId: 1, period: 1, clock: 'PT12M00.00S', actionType: 12, scoreHome: '0', scoreAway: '0' },
+				{ actionId: 2, period: 2, clock: 'PT10M22.00S', actionType: 1, scoreHome: '55', scoreAway: '60' },
+			],
+		},
+	};
+	const unscore = { game: { actions: [{ period: 4, clock: 'PT00M00.00S', actionType: 13 }] } };
+	const complete = {
+		game: {
+			gameId: '0022600158',
+			actions: [
+				{ actionId: 1, period: 1, clock: 'PT12M00.00S', actionType: 12, scoreHome: '0', scoreAway: '0' },
+				{ actionId: 720, period: 4, clock: 'PT00M00.00S', actionType: 13, scoreHome: '112', scoreAway: '117' },
+			],
+		},
+	};
+	assert.equal(isFinalNbaPbpPayload(partial), false);
+	assert.equal(isFinalNbaPbpPayload(unscore), false);
+	assert.equal(isFinalNbaPbpPayload(complete), true);
+	assert.equal(isFinalNbaPbpPayload({ game: { actions: [] } }), false);
+});
+
+test('NBA PBP refetches a cached mid-game capture when the catalog says the game is final', async () => {
+	const { NbaPbpHarvester } = await import('../src/scrapers/nba/harvesters/NbaPbpHarvester.mjs');
+	const os = await import('os');
+	const cacheRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'nba-pbp-final-'));
+	const partial = {
+		game: {
+			gameId: '0022600158',
+			actions: [{ actionId: 1, period: 2, clock: 'PT10M22.00S', actionType: 1, scoreHome: '55', scoreAway: '60' }],
+		},
+	};
+	const complete = {
+		game: {
+			gameId: '0022600158',
+			actions: [
+				{ actionId: 1, period: 1, clock: 'PT12M00.00S', actionType: 12, scoreHome: '0', scoreAway: '0' },
+				{ actionId: 720, period: 4, clock: 'PT00M00.00S', actionType: 13, scoreHome: '112', scoreAway: '117' },
+			],
+		},
+	};
+	await fs.mkdir(path.join(cacheRoot, '2026'), { recursive: true });
+	await fs.writeFile(path.join(cacheRoot, '2026', '0022600158.json'), JSON.stringify(partial), 'utf8');
+	let calls = 0;
+	fetchMock = async (url) => {
+		calls++;
+		if (url.includes('/game/')) {
+			return { ok: true, text: async () => `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { playByPlay: complete.game.actions } } })}</script>` };
+		}
+		return { ok: true, json: async () => complete };
+	};
+	const result = await new NbaPbpHarvester({ cacheRoot }).fetchNbaPbp('0022600158', '2026', { expectFinal: true });
+	assert.deepEqual(result.game.actions, complete.game.actions);
+	assert.equal(calls, 1);
+});
+
+test('NBA PBP fails rather than returning a partial capture for a final game', async () => {
+	const { NbaPbpHarvester } = await import('../src/scrapers/nba/harvesters/NbaPbpHarvester.mjs');
+	const partial = { game: { gameId: '0022600159', actions: [{ actionId: 1, period: 2, clock: 'PT10M00.00S', actionType: 1 }] } };
+	fetchMock = async (url) => {
+		if (url.includes('/game/')) {
+			return { ok: true, text: async () => `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { playByPlay: partial.game.actions } } })}</script>` };
+		}
+		return { ok: true, json: async () => partial };
+	};
+	const harvester = new NbaPbpHarvester({ cacheRoot: '/tmp/nba-pbp-missing-cache' });
+	await assert.rejects(
+		harvester.fetchNbaPbp('0022600159', '2026', { expectFinal: true }),
+		/All PBP sources failed for 0022600159/
+	);
+});

@@ -6,9 +6,16 @@
  * The defect this exists for is a provider labelling error, not a parser error: a B1 fixture
  * played in September before the next season opens is echoed into the following season's
  * day-scoped schedule feed one calendar year later, so the same schedule key carries two dates
- * exactly one year apart (audited in `scripts/audit_schedule_year_shift.mjs`). A game is played
+ * about one year apart (audited in `scripts/audit_schedule_year_shift.mjs`). A game is played
  * once, so at most one of those dates is true, and the earlier season's payload is the captured
  * evidence for it.
+ *
+ * The echoed date can be a day or two away from the date the prior payload recorded, because the
+ * day-scoped feed serves a whole round and the harvester stamps the requested day onto every card
+ * it returns. The captured case is key `506394`: the 2025 payload places it at 2026-09-27, while a
+ * request for 2027-09-28 returns the same round byte-for-byte. An exact-date comparison therefore
+ * missed the echo and admitted ten impossible future finals into the 2026 catalog, so the guard
+ * tolerates a small round window instead of demanding an exact calendar match.
  *
  * The guard refuses the row instead of repairing it. Moving a date back a year would invent a
  * timestamp that no captured payload reports, so a shifted fixture is dropped from the capture and
@@ -25,7 +32,15 @@ import path from 'path';
  * to the rule that produced it.
  * @type {string}
  */
-export const YEAR_SHIFT_RULE_VERSION = 'bleague-schedule-year-shift-v1';
+export const YEAR_SHIFT_RULE_VERSION = 'bleague-schedule-year-shift-v2';
+
+/**
+ * @description Largest gap, in days, between the prior payload's date and the projected
+ * one-year-earlier date that still counts as the same echoed round. Two days covers a weekend
+ * round whose cards the feed serves for adjacent requested days.
+ * @type {number}
+ */
+export const YEAR_SHIFT_DAY_TOLERANCE = 2;
 
 /**
  * @description Reads the calendar date a schedule row claims.
@@ -52,12 +67,32 @@ export function oneYearEarlier(date) {
 }
 
 /**
+ * @description Absolute distance in whole days between two `YYYY-MM-DD` dates.
+ * @param {string} left - First `YYYY-MM-DD` date
+ * @param {string} right - Second `YYYY-MM-DD` date
+ * @returns {number} Absolute day distance
+ * @throws {Error} When either date is malformed (callers must check with :func:`scheduleRowDate`).
+ */
+export function dayDistance(left, right) {
+	const toUtc = (date) => {
+		const [year, month, day] = String(date).split('-').map(Number);
+		return Date.UTC(year, month - 1, day);
+	};
+	const leftMs = toUtc(left);
+	const rightMs = toUtc(right);
+	if (!Number.isFinite(leftMs) || !Number.isFinite(rightMs)) {
+		throw new Error(`Cannot measure the distance between ${left} and ${right}`);
+	}
+	return Math.round(Math.abs(leftMs - rightMs) / 86400000);
+}
+
+/**
  * @description Decides whether one discovered fixture is a year-shifted copy of a fixture the
  * previous season's payload already places one year earlier.
  *
- * Both rows must carry the same schedule key and exact dates one year apart. A key that the prior
- * payload does not contain is left alone: an unrecorded fixture is a new game, not evidence of a
- * shift.
+ * Both rows must carry the same schedule key and dates within a small round window of one year
+ * apart. A key that the prior payload does not contain is left alone: an unrecorded fixture is a
+ * new game, not evidence of a shift.
  *
  * @param {Object} game - Fixture discovered by the current season's harvest
  * @param {Array<Object>} priorRows - Rows from the previous season's retained schedule payload
@@ -71,12 +106,14 @@ export function findYearShiftedGame(game, priorRows) {
 	const expectedPriorDate = oneYearEarlier(date);
 	for (const priorRow of rows) {
 		if (String(priorRow?.scheduleKey ?? '').trim() !== scheduleKey) continue;
-		if (scheduleRowDate(priorRow) !== expectedPriorDate) continue;
+		const priorDate = scheduleRowDate(priorRow);
+		if (priorDate === null) continue;
+		if (dayDistance(priorDate, expectedPriorDate) > YEAR_SHIFT_DAY_TOLERANCE) continue;
 		return {
 			rule: YEAR_SHIFT_RULE_VERSION,
 			scheduleKey,
 			date,
-			priorDate: expectedPriorDate,
+			priorDate,
 			priorState: priorRow?.gameState ?? null,
 			homeTeamName: game?.homeTeamName ?? '',
 			awayTeamName: game?.awayTeamName ?? '',

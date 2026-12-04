@@ -31,6 +31,12 @@ export class NBAScraper extends HTTPClient {
 		);
 		/** @type {string[]} */
 		this.gameSlugs = [];
+		/**
+		 * @description Game ids the schedule currently marks FINAL. The extract stage uses this to
+		 * reject a mid-game PBP page cache for a game that has since finished.
+		 * @type {Set<string>}
+		 */
+		this.finalGameIds = new Set();
 		/** @type {'traditional' | 'advanced' | 'pbp'} */
 		this.boxscoreType = options.boxscoreType || 'traditional';
 		this.pbpHarvester = new NbaPbpHarvester(options);
@@ -40,10 +46,11 @@ export class NBAScraper extends HTTPClient {
 	 * @description Fetches NBA play-by-play data using NbaPbpHarvester
 	 * @param {string} gameId
 	 * @param {string|number} year
+	 * @param {{expectFinal?: boolean}} [options={}] - Forwarded completeness expectation.
 	 * @returns {Promise<Object>}
 	 */
-	async fetchPbp(gameId, year) {
-		return this.pbpHarvester.fetchNbaPbp(gameId, year);
+	async fetchPbp(gameId, year, options = {}) {
+		return this.pbpHarvester.fetchNbaPbp(gameId, year, options);
 	}
 
 	/**
@@ -56,6 +63,8 @@ export class NBAScraper extends HTTPClient {
 	 */
 	async getSeasonGameSlugs(year) {
 		const scheduleCachePath = path.resolve('data/raw/nba', `schedule_${year}.json`);
+		// A later failed read must not leave the previous season's final set in place.
+		this.finalGameIds = new Set();
 		let data;
 
 		const isCurrentSeason = String(year) === new Date().getFullYear().toString() || Number(year) >= new Date().getFullYear();
@@ -121,6 +130,7 @@ export class NBAScraper extends HTTPClient {
 
 		/** @type {string[]} */
 		const slugs = [];
+		const finalGameIds = new Set();
 		const validPrefixes = ['001', '002', '004', '005'];
 		const now = new Date();
 
@@ -151,6 +161,7 @@ export class NBAScraper extends HTTPClient {
 							} else {
 								slugs.push(`matchup-${gameId}`);
 							}
+							if (String(game.stt || '').toLowerCase().startsWith('final')) finalGameIds.add(String(gameId));
 						}
 					}
 				}
@@ -182,6 +193,7 @@ export class NBAScraper extends HTTPClient {
 							} else {
 								slugs.push(`matchup-${gameId}`);
 							}
+							if (String(game.gameStatusText || '').toLowerCase().startsWith('final')) finalGameIds.add(String(gameId));
 						}
 					}
 				}
@@ -189,6 +201,7 @@ export class NBAScraper extends HTTPClient {
 		}
 
 		this.gameSlugs = [...new Set(slugs)];
+		this.finalGameIds = finalGameIds;
 
 		return this;
 	}

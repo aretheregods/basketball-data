@@ -146,3 +146,28 @@ describe('BLeagueHarvester year-shift refusal', () => {
 		);
 	});
 });
+
+describe('dayDistance', () => {
+	it('measures whole calendar days across month and year boundaries', async () => {
+		const { dayDistance } = await import('../src/scrapers/bleague/bleague_year_shift.mjs');
+		assert.equal(dayDistance('2026-09-27', '2027-09-27'), 365);
+		assert.equal(dayDistance('2027-09-28', '2026-09-27'), 366);
+		assert.equal(dayDistance('2026-05-02', '2026-05-02'), 0);
+	});
+});
+
+describe('findYearShiftedGame round tolerance', () => {
+	it('refuses an echo whose requested day is one day off the recorded round date', () => {
+		// Captured case: key 506394 sits at 2026-09-27 in the 2025 payload, while a request for
+		// 2027-09-28 returns the same round. An exact-date guard admitted ten such rows.
+		const rows = [{ scheduleKey: '506394', gameDate: '2026-09-27', gameState: 'final' }];
+		const refusal = findYearShiftedGame({ scheduleKey: '506394', gameDate: '2027-09-28' }, rows);
+		assert.equal(refusal?.priorDate, '2026-09-27');
+		assert.equal(refusal?.scheduleKey, '506394');
+	});
+
+	it('does not stretch the window to a different fixture weeks away', () => {
+		const rows = [{ scheduleKey: '506394', gameDate: '2026-09-25', gameState: 'final' }];
+		assert.equal(findYearShiftedGame({ scheduleKey: '506394', gameDate: '2027-09-28' }, rows), null);
+	});
+});

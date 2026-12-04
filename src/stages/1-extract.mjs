@@ -2,6 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { validateSchema, BaseNormalizer, assertPbpSupported, dataPath } from '#utils';
 import { getEuropeGamePrefix } from '../scrapers/europe/europe.mjs';
+import { isFinalNbaPbpPayload } from '../scrapers/nba/harvesters/NbaPbpHarvester.mjs';
 
 const PBP_ROW_KEYS = [
 	'Rows', 'rowSet', 'actions', 'plays', 'PlayByPlays', 'jugadas', 'events',
@@ -276,16 +277,28 @@ export async function extractStage(scraper, league, year, options = {}) {
 						const isEuroleaguePbp = league.toLowerCase().startsWith('europe')
 							&& /^(?:E|U)\d{2,4}_/.test(String(gameId));
 						const missingBox = isEuroleaguePbp && !(parsed && typeof parsed === 'object' && parsed.box);
-						if (hasPbpContent(parsed) && !missingBox) {
+						// The NBA game page caches a live snapshot while a game is in progress. Once the
+						// schedule marks that game final, a capture that stops before the fourth period is
+						// incomplete: the transform would reject it for a score mismatch and the game would
+						// silently have no events. Refetch instead of trusting it.
+						const expectsFinalNbaPbp = league.toLowerCase().startsWith('nba')
+							&& scraper.finalGameIds?.has(String(gameId)) === true;
+						const partialFinalNbaPbp = expectsFinalNbaPbp && hasPbpContent(parsed)
+							&& !isFinalNbaPbpPayload(parsed);
+						if (hasPbpContent(parsed) && !missingBox && !partialFinalNbaPbp) {
 							console.log(`⏭️ Game ID: ${gameId} already exists in raw PBP cache. Skipping...`);
 							continue;
 						}
 						if (missingBox) {
 							console.warn(`⚠️ Cached PBP for ${gameId} has no provider box score; refetching the complete capture.`);
 							await fs.rm(filePath, { force: true });
+						} else if (partialFinalNbaPbp) {
+							console.warn(`⚠️ Cached PBP for ${gameId} stops before the final period; refetching the complete capture.`);
+							await fs.rm(filePath, { force: true });
+						} else {
+							console.warn(`⚠️ Cached PBP for ${gameId} contains no event or period-summary rows; retrying extraction.`);
+							await fs.rm(filePath, { force: true });
 						}
-						console.warn(`⚠️ Cached PBP for ${gameId} contains no event or period-summary rows; retrying extraction.`);
-						await fs.rm(filePath, { force: true });
 					} else {
 						// For boxscore runs, verify that the game is NOT unplayed
 						if (!BaseNormalizer.isGameUnplayed(parsed, league)) {
@@ -304,7 +317,10 @@ export async function extractStage(scraper, league, year, options = {}) {
 			if (isPbp) {
 				console.log(`🛰️ Fetching raw PBP for Game ID: ${gameId}...`);
 				if (typeof scraper.fetchPbp === 'function') {
-					rawData = await scraper.fetchPbp(gameId, year);
+					// A finished game needs a finished capture: a page snapshot taken mid-game is not
+					// authoritative once the catalog marks the game final.
+					const expectFinal = scraper.finalGameIds?.has(String(gameId)) === true;
+					rawData = await scraper.fetchPbp(gameId, year, { expectFinal });
 				} else {
 					const url = typeof scraper.getPbpUrl === 'function' ? scraper.getPbpUrl(gameId) : scraper.getGameUrl(gameId);
 					rawData = await scraper.request(url, {}, 3, 5000);
