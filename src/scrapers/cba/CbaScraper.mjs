@@ -1,6 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { CbaEncryptedApiClient } from './CbaEncryptedApiClient.mjs';
+import { detectCbaDeletedBreakRows } from './pbp/CbaPbpTransformer.mjs';
 import { CbaHarvester } from './harvesters/CbaHarvester.mjs';
 import { CbaClubCupClient } from './CbaClubCupClient.mjs';
 import { parseCbaGame, createUnplayedSkeleton } from './parsers/CbaParser.mjs';
@@ -424,19 +425,46 @@ export class CbaScraper extends CbaEncryptedApiClient {
 			throw new Error(`Unable to derive a CBA schedule key from game ID ${gameId}.`);
 		}
 
-		// 1. Event rows: one request returns the entire game.
-		let eventPage;
+		// 1. Event rows: one request returns the entire game. The unfiltered `/list`
+		//    payload is preferred: it keeps the same events plus `sequenceNum` and the
+		//    period-boundary rows, so the deleted break substitution is detectable.
+		//    `filterPage` remains the fallback when the richer feed is unavailable.
+		let events = [];
+		let sequenceSource = 'filterPage';
 		try {
-			eventPage = await apiClient.request('/schedule-eventses/filterPage?startNum=0', {
+			const listed = await apiClient.request('/schedule-eventses/list', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ scheduleId: scheduleKey, quarterNum: null })
+				body: JSON.stringify({ scheduleId: scheduleKey })
 			}, 2, 1000);
+			if (Array.isArray(listed) && listed.length > 0) {
+				events = listed;
+				sequenceSource = 'list';
+			}
 		} catch (error) {
-			throw new Error(`No CBA play-by-play events resolved for ${gameId}: ${error.message}`);
+			console.warn(`⚠️ [CbaScraper] /schedule-eventses/list failed for ${gameId}: ${error.message}. Falling back to filterPage.`);
 		}
-		const events = (eventPage && typeof eventPage === 'object' && Array.isArray(eventPage.records))
-			? eventPage.records : [];
+		if (events.length === 0) {
+			let eventPage;
+			try {
+				eventPage = await apiClient.request('/schedule-eventses/filterPage?startNum=0', {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ scheduleId: scheduleKey, quarterNum: null })
+				}, 2, 1000);
+			} catch (error) {
+				throw new Error(`No CBA play-by-play events resolved for ${gameId}: ${error.message}`);
+			}
+			events = (eventPage && typeof eventPage === 'object' && Array.isArray(eventPage.records))
+				? eventPage.records : [];
+		}
+
+		// The provider deletes one row at every period break; the gap in `sequenceNum`
+		// is the evidence, and the deletion is reported rather than papered over.
+		const deletedBreakRows = detectCbaDeletedBreakRows(events);
+		if (deletedBreakRows.length > 0) {
+			console.warn(`⚠️ [CbaScraper] ${gameId}: the official feed deleted ${deletedBreakRows.length} period-break substitution row(s) (periods ${deletedBreakRows.map(row => row.period).join(', ')}).`);
+		}
 
 		// 2. Roster with starter flags: the feed carries no player IDs and never records
 		//    starting-lineup entry substitutions, so lineups seed from `gameStart`.
@@ -478,6 +506,8 @@ export class CbaScraper extends CbaEncryptedApiClient {
 			competitionId: scheduleMeta?.competitionId || 'cba',
 			eventName: scheduleMeta?.eventName || null,
 			isSpecialEvent: Boolean(scheduleMeta?.isSpecialEvent),
+			sequenceSource,
+			deletedBreakRows,
 			players,
 			events
 		};

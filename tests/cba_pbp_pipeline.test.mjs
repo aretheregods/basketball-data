@@ -15,7 +15,10 @@ import {
 	transformCbaPbp,
 	deriveCbaPeriodStartLineup,
 	resolveCbaPeriodStartLineups,
+	detectCbaDeletedBreakRows,
 } from '../src/scrapers/cba/pbp/CbaPbpTransformer.mjs';
+import { normalizeCbaSupplement } from '../src/scrapers/cba/providers/CbaSupplementProvider.mjs';
+import { buildCbaPlayerCrosswalk } from '../src/scrapers/cba/providers/CbaPlayerCrosswalk.mjs';
 import { validateSchema } from '../src/utils/schema_validator.mjs';
 import { extractStage } from '../src/stages/1-extract.mjs';
 import { transformStage } from '../src/stages/2-transform.mjs';
@@ -196,11 +199,92 @@ test.describe('CBA PBP Unit Tests', () => {
 			deriveCbaPeriodStartLineup([['x1', 'h1']], new Set(['a', 'b', 'c', 'd', 'e']), [...candidates, 'x1']),
 			null,
 		);
-		// A feed that removes the same player twice admits no lineup at all.
-		assert.equal(
+		// A feed that removes the same player twice is reduced: the second row cannot
+		// apply, so the least-changed five still seeds the period.
+		assert.deepEqual(
 			deriveCbaPeriodStartLineup([['x1', 'h1'], ['x2', 'h1']], new Set(['h1', 'h2', 'h3', 'h4', 'h5']), [...candidates, 'x1', 'x2']),
-			null,
+			['h1', 'h2', 'h3', 'h4', 'h5'],
 		);
+	});
+
+	test('detectCbaDeletedBreakRows reports the row deleted at each period break', () => {
+		const row = (sequenceNum, textualFormat) => ({ sequenceNum, textualFormat });
+		const rows = [
+			row(85, '第1节结束'),
+			row(87, '第2节开始'),
+			row(100, '第2节结束'),
+			row(101, '第3节开始'),
+			row(120, '第4节结束'),
+			row(122, '加时赛开始'),
+			row(140, '第2节结束'),
+		];
+		// A filterPage payload carries no sequenceNum and detects nothing.
+		assert.deepEqual(detectCbaDeletedBreakRows([{ textualFormat: '第1节结束' }, { textualFormat: '第2节开始' }]), []);
+		assert.deepEqual(detectCbaDeletedBreakRows(rows), [{ period: 1, sequence: 85, missing: 1 }]);
+	});
+
+	test('transformCbaPbp drops impossible swap rows before the exposure gate', () => {
+		const home = ['h1', 'h2', 'h3', 'h4', 'h5'];
+		const away = ['a1', 'a2', 'a3', 'a4', 'a5'];
+		const names = {
+			h1: '甲一', h2: '甲二', h3: '甲三', h4: '甲四', h5: '甲五', h6: '甲六',
+			a1: '乙一', a2: '乙二', a3: '乙三', a4: '乙四', a5: '乙五',
+		};
+		const players = [
+			...['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].map((id) => ({ playerId: id, cnAlias: names[id], side: 'home' })),
+			...away.map((id) => ({ playerId: id, cnAlias: names[id], side: 'away' })),
+		];
+		const rows = [
+			{ quarterNum: 1, minutes: 10, seconds: 0, type: 1, playerCNNames: ['甲一', '甲六'], textualFormat: '甲一和甲六跳球，甲队得到球权', homeScore: 0, visitorScore: 0 },
+			// 甲一 is already on court, so this row repeats a substitution: dropped.
+			{ quarterNum: 1, minutes: 9, seconds: 0, type: 1, playerCNNames: ['甲一', '甲二'], textualFormat: '甲队换人，甲一换下了甲二', homeScore: 0, visitorScore: 0 },
+			{ quarterNum: 1, minutes: 8, seconds: 0, type: 1, playerCNNames: ['甲六'], textualFormat: '甲六带球上篮得分', homeScore: 2, visitorScore: 0 },
+			{ quarterNum: 2, minutes: 10, seconds: 0, type: 1, playerCNNames: ['甲六', '甲一'], textualFormat: '甲队换人，甲六换下了甲一', homeScore: 2, visitorScore: 0 },
+		];
+		const context = {
+			home, away,
+			rosterByTeam: { home: [...home, 'h6'], away },
+			rosterBySide: { home: [...home, 'h6'], away },
+		};
+		const result = transformCbaPbp('CBA2024_29999', {
+			homeTeamId: '1', awayTeamId: '2', players, events: rows,
+		}, 'CBA2024', context);
+		// The impossible row is counted for the gate.
+		assert.equal(result.diagnostics.substitutionsDropped, 1);
+		assert.ok(!result.events.some((event) => event.event_type === 'SUB'
+			&& event.player_id === 'h1' && event.secondary_player_id === 'h2'));
+		// The later period still starts from the carried five; its valid row applies.
+		assert.ok(result.stints.length > 0);
+		const secondPeriod = result.stints.filter((stint) => Number(stint.period) === 2);
+		assert.deepEqual(JSON.parse(secondPeriod[0].home_lineup_hash), ['h2', 'h3', 'h4', 'h5', 'h6']);
+		assert.equal(secondPeriod[0].period, 2);
+		// The reduced Q1 row leaves the whole first period with one five.
+		assert.deepEqual(JSON.parse(result.stints[0].home_lineup_hash), home);
+	});
+
+	test('buildCbaPlayerCrosswalk matches dot variants and keeps duplicates explicit', () => {
+		const canonicalRows = [
+			{ playerId: 'c1', playerName: '马尚·布鲁克斯', teamId: 't1' },
+			{ playerId: 'c2', playerName: '赵继伟', teamId: 't1' },
+			{ playerId: 'c3', playerName: '付豪', teamId: 't1' },
+		];
+		const supplement = normalizeCbaSupplement({
+			source: 'hupu',
+			sourceCaptureSha256: 'abc',
+			periods: [{ period: 2, home: ['c1', 'c2', 'c3', 'c4', 'c5'], away: ['d1', 'd2', 'd3', 'd4', 'd5'] }],
+			players: [
+				{ providerId: 'p1', name: '马尚布鲁克斯', teamId: 't1' },
+				{ providerId: 'p2', name: '赵继伟', teamId: 't1' },
+				{ providerId: 'p3', name: '赵继伟', teamId: 't1' },
+				{ providerId: 'p4', name: '郭艾伦', teamId: 't1' },
+			],
+		}, 'CBA2024_1');
+		const crosswalk = buildCbaPlayerCrosswalk({
+			gameId: 'CBA2024_1', seasonId: '2024', homeTeamId: 't1', awayTeamId: 't2',
+			canonicalRows, supplement,
+		});
+		assert.deepEqual(crosswalk.summary, { rows: 5, verified: 1, unmatched: 2, ambiguous: 2 });
+		assert.equal(crosswalk.rows.find((row) => row.provider_player_id === 'p1').mapping_status, 'verified_exact_name');
 	});
 
 	test('resolveCbaPeriodStartLineups accepts only the assignment both box targets pin', () => {

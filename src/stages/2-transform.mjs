@@ -16,6 +16,8 @@ import { transformCBA } from '../scrapers/cba/cba_transform.mjs';
 import { getEuropeGamePrefix } from '../scrapers/europe/europe.mjs';
 import { EUROPE_LEAGUE_REGISTRY, resolveLeagueForCompetition } from '../db/europe_league_registry.mjs';
 import { createBnxtAliasResolver, resolveBnxtPbpIdentities } from '../scrapers/europe/pbp/BnxtPbpIdentityResolver.mjs';
+import { readCbaSupplement } from '../scrapers/cba/providers/CbaSupplementProvider.mjs';
+import { buildCbaPlayerCrosswalk } from '../scrapers/cba/providers/CbaPlayerCrosswalk.mjs';
 
 /**
  * @description Map helper to convert a Stats API result set (headers + rowSet) to objects.
@@ -472,6 +474,10 @@ export async function transformStage(league, year, options = {}) {
 		// CBA period-start lineups come from the box score's per-game starter flag. The PBP
 		// roster payload's `gameStart` is season-level and must not seed lineups.
 		const cbaStartingLineupsByGame = new Map();
+		// Sanitized row and break-row diagnostics gathered by the transformer per game.
+		const cbaPbpDiagnostics = { substitutionsDropped: 0, deletedBreakRowGames: 0, deletedBreakRows: 0 };
+		// Supplement provider coverage and the same-game player crosswalk summary.
+		const cbaCrosswalk = { supplements: 0, rows: 0, verified: 0, unmatched: 0, ambiguous: 0 };
 		if (league.toLowerCase().startsWith('cba')) {
 			for (const [gameId, players] of playersByGame) {
 				const game = catalogGamesById.get(String(gameId));
@@ -502,12 +508,36 @@ export async function transformStage(league, year, options = {}) {
 					if (!Number.isFinite(upTime) || !Number.isFinite(plusMinus)) continue;
 					statsByPlayer.set(playerId, { upTime, plusMinus });
 				}
-				cbaStartingLineupsByGame.set(String(gameId), {
+				const lineupContext = {
 					home, away,
 					rosterByTeam: { [homeTeamId]: rosterFor(homeTeamId), [awayTeamId]: rosterFor(awayTeamId) },
 					rosterBySide: { home: rosterFor(homeTeamId), away: rosterFor(awayTeamId) },
 					statsByPlayer,
-				});
+				};
+				// A second provider's supplement supplies the period-break fives the official
+				// feed deletes; its declared fives still pass the sub replay and box targets.
+				const supplement = await readCbaSupplement(year, gameId);
+				if (supplement) {
+					lineupContext.periodStarts = supplement.periodStarts;
+					const crosswalk = buildCbaPlayerCrosswalk({
+						gameId,
+						seasonId: String(year),
+						homeTeamId,
+						awayTeamId,
+						canonicalRows: players.map((player) => ({
+							playerId: String(player.player_id),
+							playerName: String(player.player_name || ''),
+							teamId: String(player.team_id),
+						})),
+						supplement,
+					});
+					cbaCrosswalk.supplements += 1;
+					cbaCrosswalk.rows += crosswalk.summary.rows;
+					cbaCrosswalk.verified += crosswalk.summary.verified;
+					cbaCrosswalk.unmatched += crosswalk.summary.unmatched;
+					cbaCrosswalk.ambiguous += crosswalk.summary.ambiguous;
+				}
+				cbaStartingLineupsByGame.set(String(gameId), lineupContext);
 			}
 			console.log(`🏀 Loaded ${cbaStartingLineupsByGame.size} CBA box-score starter lineups for PBP reconstruction.`);
 		}
@@ -542,6 +572,14 @@ export async function transformStage(league, year, options = {}) {
 				const result = transformCbaPbp(gameId, rawData, rawData?.competitionId === 'cba_club_cup' ? 'cba_club_cup' : `CBA${year}`, lineupContext);
 				// No trustworthy starters means no trustworthy stints.
 				if (!lineupContext) result.stints = [];
+				if (result?.diagnostics) {
+					cbaPbpDiagnostics.substitutionsDropped += Number(result.diagnostics.substitutionsDropped) || 0;
+					const deleted = Array.isArray(result.diagnostics.deletedBreakRows) ? result.diagnostics.deletedBreakRows : [];
+					if (deleted.length > 0) {
+						cbaPbpDiagnostics.deletedBreakRowGames += 1;
+						cbaPbpDiagnostics.deletedBreakRows += deleted.length;
+					}
+				}
 				return result;
 			};
 		} else if (league.toLowerCase().startsWith('europe')) {
@@ -685,6 +723,16 @@ export async function transformStage(league, year, options = {}) {
 			} catch (err) {
 				console.error(`❌ Failed to transform PBP file ${filePath}:`, err);
 				throw err;
+			}
+		}
+		if (league.toLowerCase().startsWith('cba')) {
+			if (cbaPbpDiagnostics.substitutionsDropped > 0 || cbaPbpDiagnostics.deletedBreakRows > 0) {
+				console.log(`🏀 CBA PBP sanitation: dropped ${cbaPbpDiagnostics.substitutionsDropped} impossible substitution row(s); the feed deleted ${cbaPbpDiagnostics.deletedBreakRows} period-break row(s) across ${cbaPbpDiagnostics.deletedBreakRowGames} game(s).`);
+			}
+			if (cbaCrosswalk.rows > 0) {
+				console.log(`🏀 CBA supplement crosswalk: ${cbaCrosswalk.supplements} supplement(s), ${cbaCrosswalk.rows} row(s) (${cbaCrosswalk.verified} verified, ${cbaCrosswalk.unmatched} unmatched, ${cbaCrosswalk.ambiguous} ambiguous).`);
+			} else if (cbaCrosswalk.supplements === 0) {
+				console.log('🏀 CBA supplement crosswalk: no period-break supplements found; second-provider fives are unavailable.');
 			}
 		}
 		try {
