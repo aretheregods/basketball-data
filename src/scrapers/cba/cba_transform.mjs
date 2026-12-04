@@ -248,9 +248,15 @@ export async function transformCBA(rawDir, year, options = {}) {
 				// capture may predate the parser carrying `isStarter`, so the provider payload is
 				// the fallback lineage for archived seasons.
 				const starterById = new Map();
+				// Exact played seconds: the unified raw capture keeps only the rounded
+				// `MM:SS` string, so the provider `data-count` row is the fallback
+				// lineage for archived seasons, exactly as it is for starters.
+				const upTimeById = new Map();
 				for (const row of sourceRows) {
 					if (!row || row.playerId === null || row.playerId === undefined) continue;
 					starterById.set(String(row.playerId), Number(row.gameStart) === 1);
+					const upTime = BaseNormalizer.toNullableNumber(row.upTime);
+					if (upTime !== null) upTimeById.set(String(row.playerId), upTime);
 				}
 				const teamOnlySummary = sourceRows.find((row) => row?.playerId === null || row?.playerId === undefined) || null;
 				const withTeamResidual = (field, sourceField) => {
@@ -333,6 +339,10 @@ export async function transformCBA(rawDir, year, options = {}) {
 					const pBlk = BaseNormalizer.toNullableNumber(pStats.blk);
 					const pTov = BaseNormalizer.toNullableNumber(pStats.tov);
 					const pPf = BaseNormalizer.toNullableNumber(pStats.pf);
+					// Exact provider seconds: period-start reconstruction cannot rebuild them
+					// from the rounded `min` string.
+					const pUpTime = BaseNormalizer.toNullableNumber(pStats.up_time)
+						?? upTimeById.get(String(p.playerId)) ?? null;
 
 					allPlayers.push({
 						game_id: gameId,
@@ -347,6 +357,7 @@ export async function transformCBA(rawDir, year, options = {}) {
 						start_position: (p.isStarter ?? starterById.get(String(p.playerId))) ? 'STARTER' : '',
 						comment: '',
 						min: pStats.min ? String(BaseNormalizer.parseMinutesToFloat(pStats.min)) : null,
+						up_time: pUpTime,
 						fgm: pFgm,
 						fga: pFga,
 						fg_pct: BaseNormalizer.calculateNullableRate(pFgm, pFga, 3),
@@ -392,6 +403,7 @@ export async function transformCBA(rawDir, year, options = {}) {
 						start_position: '',
 						comment: 'Points Variance Reconciliation',
 						min: null,
+						up_time: null,
 						fgm: null,
 						fga: null,
 						fg_pct: null,

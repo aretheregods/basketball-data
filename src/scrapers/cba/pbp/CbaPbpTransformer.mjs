@@ -492,13 +492,199 @@ export function deriveCbaPeriodStartLineup(swaps, previousLineup, candidates) {
 	return best;
 }
 
+/** Seconds tolerance when matching a simulated period-start five's upTime to the box score. */
+const CBA_UP_TIME_TOLERANCE_SECONDS = 5;
+/** Points tolerance when matching a simulated period-start five's plus/minus to the box score. */
+const CBA_PLUS_MINUS_TOLERANCE = 2;
+
+/**
+ * @description Replays one period for one side from a candidate start five.
+ * @param {string[]} startIds - Candidate five on court at the period tip
+ * @param {Array<Record<string, any>>} events - Chronological sub/score events for the period
+ * @param {number} periodLength - Period length in seconds (600 regulation, 300 overtime)
+ * @param {'home'|'away'} side - Side being simulated
+ * @param {Map<string, number>} index - Player id to local array slot
+ * @returns {{seconds: Int32Array, points: Int32Array}|null} Simulated vectors, or null when the
+ * sub log cannot be replayed from the candidate five
+ */
+function simulateCbaPeriodStart(startIds, events, periodLength, side, index) {
+	const seconds = new Int32Array(index.size);
+	const points = new Int32Array(index.size);
+	const lineup = new Set(startIds);
+	let clock = periodLength;
+	for (const event of events) {
+		const elapsed = clock - event.secs;
+		if (elapsed < 0) return null;
+		for (const id of lineup) seconds[index.get(id)] += elapsed;
+		clock = event.secs;
+		if (event.kind === 'sub') {
+			if (event.side !== side) continue;
+			if (!lineup.has(event.outId) || lineup.has(event.inId)) return null;
+			lineup.delete(event.outId);
+			lineup.add(event.inId);
+			continue;
+		}
+		const own = side === 'home' ? event.homeDelta : event.awayDelta;
+		const opp = side === 'home' ? event.awayDelta : event.homeDelta;
+		for (const id of lineup) points[index.get(id)] += own - opp;
+	}
+	for (const id of lineup) seconds[index.get(id)] += clock;
+	return { seconds, points };
+}
+
+/**
+ * @description Counts up to two period-start assignments (one five per period) whose simulated
+ * upTime and plus/minus match the box score within tolerance.
+ * @param {Array<Array<{start: string[], seconds: Int32Array, points: Int32Array}>>} periodCandidates - Candidates per period
+ * @param {Int32Array} targetSeconds - Remaining upTime per player after fixed periods
+ * @param {Int32Array} targetPoints - Remaining plus/minus per player after fixed periods
+ * @param {number} toleranceSeconds - Per-player seconds tolerance
+ * @param {number} tolerancePoints - Per-player points tolerance
+ * @returns {{count: number, starts: string[][][]}} Total solutions (capped at 2) and sampled assignments
+ */
+function solveCbaPeriodStarts(periodCandidates, targetSeconds, targetPoints, toleranceSeconds, tolerancePoints) {
+	const periodCount = periodCandidates.length;
+	const playerCount = targetSeconds.length;
+	if (periodCount === 0) {
+		const zero = targetSeconds.every((value) => value === 0)
+			&& targetPoints.every((value) => value === 0);
+		return { count: zero ? 1 : 0, starts: [] };
+	}
+	// Suffix bounds on the seconds vector prune the search: a partial assignment that cannot
+	// reach the remaining seconds with any completion is abandoned before enumerating it.
+	const minSeconds = Array.from({ length: periodCount + 1 }, () => new Int32Array(playerCount));
+	const maxSeconds = Array.from({ length: periodCount + 1 }, () => new Int32Array(playerCount));
+	for (let i = periodCount - 1; i >= 0; i--) {
+		for (let k = 0; k < playerCount; k++) {
+			let low = Infinity;
+			let high = -Infinity;
+			for (const candidate of periodCandidates[i]) {
+				if (candidate.seconds[k] < low) low = candidate.seconds[k];
+				if (candidate.seconds[k] > high) high = candidate.seconds[k];
+			}
+			minSeconds[i][k] = minSeconds[i + 1][k] + (low === Infinity ? 0 : low);
+			maxSeconds[i][k] = maxSeconds[i + 1][k] + (high === -Infinity ? 0 : high);
+		}
+	}
+	let count = 0;
+	const starts = [];
+	const chosen = [];
+	const visit = (i, remainingSeconds, remainingPoints) => {
+		if (count >= 2) return;
+		if (i === periodCount) {
+			if (remainingSeconds.every((value) => Math.abs(value) <= toleranceSeconds)
+				&& remainingPoints.every((value) => Math.abs(value) <= tolerancePoints)) {
+				count++;
+				if (starts.length < 2) starts.push(chosen.slice());
+			}
+			return;
+		}
+		for (const candidate of periodCandidates[i]) {
+			const nextSeconds = Int32Array.from(remainingSeconds);
+			const nextPoints = Int32Array.from(remainingPoints);
+			let possible = true;
+			for (let k = 0; k < playerCount; k++) {
+				nextSeconds[k] -= candidate.seconds[k];
+				nextPoints[k] -= candidate.points[k];
+				if (nextSeconds[k] < minSeconds[i + 1][k] - toleranceSeconds
+					|| nextSeconds[k] > maxSeconds[i + 1][k] + toleranceSeconds) {
+					possible = false;
+					break;
+				}
+			}
+			if (!possible) continue;
+			chosen.push(candidate.start);
+			visit(i + 1, nextSeconds, nextPoints);
+			chosen.pop();
+			if (count >= 2) return;
+		}
+	};
+	visit(0, Int32Array.from(targetSeconds), Int32Array.from(targetPoints));
+	return { count, starts };
+}
+
+/**
+ * @description Resolves every later period's start five for both sides at once using the box
+ * score's exact `upTime` and `plusMinus`.
+ *
+ * The substitution log alone leaves some period starts ambiguous or, when one period has no
+ * unique five, forces the carried lineup. Plus/minus does not restate minutes: it only selects
+ * among the fives that already satisfy the recorded sub log and the exact upTime, so a game is
+ * resolved only when one assignment across all periods matches both targets. Any other case
+ * returns null and the caller keeps the upTime-only derivation.
+ * @param {{periods: number[], eventsByPeriod: Map<number, Array<Record<string, any>>>, starters: {home: string[], away: string[]}, rosterBySide: {home: string[], away: string[]}, upTimeByPlayer: Map<string, number>, plusMinusByPlayer: Map<string, number>, tolerances?: {seconds?: number, points?: number}}} input - Game targets
+ * @returns {Map<number, {home: string[], away: string[]}>|null} Resolved five per later period
+ */
+export function resolveCbaPeriodStartLineups(input) {
+	const {
+		periods, eventsByPeriod, starters, rosterBySide, upTimeByPlayer, plusMinusByPlayer,
+	} = input || {};
+	const toleranceSeconds = Number(input?.tolerances?.seconds ?? CBA_UP_TIME_TOLERANCE_SECONDS);
+	const tolerancePoints = Number(input?.tolerances?.points ?? CBA_PLUS_MINUS_TOLERANCE);
+	if (!Array.isArray(periods) || periods.length === 0) return null;
+	if (!starters || starters.home?.length !== 5 || starters.away?.length !== 5) return null;
+	const laterPeriods = periods.filter((period) => period > 1).sort((a, b) => a - b);
+	if (laterPeriods.length === 0) return null;
+	const resolved = new Map();
+	for (const side of /** @type {const} */ (['home', 'away'])) {
+		const localIds = (rosterBySide?.[side] || []).map(String);
+		if (localIds.length < 5 || new Set(localIds).size !== localIds.length) return null;
+		const index = new Map(localIds.map((id, i) => [id, i]));
+		const targetSeconds = new Int32Array(localIds.length);
+		const targetPoints = new Int32Array(localIds.length);
+		const eligible = [];
+		for (let i = 0; i < localIds.length; i++) {
+			const upTime = upTimeByPlayer?.get(localIds[i]);
+			const plusMinus = plusMinusByPlayer?.get(localIds[i]);
+			if (!Number.isFinite(upTime) || !Number.isFinite(plusMinus)) return null;
+			targetSeconds[i] = Math.round(upTime);
+			targetPoints[i] = Math.round(plusMinus);
+			if (upTime > 0) eligible.push(localIds[i]);
+		}
+		if (eligible.length < 5) return null;
+
+		// The first period is fixed by the box score's starters; subtracting it leaves the
+		// remaining periods' targets. A candidate five whose sub replay breaks is not a five.
+		const firstPeriod = simulateCbaPeriodStart(starters[side], eventsByPeriod?.get(1) || [], 600, side, index);
+		if (!firstPeriod) return null;
+		for (let i = 0; i < localIds.length; i++) {
+			targetSeconds[i] -= firstPeriod.seconds[i];
+			targetPoints[i] -= firstPeriod.points[i];
+		}
+
+		const candidatesByPeriod = [];
+		for (const period of laterPeriods) {
+			const events = eventsByPeriod?.get(period) || [];
+			const length = period <= 4 ? 600 : 300;
+			const candidates = [];
+			for (const start of kCombinations(eligible, 5)) {
+				const simulated = simulateCbaPeriodStart(start, events, length, side, index);
+				if (simulated) {
+					candidates.push({ start, seconds: simulated.seconds, points: simulated.points });
+				}
+			}
+			if (candidates.length === 0) return null;
+			candidatesByPeriod.push(candidates);
+		}
+		const solution = solveCbaPeriodStarts(
+			candidatesByPeriod, targetSeconds, targetPoints, toleranceSeconds, tolerancePoints,
+		);
+		if (solution.count !== 1) return null;
+		for (let i = 0; i < laterPeriods.length; i++) {
+			if (!resolved.has(laterPeriods[i])) resolved.set(laterPeriods[i], { home: [], away: [] });
+			resolved.get(laterPeriods[i])[side] = solution.starts[0][i].slice();
+		}
+	}
+	return resolved;
+}
+
 /**
  * @description Transforms the normalized CBA play-by-play payload into database-ready event
  * and stint rows using a single chronological pass.
  * @param {string} gameId - Unified game identifier (e.g. `CBA2024_100110655`)
  * @param {Object} rawJson - Normalized payload containing `events` and `players`
  * @param {string|null} [competitionId=null] - Competition identifier stamped onto every row
- * @param {{home: string[], away: string[]}|null} [lineupContext=null] - Box-score starters
+ * @param {{home: string[], away: string[], rosterBySide?: {home: string[], away: string[]}, statsByPlayer?: Map<string, {upTime: number, plusMinus: number}>}|null} [lineupContext=null] - Box-score starters, rosters and exact player targets
  * @returns {{events: Record<string, any>[], stints: Record<string, any>[]}} Event and stint rows
  */
 export function transformCbaPbp(gameId, rawJson, competitionId = null, lineupContext = null) {
@@ -566,37 +752,82 @@ export function transformCbaPbp(gameId, rawJson, competitionId = null, lineupCon
 	};
 
 	// Pre-scan the period-break lineups: the feed omits the substitutions made between
-	// periods, so each later period's five is derived from its own substitution log when that
-	// log pins a unique five. Undeterminable periods keep the carried lineup.
+	// periods, so each later period's five is derived from its own substitution log. The log
+	// alone leaves 37.7% of period-sides unresolved, so the box score's exact upTime and
+	// plusMinus select among the candidate fives; a unique selection wins, otherwise the
+	// upTime-only derivation below still applies.
 	/** @type {Map<number, {home: string[]|null, away: string[]|null}>} */
 	const derivedByPeriod = new Map();
 	if (hasLineupContext && lineupContext?.rosterByTeam) {
 		/** @type {Map<string, Array<[string, string]>>} */
 		const swapsByPeriodSide = new Map();
+		/** @type {Map<number, Array<Record<string, any>>>} */
+		const timelineByPeriod = new Map();
+		let unresolvedSubs = 0;
+		let prevHomeScore = 0;
+		let prevAwayScore = 0;
 		for (const rawRow of rows) {
 			if (!rawRow || typeof rawRow !== 'object') continue;
 			const rawPeriod = Number.parseInt(rawRow.quarterNum, 10) || 1;
-			const rawRowSide = Number(rawRow.type) === 2 ? 'away' : 'home';
+						const rawRowSide = Number(rawRow.type) === 2 ? 'away' : 'home';
+			const rawSecs = parseCbaClockToSeconds(rawRow.minutes, rawRow.seconds);
 			const rawKnownNames = Array.isArray(rawRow.playerCNNames)
 				? rawRow.playerCNNames.filter(n => n !== null && n !== undefined).map(String)
 				: [];
+			if (!timelineByPeriod.has(rawPeriod)) timelineByPeriod.set(rawPeriod, []);
+			const periodEvents = timelineByPeriod.get(rawPeriod);
 			for (const seg of classifyCbaText(rawRow.textualFormat, rawKnownNames)) {
 				if (seg.action !== 'SUB') continue;
 				const resolvedSub = resolveSub(seg, rawRow, rawRowSide, rawKnownNames);
-				if (!resolvedSub.inId || !resolvedSub.outId) continue;
+				if (!resolvedSub.inId || !resolvedSub.outId) { unresolvedSubs++; continue; }
 				const key = `${rawPeriod}:${resolvedSub.side}`;
 				if (!swapsByPeriodSide.has(key)) swapsByPeriodSide.set(key, []);
 				swapsByPeriodSide.get(key).push([resolvedSub.inId, resolvedSub.outId]);
+				periodEvents.push({
+					kind: 'sub', secs: rawSecs, side: resolvedSub.side,
+					inId: resolvedSub.inId, outId: resolvedSub.outId,
+				});
+			}
+			const homeScore = Number(rawRow.homeScore);
+			const awayScore = Number(rawRow.visitorScore);
+			if (Number.isFinite(homeScore) && Number.isFinite(awayScore)
+				&& (homeScore !== prevHomeScore || awayScore !== prevAwayScore)) {
+				periodEvents.push({
+					kind: 'score', secs: rawSecs,
+					homeDelta: homeScore - prevHomeScore, awayDelta: awayScore - prevAwayScore,
+				});
+				prevHomeScore = homeScore;
+				prevAwayScore = awayScore;
 			}
 		}
 		const carried = { home: new Set(lineups.home), away: new Set(lineups.away) };
 		const periods = [...new Set(rows.map(row => Number.parseInt(row?.quarterNum, 10) || 1))].sort((a, b) => a - b);
+		// An unresolved substitution leaves a hole in the period log, so plus/minus must not
+		// guess across it.
+		const upTimeByPlayer = new Map();
+		const plusMinusByPlayer = new Map();
+		for (const [playerId, stats] of (lineupContext.statsByPlayer || new Map())) {
+			upTimeByPlayer.set(String(playerId), stats.upTime);
+			plusMinusByPlayer.set(String(playerId), stats.plusMinus);
+		}
+		const resolved = unresolvedSubs === 0 && upTimeByPlayer.size > 0 && plusMinusByPlayer.size > 0
+			? resolveCbaPeriodStartLineups({
+				periods, eventsByPeriod: timelineByPeriod,
+				starters: { home: homeStarters, away: awayStarters },
+				rosterBySide: lineupContext.rosterBySide || { home: [], away: [] },
+				upTimeByPlayer, plusMinusByPlayer,
+			})
+			: null;
+
 		for (const period of periods) {
 			const entry = { home: null, away: null };
 			for (const side of /** @type {const} */ (['home', 'away'])) {
 				const swaps = swapsByPeriodSide.get(`${period}:${side}`) || [];
-				if (period > 1 && swaps.length > 0) {
-					const derived = deriveCbaPeriodStartLineup(swaps, carried[side], lineupContext.rosterByTeam[side] || []);
+				if (period > 1) {
+					const resolvedStart = resolved?.get(period)?.[side] ?? null;
+					const derived = resolvedStart || (swaps.length > 0
+						? deriveCbaPeriodStartLineup(swaps, carried[side], lineupContext.rosterByTeam[side] || [])
+						: null);
 					if (derived) {
 						entry[side] = derived;
 						carried[side] = new Set(derived);

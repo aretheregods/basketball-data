@@ -14,6 +14,7 @@ import {
 	CBA_ADMIN_EVENT_TYPES,
 	transformCbaPbp,
 	deriveCbaPeriodStartLineup,
+	resolveCbaPeriodStartLineups,
 } from '../src/scrapers/cba/pbp/CbaPbpTransformer.mjs';
 import { validateSchema } from '../src/utils/schema_validator.mjs';
 import { extractStage } from '../src/stages/1-extract.mjs';
@@ -200,6 +201,36 @@ test.describe('CBA PBP Unit Tests', () => {
 			deriveCbaPeriodStartLineup([['x1', 'h1'], ['x2', 'h1']], new Set(['h1', 'h2', 'h3', 'h4', 'h5']), [...candidates, 'x1', 'x2']),
 			null,
 		);
+	});
+
+	test('resolveCbaPeriodStartLineups accepts only the assignment both box targets pin', () => {
+		const lineup = ['h1', 'h2', 'h3', 'h4', 'h5'];
+		const roster = [...lineup, ...['a1', 'a2', 'a3', 'a4', 'a5']];
+		const upTime = new Map(roster.map((id) => [id, 1200]));
+		const plusMinus = new Map(roster.map((id) => [id, 0]));
+		const input = {
+			periods: [1, 2],
+			eventsByPeriod: new Map([[1, []], [2, []]]),
+			starters: { home: lineup, away: ['a1', 'a2', 'a3', 'a4', 'a5'] },
+			rosterBySide: { home: lineup, away: ['a1', 'a2', 'a3', 'a4', 'a5'] },
+			upTimeByPlayer: upTime,
+			plusMinusByPlayer: plusMinus,
+		};
+		const resolved = resolveCbaPeriodStartLineups(input);
+		assert.deepEqual(resolved?.get(2)?.home, lineup);
+		assert.deepEqual(resolved?.get(2)?.away, ['a1', 'a2', 'a3', 'a4', 'a5']);
+
+		// Plus/minus is a constraint, not decoration: a target no simulated five reaches
+		// rejects the assignment even though upTime alone would accept it.
+		assert.equal(resolveCbaPeriodStartLineups({
+			...input,
+			plusMinusByPlayer: new Map(roster.map((id) => [id, 5])),
+		}), null);
+
+		// A missing or non-numeric target must not be guessed around.
+		const missing = new Map(upTime);
+		missing.delete('h5');
+		assert.equal(resolveCbaPeriodStartLineups({ ...input, upTimeByPlayer: missing }), null);
 	});
 
 	test('CBA period breaks re-seed from the derived five', () => {

@@ -488,9 +488,25 @@ export async function transformStage(league, year, options = {}) {
 				const rosterFor = (teamId) => players
 					.filter((player) => String(player.team_id) === teamId)
 					.map((player) => String(player.player_id));
+				// The box score's exact upTime and plusMinus are the only per-player
+				// targets that can separate candidate start fives the substitution log
+				// alone leaves ambiguous. Synthetic Team/Bench rows are not players.
+				const statsByPlayer = new Map();
+				for (const player of players) {
+					const playerId = String(player.player_id);
+					if (playerId.endsWith('_team')) continue;
+					if (player.up_time === null || player.up_time === undefined) continue;
+					if (player.plus_minus === null || player.plus_minus === undefined) continue;
+					const upTime = Number(player.up_time);
+					const plusMinus = Number(player.plus_minus);
+					if (!Number.isFinite(upTime) || !Number.isFinite(plusMinus)) continue;
+					statsByPlayer.set(playerId, { upTime, plusMinus });
+				}
 				cbaStartingLineupsByGame.set(String(gameId), {
 					home, away,
 					rosterByTeam: { [homeTeamId]: rosterFor(homeTeamId), [awayTeamId]: rosterFor(awayTeamId) },
+					rosterBySide: { home: rosterFor(homeTeamId), away: rosterFor(awayTeamId) },
+					statsByPlayer,
 				});
 			}
 			console.log(`🏀 Loaded ${cbaStartingLineupsByGame.size} CBA box-score starter lineups for PBP reconstruction.`);

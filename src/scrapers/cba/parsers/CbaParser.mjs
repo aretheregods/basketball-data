@@ -128,6 +128,9 @@ function parsePlayerRows(rows) {
 			isStarter: Number(row.gameStart) === 1,
 			statistics: {
 				min: formatUpTime(row.upTime),
+				// `min` is a rounded 1-decimal minute string (lossy by up to 3 s). Period-start
+				// reconstruction compares the exact provider seconds, so keep them too.
+				up_time: toNullableNumber(row.upTime),
 				pts: toNullableNumber(row.points),
 				fgm: toNullableNumber(row.fieldGoals),
 				fga: toNullableNumber(row.fieldGoalsAttempted),
