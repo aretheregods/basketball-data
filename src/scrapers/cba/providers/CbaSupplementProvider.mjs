@@ -23,6 +23,7 @@ export function cbaPlayerIdentityNameKey(value) {
  * @property {string} sourceCaptureSha256 - Hash of the capture the rows came from
  * @property {Array<{providerId: string, name: string, teamId: string}>} players - Provider roster rows
  * @property {Map<number, {home: string[], away: string[]}>} periodStarts - Declared fives per period
+ * @property {Array<{period: number, inId: string, outId: string}>} substitutions - Break substitutions in canonical ids
  */
 
 /**
@@ -49,7 +50,19 @@ export function normalizeCbaSupplement(payload, gameId) {
 		if (new Set(home).size !== 5 || new Set(away).size !== 5) continue;
 		periodStarts.set(period, { home, away });
 	}
-	if (periodStarts.size === 0) return null;
+	// A period-break substitution is source evidence too: the official feed deletes these
+	// rows, so a supplement may carry them instead of (or alongside) declared fives. A row
+	// with a missing id is dropped rather than repaired.
+	const substitutions = [];
+	for (const entry of Array.isArray(payload.substitutions) ? payload.substitutions : []) {
+		if (!entry || typeof entry !== 'object') continue;
+		const period = Number(entry.period);
+		const inId = entry.inId !== undefined && entry.inId !== null ? String(entry.inId) : '';
+		const outId = entry.outId !== undefined && entry.outId !== null ? String(entry.outId) : '';
+		if (!Number.isInteger(period) || period < 2 || !inId || !outId || inId === outId) continue;
+		substitutions.push({ period, inId, outId });
+	}
+	if (periodStarts.size === 0 && substitutions.length === 0) return null;
 
 	const players = [];
 	for (const entry of Array.isArray(payload.players) ? payload.players : []) {
@@ -67,6 +80,7 @@ export function normalizeCbaSupplement(payload, gameId) {
 		sourceCaptureSha256: String(payload.sourceCaptureSha256 ?? ''),
 		players,
 		periodStarts,
+		substitutions,
 	};
 }
 

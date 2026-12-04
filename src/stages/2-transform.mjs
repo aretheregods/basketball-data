@@ -519,6 +519,15 @@ export async function transformStage(league, year, options = {}) {
 				const supplement = await readCbaSupplement(year, gameId);
 				if (supplement) {
 					lineupContext.periodStarts = supplement.periodStarts;
+					// Break substitutions arrive in canonical ids, so the transformer can
+					// apply them without a second name resolution.
+					const substitutionsByPeriod = new Map();
+					for (const sub of supplement.substitutions) {
+						const list = substitutionsByPeriod.get(sub.period) || [];
+						list.push([sub.inId, sub.outId]);
+						substitutionsByPeriod.set(sub.period, list);
+					}
+					lineupContext.periodSubstitutions = substitutionsByPeriod;
 					const crosswalk = buildCbaPlayerCrosswalk({
 						gameId,
 						seasonId: String(year),

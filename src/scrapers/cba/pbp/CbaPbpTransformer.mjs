@@ -833,6 +833,15 @@ export function transformCbaPbp(gameId, rawJson, competitionId = null, lineupCon
 		let unresolvedSubs = 0;
 		let prevHomeScore = 0;
 		let prevAwayScore = 0;
+		// A supplement's break substitutions are the rows the official feed deletes. They
+		// are applied at the period's opening clock and still pass the same replay and the
+		// box score's exact targets before they seed anything.
+		const suppliedByPeriod = lineupContext?.periodSubstitutions instanceof Map
+			? lineupContext.periodSubstitutions : null;
+		const sideByPlayerId = new Map();
+		for (const side of /** @type {const} */ (['home', 'away'])) {
+			for (const id of lineupContext.rosterBySide?.[side] || []) sideByPlayerId.set(String(id), side);
+		}
 		for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
 			const rawRow = rows[rowIndex];
 			if (!rawRow || typeof rawRow !== 'object') continue;
@@ -842,7 +851,23 @@ export function transformCbaPbp(gameId, rawJson, competitionId = null, lineupCon
 			const rawKnownNames = Array.isArray(rawRow.playerCNNames)
 				? rawRow.playerCNNames.filter(n => n !== null && n !== undefined).map(String)
 				: [];
-			if (!timelineByPeriod.has(rawPeriod)) timelineByPeriod.set(rawPeriod, []);
+			if (!timelineByPeriod.has(rawPeriod)) {
+				timelineByPeriod.set(rawPeriod, []);
+				const openSecs = rawPeriod <= 4 ? 600 : 300;
+				for (const [inId, outId] of suppliedByPeriod?.get(rawPeriod) || []) {
+					const side = sideByPlayerId.get(String(inId)) || sideByPlayerId.get(String(outId));
+					if (!side) continue;
+					const key = `${rawPeriod}:${side}`;
+					if (!swapsByPeriodSide.has(key)) swapsByPeriodSide.set(key, []);
+					if (!swapsByPeriodSide.get(key).some(([a, b]) => a === String(inId) && b === String(outId))) {
+						swapsByPeriodSide.get(key).unshift([String(inId), String(outId)]);
+					}
+					timelineByPeriod.get(rawPeriod).push({
+						kind: 'sub', secs: openSecs, side,
+						inId: String(inId), outId: String(outId), rowIndex: -1, segIndex: -1,
+					});
+				}
+			}
 			const periodEvents = timelineByPeriod.get(rawPeriod);
 			const rowSegments = classifyCbaText(rawRow.textualFormat, rawKnownNames);
 			for (let segIndex = 0; segIndex < rowSegments.length; segIndex++) {

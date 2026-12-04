@@ -411,3 +411,26 @@ test.describe('CBA PBP Unit Tests', () => {
 		assert.equal(calculateGameSecondsRemaining(7, 120), 120);
 	});
 });
+
+test('Tencent live text identifies games by the official schedule id', async () => {
+	const { tencentMatchId, extractTencentBreakSubstitutions } = await import(
+		'../src/scrapers/cba/providers/TencentCbaTextProvider.mjs'
+	);
+	assert.equal(tencentMatchId('100110655'), '100008:100110655');
+
+	const events = [
+		{ quarter: '1', quarterTime: '10:00', content: '第1节开始' },
+		{ quarter: '1', quarterTime: '10:00', content: '上海久事队换人，刘礼嘉上场，换下张镇麟' },
+		{ quarter: '1', quarterTime: '09:41', content: '约翰逊带球上篮不中' },
+		{ quarter: '1', quarterTime: '09:09', content: '深圳马可波罗队换人，贺希宁换下了卢鹏羽' },
+		{ quarter: '2', quarterTime: '10:00', content: '第2节开始' },
+		{ quarter: '2', quarterTime: '10:00', content: '深圳马可波罗队换人，吴铠博上场，换下冯熙瑞' },
+		{ quarter: '2', quarterTime: '09:09', content: '深圳马可波罗队换人，容子峰换下了约翰逊' },
+		{ quarter: '5', quarterTime: '05:00', content: '上海久事队换人，闫鹏飞换下王哲林' },
+	];
+	const rows = extractTencentBreakSubstitutions(events);
+	assert.deepEqual(rows, [
+		{ period: 2, inName: '吴铠博', outName: '冯熙瑞', clock: '10:00' },
+		{ period: 5, inName: '闫鹏飞', outName: '王哲林', clock: '05:00' },
+	]);
+});
