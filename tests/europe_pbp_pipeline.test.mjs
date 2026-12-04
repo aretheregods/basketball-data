@@ -55,6 +55,13 @@ import {
 	transformBnxtPbp
 } from '../src/scrapers/europe/pbp/BnxtPbpTransformer.mjs';
 import {
+	bnxtLeagueClock,
+	bnxtLeagueStartingLineups,
+	fetchBnxtLeaguePbp,
+	mapBnxtLeagueAction,
+	mapBnxtLeagueActions
+} from '../src/scrapers/europe/harvesters/BnxtLeaguePbp.mjs';
+import {
 	parseKorisliigaClock,
 	normalizeKorisliigaAction,
 	extractKorisliigaWidgetStarterContext,
@@ -378,6 +385,126 @@ test('BNXT League PBP Harvester & Transformer Unit Tests', async (t) => {
 		assert.deepEqual(result, { events: [], stints: [] });
 	});
 
+	await t.test('bnxtLeagueClock converts the league elapsed clock to remaining period time', () => {
+		assert.equal(bnxtLeagueClock(1, 0, 15), '09:45');
+		assert.equal(bnxtLeagueClock(1, 10, 0), '00:00');
+		assert.equal(bnxtLeagueClock(4, 9, 30), '00:30');
+		assert.equal(bnxtLeagueClock(5, 0, 0), '05:00');
+		assert.equal(bnxtLeagueClock(5, 4, 30), '00:30');
+	});
+
+	await t.test('mapBnxtLeagueAction maps the league event code stream', () => {
+		assert.deepEqual(mapBnxtLeagueAction(1000, 3), { actionType: '3pt', success: true, subType: 'jumpshot' });
+		assert.deepEqual(mapBnxtLeagueAction(1001, 1), { actionType: '2pt', success: false, subType: 'paint' });
+		assert.deepEqual(mapBnxtLeagueAction(1002, 0), { actionType: 'rebound', success: false, subType: 'defensive' });
+		assert.deepEqual(mapBnxtLeagueAction(1003, 0), { actionType: 'rebound', success: false, subType: 'offensive' });
+		assert.equal(mapBnxtLeagueAction(1005, 20).actionType, 'turnover');
+		assert.equal(mapBnxtLeagueAction(1007, 31).actionType, 'foul');
+		assert.equal(mapBnxtLeagueAction(1006, 0).actionType, 'foulon');
+		assert.equal(mapBnxtLeagueAction(1011, 0), null);
+	});
+
+	await t.test('fetchBnxtLeaguePbp reads the league schedule, box score, and event feed', async () => {
+		const requests = [];
+		const fetchImpl = async (url) => {
+			requests.push(String(url));
+			if (String(url).includes('/schedule/find/9001')) {
+				return { ok: true, json: async () => ({ data: { competition: { id: 25 }, competitors: [] } }) };
+			}
+			if (String(url).includes('/boxscore/game/25/9001')) {
+				return { ok: true, json: async () => ({ data: [] }) };
+			}
+			if (String(url).includes('/film/game/25/9001')) {
+				return { ok: true, json: async () => ({ data: [] }) };
+			}
+			return { ok: false, status: 404 };
+		};
+		const payload = await fetchBnxtLeaguePbp('9001', fetchImpl);
+		assert.equal(payload.schedule.competition.id, 25);
+		assert.deepEqual(payload.boxscore, []);
+		assert.deepEqual(payload.events, []);
+		assert.ok(requests.every((url) => url.includes('lang=en')));
+		await assert.rejects(fetchBnxtLeaguePbp('9002', async () => ({ ok: false, status: 403 })), /HTTP 403/);
+	});
+
+	await t.test('BNXT league feed anchors periods and swaps the lineup on a substitution', () => {
+		const team = (isHome) => ({
+			is_home: isHome,
+			team: { name: isHome ? 'Home' : 'Away' },
+			players: Array.from({ length: isHome ? 6 : 5 }, (_, index) => ({
+				starter: index < 5,
+				player: { first_name: isHome ? 'Home' : 'Away', last_name: `Player${index + 1}` },
+			})),
+		});
+		const data = {
+			schedule: {
+				competitors: [
+					{ side: 1, finalScore: 4, period_scores: [{ period_id: 1, score: 4 }] },
+					{ side: 2, finalScore: 2, period_scores: [{ period_id: 1, score: 2 }] },
+				],
+			},
+			boxscore: [team(true), team(false)],
+			events: [
+				{
+					period: 1, minute: 0, second: 20, event_code: 1011, event_subcode: 0,
+					is_home: true, current_home_score: 0, current_away_score: 0,
+					player: { first_name: 'Home', last_name: 'Player6' },
+					player2: { first_name: 'Home', last_name: 'Player1' },
+				},
+				{
+					period: 1, minute: 0, second: 30, event_code: 1000, event_subcode: 1,
+					is_home: true, current_home_score: 2, current_away_score: 0,
+					player: { first_name: 'Home', last_name: 'Player6' }, x: 10, y: 20,
+				},
+				{
+					period: 1, minute: 1, second: 0, event_code: 1000, event_subcode: 1,
+					is_home: false, current_home_score: 2, current_away_score: 2,
+					player: { first_name: 'Away', last_name: 'Player1' },
+				},
+				{
+					period: 1, minute: 2, second: 0, event_code: 1000, event_subcode: 1,
+					is_home: true, current_home_score: 4, current_away_score: 2,
+					player: { first_name: 'Home', last_name: 'Player6' },
+				},
+				{
+					// Older feeds zero the running score on the period-end row.
+					period: 1, minute: 10, second: 0, event_code: 1101, event_subcode: 0,
+					is_home: false, current_home_score: 0, current_away_score: 0,
+				},
+			],
+		};
+		const canonicalTeams = { homeTeamId: 'home-team', awayTeamId: 'away-team' };
+		const aliases = new Map();
+		for (const side of ['Home', 'Away']) {
+			for (let index = 1; index <= 6; index++) aliases.set(`${side} Player${index}`.toLowerCase(), `${side.toLowerCase()}-${index}`);
+		}
+		const resolvePlayer = (teamId, alias) => aliases.get(String(alias).toLowerCase()) || null;
+
+		assert.deepEqual(bnxtLeagueStartingLineups({ data }), {
+			home: ['Home Player1', 'Home Player2', 'Home Player3', 'Home Player4', 'Home Player5'],
+			away: ['Away Player1', 'Away Player2', 'Away Player3', 'Away Player4', 'Away Player5'],
+		});
+		const actions = mapBnxtLeagueActions({ data }, canonicalTeams);
+		assert.equal(actions[0].actionType, 'period');
+		assert.equal(actions[0].gameTime, '10:00');
+		assert.equal(actions[0].s1, 0);
+		assert.equal(actions.filter((action) => action.actionType === 'substitution').length, 2);
+
+		const result = transformBnxtPbp('N2027_league', {
+			seasonYear: '2027', competitionId: 'BNXT2027', source: 'bnxt_league', data,
+		}, canonicalTeams, resolvePlayer);
+		const fivePlayer = result.stints.filter((stint) => JSON.parse(stint.home_lineup_hash).length === 5 && JSON.parse(stint.away_lineup_hash).length === 5);
+		assert.equal(fivePlayer.reduce((total, stint) => total + stint.duration_seconds, 0), 600);
+		assert.equal(result.events.at(-1).home_score, 4);
+		assert.equal(result.events.at(-1).away_score, 2);
+		assert.equal(result.stints[0].start_clock, '10:00');
+		const afterSubstitution = fivePlayer.find((stint) => JSON.parse(stint.home_lineup_hash).includes('home-6'));
+		assert.ok(afterSubstitution, 'the substituting player must enter the lineup');
+		assert.ok(!JSON.parse(afterSubstitution.home_lineup_hash).includes('home-1'));
+		assert.equal(afterSubstitution.home_pts, 4);
+		assert.equal(afterSubstitution.away_pts, 2);
+	});
+
 	await t.test('BNXT FIBA feed prefers display clock and anchors stint sides to the canonical game teams', () => {
 		const canonicalTeams = { homeTeamId: 'home-team', awayTeamId: 'away-team' };
 		const roster = (first, prefix) => Object.fromEntries(Array.from({ length: 5 }, (_, index) => [String(index + 1), {
@@ -417,6 +544,31 @@ test('BNXT League PBP Harvester & Transformer Unit Tests', async (t) => {
 		const secondPeriod = result.stints.find((stint) => stint.period === 2);
 		assert.deepEqual(JSON.parse(secondPeriod.home_lineup_hash).sort(), ['h2', 'h3', 'h4', 'h5', 'h6']);
 		assert.deepEqual(JSON.parse(secondPeriod.away_lineup_hash).sort(), ['a1', 'a2', 'a3', 'a4', 'a5']);
+	});
+
+	await t.test('BNXT FIBA starters resolve to canonical ids so substitutions change the lineup', () => {
+		const roster = (prefix) => Object.fromEntries(Array.from({ length: 6 }, (_, index) => [String(index + 1), {
+			name: `H. ${prefix}${index + 1}`, starter: index < 5 ? 1 : 0,
+		}]));
+		const aliases = new Map();
+		for (const side of ['Home', 'Away']) {
+			const teamId = side.toLowerCase();
+			for (let index = 1; index <= 6; index++) aliases.set(`${teamId}|h. player${index}`, `${teamId}-${index}`);
+		}
+		const resolvePlayer = (teamId, alias) => aliases.get(`${teamId}|${String(alias).toLowerCase()}`) || null;
+		const result = transformBnxtPbp('N2027_starter_ids', {
+			seasonYear: '2027', competitionId: 'BNXT2027', source: 'fiba_livestats',
+			data: { tm: { '1': { pl: roster('Player') }, '2': { pl: roster('Player') } }, pbp: [
+				{ gt: '10:00', period: 1, tno: 1, player: '', actionType: 'period', subType: 'start', actionNumber: 1 },
+				{ gt: '09:00', period: 1, tno: 1, player: 'H. Player1', actionType: '2pt', success: 1, s1: '2', s2: '0', actionNumber: 2 },
+				{ gt: '05:00', period: 1, tno: 1, player: 'H. Player1', actionType: 'substitution', subType: 'OUT', actionNumber: 3 },
+				{ gt: '05:00', period: 1, tno: 1, player: 'H. Player6', actionType: 'substitution', subType: 'IN', actionNumber: 4 },
+				{ gt: '00:00', period: 1, tno: 0, player: '', actionType: 'period', subType: 'end', actionNumber: 5 },
+				{ gt: '10:00', period: 2, tno: 0, player: '', actionType: 'period', subType: 'start', actionNumber: 6 },
+			] } }, { homeTeamId: 'home', awayTeamId: 'away' }, resolvePlayer);
+		const secondPeriod = result.stints.find((stint) => stint.period === 2);
+		assert.deepEqual(JSON.parse(secondPeriod.home_lineup_hash).sort(), ['home-2', 'home-3', 'home-4', 'home-5', 'home-6']);
+		assert.deepEqual(JSON.parse(secondPeriod.away_lineup_hash).sort(), ['away-1', 'away-2', 'away-3', 'away-4', 'away-5']);
 	});
 
 	await t.test('BNXT FIBA actor casing variants preserve one player identity across substitutions', () => {

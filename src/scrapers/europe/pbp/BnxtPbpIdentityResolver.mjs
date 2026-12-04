@@ -17,6 +17,7 @@ function nameSegments(name) {
 function buildRosterIndex(roster) {
 	const exact = new Map();
 	const initialSurname = new Map();
+	const surnameIndex = new Map();
 	for (const player of roster || []) {
 		const id = String(player.player_id ?? player.id ?? '');
 		const name = String(player.player_name ?? player.name ?? '').trim();
@@ -38,8 +39,19 @@ function buildRosterIndex(roster) {
 		for (const key of keys) {
 			if (key) initialSurname.set(key, [...(initialSurname.get(key) || []), id]);
 		}
+		// A provider can abbreviate a middle name to its initial (`L. Darthard`
+		// for `Calvashawn Letre Darthard`), so the first-name initial can
+		// disagree. The full surname and each surname component are indexed
+		// separately; a key shared by two players stays ambiguous.
+		if (surname.length > 0) {
+			const surnameKeys = new Set([surname.map(normalize).join('')]);
+			for (const segment of surname) surnameKeys.add(normalize(segment));
+			for (const key of surnameKeys) {
+				if (key) surnameIndex.set(key, [...(surnameIndex.get(key) || []), id]);
+			}
+		}
 	}
-	return { exact, initialSurname };
+	return { exact, initialSurname, surname: surnameIndex };
 }
 
 /**
@@ -86,6 +98,17 @@ function resolveAlias(alias, index) {
 		if (candidates.length === 1) return { id: candidates[0], status: 'initial_surname' };
 		if (candidates.length > 1) sawAmbiguous = true;
 	}
+	// The first-name initial can belong to a middle name the box roster keeps
+	// in full, so a unique surname (whole or component) is the next strongest
+	// match. Ambiguity is still refused rather than guessed.
+	const surnameKeys = new Set([surname.map(normalize).join('')]);
+	for (const segment of surname) surnameKeys.add(normalize(segment));
+	for (const key of surnameKeys) {
+		if (!key) continue;
+		const candidates = [...new Set(index.surname.get(key) || [])];
+		if (candidates.length === 1) return { id: candidates[0], status: 'surname' };
+		if (candidates.length > 1) sawAmbiguous = true;
+	}
 	return { id: null, status: sawAmbiguous ? 'ambiguous' : 'unmatched' };
 }
 
@@ -104,11 +127,12 @@ export function resolveBnxtPbpIdentities(gameId, events, stints, roster, teams) 
 	for (const teamId of [String(teams.homeTeamId), String(teams.awayTeamId)]) {
 		teamIndexes.set(teamId, buildRosterIndex(roster.filter((player) => String(player.team_id ?? player.teamId) === teamId)));
 	}
-	const summary = { exact: 0, initialSurname: 0, ambiguous: 0, unmatched: 0, quarantinedLineupSides: 0 };
+	const summary = { exact: 0, initialSurname: 0, surname: 0, ambiguous: 0, unmatched: 0, quarantinedLineupSides: 0 };
 	const resolveForTeam = (teamId, alias) => {
 		const result = teamIndexes.get(String(teamId)) ? resolveAlias(alias, teamIndexes.get(String(teamId))) : { id: null, status: 'unmatched' };
 		if (result.status === 'exact') summary.exact++;
 		else if (result.status === 'initial_surname') summary.initialSurname++;
+		else if (result.status === 'surname') summary.surname++;
 		else if (result.status === 'ambiguous') summary.ambiguous++;
 		else summary.unmatched++;
 		return result.id;

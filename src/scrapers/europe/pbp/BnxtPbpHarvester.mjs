@@ -3,6 +3,7 @@ import path from 'node:path';
 import { HTTPClient } from '#utils';
 import { BnxtHarvester } from '../harvesters/BnxtHarvester.mjs';
 import { fetchBnxtFibaLiveStats } from '../harvesters/BnxtFibaLiveStats.mjs';
+import { fetchBnxtLeaguePbp } from '../harvesters/BnxtLeaguePbp.mjs';
 
 /**
  * @description Harvester for BNXT League (Belgium & Netherlands) Play-by-Play data.
@@ -146,7 +147,7 @@ export class BnxtPbpHarvester extends HTTPClient {
 			const cached = await fs.readFile(cachePath, 'utf-8');
 			const parsed = JSON.parse(cached);
 			if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
-				const actions = parsed.actions || parsed.events || parsed.data?.pbp || parsed.pbp;
+				const actions = parsed.actions || parsed.events || parsed.data?.pbp || parsed.data?.events || parsed.pbp;
 				if (Array.isArray(actions) && actions.length > 0) {
 					return parsed;
 				}
@@ -192,7 +193,27 @@ export class BnxtPbpHarvester extends HTTPClient {
 				console.warn(`⚠️ [BnxtPbpHarvester] No Genius match ID is available for BNXT Game ${gameId}; FIBA LiveStats cannot be queried.`);
 			}
 
-			// Tier 2: Construct period-by-period scoring stream from schedule/find competitor period_scores
+			// Tier 2: The league's own Sportpress feed. It is available even when
+			// Genius returns an authorization error for the fixture, and it publishes
+			// the declared starters that the lineup state machine needs.
+			if (!payload) {
+				try {
+					const leaguePayload = await fetchBnxtLeaguePbp(gameCode);
+					if (leaguePayload?.events?.length > 0) {
+						payload = {
+							gameId: String(gameId),
+							competitionId,
+							seasonYear: year,
+							source: 'bnxt_league',
+							data: leaguePayload
+						};
+					}
+				} catch (err) {
+					console.warn(`⚠️ [BnxtPbpHarvester] League feed fetch failed for BNXT Game ${gameId}: ${err.message}`);
+				}
+			}
+
+			// Tier 3: Construct period-by-period scoring stream from schedule/find competitor period_scores
 			if (!payload) {
 				try {
 					const schedRes = await fetch(`https://bnxt.sportpress.info/api/v1/schedule/find/${gameCode}?lang=en`, { headers });
@@ -329,7 +350,7 @@ export class BnxtPbpHarvester extends HTTPClient {
 		}
 
 		// Save payload to disk cache (only if it has actions, so empty skeletons aren't permanently cached)
-		if (payload.actions?.length > 0 || payload.data?.pbp?.length > 0) {
+		if (payload.actions?.length > 0 || payload.data?.pbp?.length > 0 || payload.data?.events?.length > 0) {
 			try {
 				await fs.mkdir(path.dirname(cachePath), { recursive: true });
 				await fs.writeFile(cachePath, JSON.stringify(payload, null, 2), 'utf8');

@@ -2,16 +2,14 @@
 
 /**
  * @file capture_bnxt_fiba_pbp.mjs
- * @description Captures BNXT League Genius Sports LiveStats play-by-play for the
- * fixtures whose public portal entry publishes a Genius match id.
+ * @description Captures BNXT League event-level play-by-play from the league's
+ * own Sportpress API (the backend of bnxtleague.com).
  *
- * The BNXT feed's own play-by-play tier falls back to quarterly scoring totals,
- * which carry no substitutions and therefore no five-player stints. The public
- * portal lists every fixture of a season with its `genius_id`, so those fixtures
- * can be captured from the LiveStats archive instead of the summary fallback.
- *
- * Uncapturable fixtures are reported, never synthesized: a fixture without a
- * Genius match id keeps whatever summary payload the archive already holds.
+ * The official league site publishes the season fixture list and the event feed
+ * for each finished game, so no third-party portal is consulted. Unplayed
+ * fixtures are excluded by status, and uncapturable fixtures are reported, never
+ * synthesized: a fixture without events keeps whatever payload the archive
+ * already holds.
  *
  * Usage:
  *   node scripts/capture_bnxt_fiba_pbp.mjs --season=2026,2027 [--pause=250] [--limit=N] [--dry-run]
@@ -19,8 +17,8 @@
 
 import fs from 'fs/promises';
 import path from 'path';
-import { fetchBnxtPortalSchedule } from '../src/scrapers/europe/harvesters/BnxtPortalSchedule.mjs';
-import { fetchBnxtFibaLiveStats } from '../src/scrapers/europe/harvesters/BnxtFibaLiveStats.mjs';
+import { fetchBnxtLeagueSchedule } from '../src/scrapers/europe/harvesters/BnxtLeaguePbp.mjs';
+import { fetchBnxtLeaguePbp } from '../src/scrapers/europe/harvesters/BnxtLeaguePbp.mjs';
 
 const WAIT_MS = [2000, 5000, 10000];
 
@@ -66,13 +64,14 @@ async function readJson(filePath) {
  * @returns {boolean} True when the payload is a non-empty LiveStats capture.
  */
 function holdsEventPlayByPlay(payload) {
-	return Boolean(
-		payload
-		&& payload.source === 'fiba_livestats'
-		&& payload.data
-		&& Array.isArray(payload.data.pbp)
-		&& payload.data.pbp.length > 0
-	);
+	if (!payload || !payload.data) return false;
+	if (payload.source === 'fiba_livestats') {
+		return Array.isArray(payload.data.pbp) && payload.data.pbp.length > 0;
+	}
+	if (payload.source === 'bnxt_league') {
+		return Array.isArray(payload.data.events) && payload.data.events.length > 0;
+	}
+	return false;
 }
 
 /**
@@ -87,12 +86,10 @@ function holdsEventPlayByPlay(payload) {
 async function captureSeason(season, { pauseMs, limit, dryRun }) {
 	const archiveDir = path.resolve('data/raw/europe/pbp/bnxt', season);
 	await fs.mkdir(archiveDir, { recursive: true });
-	const games = await fetchBnxtPortalSchedule(season);
-	const playable = games.filter(
-		(game) => game.genius_id && game.home_score !== null && game.away_score !== null
-	);
+	const games = await fetchBnxtLeagueSchedule(season);
+	const playable = games.filter((game) => game.status === 'finished');
 	console.log(
-		`[capture] BNXT ${season}: ${games.length} portal fixtures, ${playable.length} finished with a Genius match id`
+		`[capture] BNXT ${season}: ${games.length} league fixtures, ${playable.length} finished`
 	);
 	const summary = {
 		fixtures: games.length,
@@ -112,30 +109,40 @@ async function captureSeason(season, { pauseMs, limit, dryRun }) {
 		}
 		if (fetched >= limit) continue;
 		if (dryRun) {
-			console.log(`[capture] would fetch ${gameId} (genius ${game.genius_id})`);
+			console.log(`[capture] would fetch ${gameId}`);
 			fetched++;
 			continue;
 		}
 		let payload = null;
+		let lastError = null;
+		let publishedNoEvents = false;
 		for (let attempt = 0; attempt <= WAIT_MS.length && !payload; attempt++) {
 			try {
-				payload = await fetchBnxtFibaLiveStats(game.genius_id);
-			} catch (error) {
-				if (attempt < WAIT_MS.length) {
-					console.warn(`[capture] retrying ${gameId} after ${error.message}`);
-					await sleep(WAIT_MS[attempt]);
-				} else {
-					summary.failed.push(`${gameId}: ${error.message}`);
+				const leaguePayload = await fetchBnxtLeaguePbp(game.external_id);
+				if (leaguePayload.events.length > 0) payload = leaguePayload;
+				else {
+					// An empty feed is the provider's answer, not a transient failure:
+					// a forfeited or unplayed game never had events. Retrying cannot
+					// change it, so the fixture is reported once and left alone.
+					publishedNoEvents = true;
+					lastError = new Error('the league feed published no events for this game');
+					break;
 				}
+			} catch (error) {
+				lastError = error;
+				if (attempt < WAIT_MS.length) await sleep(WAIT_MS[attempt]);
 			}
 		}
-		if (!payload) continue;
+		if (!payload) {
+			summary.failed.push(`${gameId}: ${lastError.message}${publishedNoEvents ? ' (no event-level record)' : ''}`);
+			continue;
+		}
 		const record = {
 			gameId,
 			competitionId: `BNXT${season}`,
 			seasonYear: String(season),
-			source: 'fiba_livestats',
-			geniusId: String(game.genius_id),
+			source: 'bnxt_league',
+			geniusId: game.genius_id ? String(game.genius_id) : null,
 			data: payload,
 		};
 		await fs.writeFile(filePath, JSON.stringify(record));

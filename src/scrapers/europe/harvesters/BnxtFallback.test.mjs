@@ -7,25 +7,81 @@ import { fetchBnxtFibaLiveStats, mapBnxtFibaBoxScore } from './BnxtFibaLiveStats
 import { BnxtScraper } from '../BnxtScraper.mjs';
 import { BnxtPbpHarvester } from '../pbp/BnxtPbpHarvester.mjs';
 import { BnxtHarvester } from './BnxtHarvester.mjs';
-import { parseBnxtPortalSchedule, getBnxtSeasonEndYear, mapBnxtPortalGame } from './BnxtPortalSchedule.mjs';
+import { fetchBnxtLeagueSchedule, mapBnxtLeagueScheduleGame } from './BnxtLeaguePbp.mjs';
 import { mapBnxtSportpressGame } from './BnxtSchedule.mjs';
 import { EuropeScraper } from '../europe.mjs';
 
-test('BNXT Portal schedule parser filters the requested cross-calendar season', () => {
-	const games = [
-		{ date: '2026-09-26', home_team: 'Landstede Hammers', away_team: 'Windrose Giants Antwerp', external_id: 11753, genius_id: 2877801 },
-		{ date: '2027-05-08', home_team: 'Heroes Den Bosch', away_team: 'Brussels Basketball', external_id: 11741, genius_id: null },
-		{ date: '2027-09-25', home_team: 'Home Team', away_team: 'Away Team', external_id: 11800, genius_id: null }
-	];
-	const html = `<div x-data="matchFilters(${JSON.stringify(games).replaceAll('"', '&quot;')})">`;
-	assert.equal(parseBnxtPortalSchedule(html).length, 3);
-	assert.equal(getBnxtSeasonEndYear('2026-09-26'), 2027);
-	assert.equal(getBnxtSeasonEndYear('2027-05-08'), 2027);
-	assert.equal(getBnxtSeasonEndYear('2027-09-25'), 2028);
-	assert.deepEqual(mapBnxtPortalGame(games[0], '2027'), {
-		slug: 'landstede-hammers-vs-windrose-giants-antwerp-N2027_11753',
-		gameId: '11753',
-		geniusMatchId: '2877801'
+/**
+ * @description Builds a minimal successful fetch response.
+ * @param {Object} payload - JSON body.
+ * @returns {{ok: boolean, status: number, json: () => Promise<Object>}} Response stub.
+ */
+function ok(payload) {
+	return { ok: true, status: 200, json: async () => payload };
+}
+
+test('BNXT League schedule reads every published phase and deduplicates fixtures', async () => {
+	const requests = [];
+	const fetchImpl = async (url) => {
+		const requested = String(url);
+		requests.push(requested);
+		if (requested.includes('/phase/season/2027')) {
+			return ok({ data: [{ competition: { id: 25 }, phases: [{ id: 183 }] }] });
+		}
+		if (requested.includes('/schedule/club/2027')) {
+			return ok({ data: [
+				{
+					id: 11393, game_time: '2026-11-21 20:30:00', status: 'finished',
+					competition: { id: 25 }, phase: { id: 183 },
+					competitors: [
+						{ side: 1, finalScore: 73, competition_team: { id: 28, name: 'CityX Mons' }, period_scores: [{ period_id: 1, score: 20 }] },
+						{ side: 2, finalScore: 82, competition_team: { id: 8, name: 'AB InBev Leuven Bears' }, period_scores: [{ period_id: 1, score: 18 }] },
+					],
+				},
+				{
+					id: 11397, game_time: '2026-12-04 20:00:00', status: 'ready',
+					competition: { id: 25 }, phase: { id: 183 },
+					competitors: [
+						{ side: 1, finalScore: 0, competition_team: { id: 7, name: 'House of Talents Spurs Kortrijk' } },
+						{ side: 2, finalScore: 0, competition_team: { id: 2, name: 'Val-Dieu Spirou Basket' } },
+					],
+				},
+			] });
+		}
+		throw new Error(`Unexpected URL ${requested}`);
+	};
+
+	const fixtures = await fetchBnxtLeagueSchedule('2027', fetchImpl);
+	assert.equal(fixtures.length, 2);
+	assert.ok(requests.some((url) => url.includes('/phase/season/2027')));
+	assert.ok(requests.some((url) => url.includes('phase_id=183')));
+	assert.deepEqual(mapBnxtLeagueScheduleGame({
+		id: 11393, game_time: '2026-11-21 20:30:00', status: 'finished',
+		competition: { id: 25 }, phase: { id: 183 },
+		competitors: [
+			{ side: 1, finalScore: 73, competition_team: { id: 28, name: 'CityX Mons' }, period_scores: [{ period_id: 1, score: 20 }] },
+			{ side: 2, finalScore: 82, competition_team: { id: 8, name: 'AB InBev Leuven Bears' }, period_scores: [{ period_id: 1, score: 18 }] },
+		],
+	}, '2027'), {
+		date: '2026-11-21',
+		time: '20:30',
+		home_team: 'CityX Mons',
+		away_team: 'AB InBev Leuven Bears',
+		home_team_id: 28,
+		away_team_id: 8,
+		external_id: '11393',
+		genius_id: null,
+		status: 'finished',
+		home_score: 73,
+		away_score: 82,
+		competition_id: 25,
+		phase_id: 183,
+		season_end_year: '2027',
+		game_time: '2026-11-21 20:30:00',
+		competitors: [
+			{ side: 1, finalScore: 73, competition_team: { id: 28, name: 'CityX Mons' }, period_scores: [{ period_id: 1, score: 20 }] },
+			{ side: 2, finalScore: 82, competition_team: { id: 8, name: 'AB InBev Leuven Bears' }, period_scores: [{ period_id: 1, score: 18 }] },
+		],
 	});
 });
 
@@ -49,32 +105,48 @@ test('Sportpress schedule mapping preserves finished status and official score o
 	assert.equal(fixture.localDate, '2026-04-28');
 });
 
-test('BnxtHarvester falls back to BNXT Portal when Sportpress rejects the season request', async () => {
+test('BnxtHarvester reads the league site schedule without a third-party portal', async () => {
 	const originalNodeEnv = process.env.NODE_ENV;
 	const originalFetch = globalThis.fetch;
 	const metadata = new Map();
-	const games = [
-		{ date: '2026-09-26', time: '20:30', home_team: 'Landstede Hammers', away_team: 'Windrose Giants Antwerp', external_id: 11753, genius_id: 2877801, home_score: 80, away_score: 75 },
-		{ date: '2027-05-08', time: '20:30', home_team: 'Heroes Den Bosch', away_team: 'Brussels Basketball', external_id: 11741, genius_id: null }
-	];
-	const html = `<div x-data="matchFilters(${JSON.stringify(games).replaceAll('"', '&quot;')})">`;
 	const requestedUrls = [];
+	const fixture = (id, home, away, scores, status) => ({
+		id,
+		game_time: `2027-05-0${id % 10} 20:30:00`,
+		status,
+		competition: { id: 25 },
+		phase: { id: 183 },
+		competitors: [
+			{ side: 1, finalScore: scores[0], competition_team: { id: 10, name: home, short_name: 'HOM' } },
+			{ side: 2, finalScore: scores[1], competition_team: { id: 11, name: away, short_name: 'AWY' } },
+		],
+	});
 	try {
 		process.env.NODE_ENV = 'development';
 		globalThis.fetch = async (url) => {
-			requestedUrls.push(String(url));
-			if (String(url).includes('bnxtportal.com')) return { ok: true, text: async () => html };
-			return { ok: false, status: 401, statusText: 'Unauthorized' };
+			const requested = String(url);
+			requestedUrls.push(requested);
+			if (requested.includes('/phase/season/2027')) {
+				return ok({ data: [{ competition: { id: 25 }, phases: [{ id: 183 }] }] });
+			}
+			if (requested.includes('/schedule/club/2027')) {
+				return ok({ data: [
+					fixture(11271, 'House of Talents Spurs Kortrijk', 'Donar Groningen', [82, 76], 'finished'),
+				] });
+			}
+			throw new Error(`Unexpected URL ${requested}`);
 		};
 		const harvester = new BnxtHarvester({ setGameMetadata: (id, value) => metadata.set(id, value) });
 		const slugs = await harvester.getSeasonGameSlugs('2027');
-		assert.deepEqual(slugs, [
-			'landstede-hammers-vs-windrose-giants-antwerp-N2027_11753',
-			'heroes-den-bosch-vs-brussels-basketball-N2027_11741'
-		]);
-		assert.equal(metadata.get('11753').geniusMatchId, '2877801');
-		assert.equal(metadata.get('11753').gameData.competitors[0].finalScore, 80);
-		assert.ok(requestedUrls.some(url => url.includes('bnxtportal.com/wedstrijden')));
+		assert.equal(slugs.length, 1);
+		assert.equal(metadata.get('11271').gameData.competitors[0].finalScore, 82);
+		assert.equal(harvester.scheduleSnapshot.games.length, 1);
+		assert.equal(harvester.scheduleSnapshot.games[0].identifier, 'N2027_11271');
+		assert.equal(harvester.scheduleSnapshot.games[0].status, 'completed');
+		assert.equal(harvester.scheduleSnapshot.games[0].provider_status, 'finished');
+		assert.equal(harvester.scheduleSnapshot.games[0].home_score, 82);
+		assert.equal(harvester.scheduleSnapshot.games[0].away_score, 76);
+		assert.ok(requestedUrls.every((url) => !url.includes('bnxtportal.com')));
 	} finally {
 		globalThis.fetch = originalFetch;
 		if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
@@ -82,21 +154,19 @@ test('BnxtHarvester falls back to BNXT Portal when Sportpress rejects the season
 	}
 });
 
-test('BnxtHarvester enriches successful Sportpress schedules with Genius IDs', async () => {
+test('BnxtHarvester recovers the season from the per-team statistics endpoint when the schedule is unavailable', async () => {
 	const originalNodeEnv = process.env.NODE_ENV;
 	const originalFetch = globalThis.fetch;
 	const metadata = new Map();
-	const portalGames = [{
-		date: '2026-10-02', time: '20:30', home_team: 'House of Talents Spurs Kortrijk',
-		away_team: 'Donar Groningen', external_id: 11271, genius_id: 2873603
-	}];
-	const portalHtml = `<div x-data="matchFilters(${JSON.stringify(portalGames).replaceAll('"', '&quot;')})">`;
 	try {
 		process.env.NODE_ENV = 'development';
 		globalThis.fetch = async (url) => {
 			const requestUrl = String(url);
 			if (requestUrl.includes('/phase/season/')) {
-				return { ok: true, json: async () => ({ data: [{ competition: { id: 25 } }] }) };
+				return { ok: true, json: async () => ({ data: [{ competition: { id: 25 }, phases: [{ id: 183 }] }] }) };
+			}
+			if (requestUrl.includes('/schedule/club/')) {
+				return { ok: false, status: 503, statusText: 'Unavailable' };
 			}
 			if (requestUrl.includes('/competition-team/all')) {
 				return { ok: true, json: async () => ({ data: [{ id: 1 }] }) };
@@ -112,21 +182,16 @@ test('BnxtHarvester enriches successful Sportpress schedules with Genius IDs', a
 					]
 				}] }) };
 			}
-			if (requestUrl.includes('bnxtportal.com/wedstrijden')) {
-				return { ok: true, text: async () => portalHtml };
-			}
 			throw new Error(`Unexpected URL ${requestUrl}`);
 		};
 		const harvester = new BnxtHarvester({ setGameMetadata: (id, value) => metadata.set(id, value) });
 		const slugs = await harvester.getSeasonGameSlugs('2027');
 		assert.equal(slugs.length, 1);
-		assert.equal(metadata.get('11271').geniusMatchId, 2873603);
-		assert.equal(harvester.scheduleSnapshot.games.length, 1);
 		assert.equal(harvester.scheduleSnapshot.games[0].identifier, 'N2027_11271');
 		assert.equal(harvester.scheduleSnapshot.games[0].status, 'completed');
-		assert.equal(harvester.scheduleSnapshot.games[0].provider_status, 'finished');
 		assert.equal(harvester.scheduleSnapshot.games[0].home_score, 82);
 		assert.equal(harvester.scheduleSnapshot.games[0].away_score, 76);
+		assert.equal(metadata.get('11271').gameData.competitors[0].finalScore, 82);
 	} finally {
 		globalThis.fetch = originalFetch;
 		if (originalNodeEnv === undefined) delete process.env.NODE_ENV;

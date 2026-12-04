@@ -19,6 +19,23 @@ test('BNXT resolver maps unique same-team aliases to canonical box IDs in events
 	assert.deepEqual(JSON.parse(result.stints[0].away_lineup_hash), ['amin-adamu']);
 });
 
+test('BNXT resolver falls back to a unique surname when the provider initial abbreviates a middle name', () => {
+	const roster = [
+		{ team_id: 'home', player_id: 'calvashawn-darthard', player_name: 'Calvashawn Letre Darthard' },
+		{ team_id: 'home', player_id: 'john-yow', player_name: 'John Yow' },
+		{ team_id: 'home', player_id: 'jacquez-yow', player_name: 'Jacquez Yow' },
+	];
+	const result = resolveBnxtPbpIdentities('N1', [
+		{ team_id: 'home', player_id: 'L. Darthard', secondary_player_id: null },
+		{ team_id: 'home', player_id: 'X. Yow', secondary_player_id: null },
+	], [{ home_lineup_hash: JSON.stringify(['L. Darthard', 'J. Yow']), away_lineup_hash: '[]' }], roster,
+	{ homeTeamId: 'home', awayTeamId: 'home' });
+	assert.deepEqual(result.events.map((event) => event.player_id), ['calvashawn-darthard', null]);
+	assert.equal(result.summary.surname, 2);
+	assert.equal(result.summary.ambiguous, 2);
+	assert.equal(result.stints[0].home_lineup_hash, '[]');
+});
+
 test('BNXT resolver nulls ambiguous or unmatched actors and quarantines affected lineup sides', () => {
 	const roster = [
 		{ team_id: 'home', player_id: 'john-yow', player_name: 'John Yow' },

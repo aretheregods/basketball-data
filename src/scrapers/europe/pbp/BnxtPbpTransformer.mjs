@@ -6,6 +6,8 @@
  * Genius Sports / FIBA LiveStats format and direct REST actions.
  */
 
+import { bnxtLeagueStartingLineups, mapBnxtLeagueActions } from '../harvesters/BnxtLeaguePbp.mjs';
+
 /**
  * @description Calculates remaining seconds in total game (FIBA regulation = 2400s total, OT = 300s total per period).
  * @param {number} period - Period number (1-4 regulation, 5+ overtime)
@@ -319,7 +321,9 @@ export function transformBnxtPbp(gameId, rawPayload, canonicalTeams = null, reso
 
 	let rawActions = [];
 
-	if (rawPayload.source === 'fiba_livestats' || (rawPayload.data && rawPayload.data.pbp) || (rawPayload.pbp && Array.isArray(rawPayload.pbp))) {
+	if (rawPayload.source === 'bnxt_league') {
+		rawActions = mapBnxtLeagueActions(rawPayload, canonicalTeams);
+	} else if (rawPayload.source === 'fiba_livestats' || (rawPayload.data && rawPayload.data.pbp) || (rawPayload.pbp && Array.isArray(rawPayload.pbp))) {
 		rawActions = rawPayload.data?.pbp || rawPayload.pbp || [];
 	} else if (Array.isArray(rawPayload.actions)) {
 		rawActions = rawPayload.actions;
@@ -405,7 +409,7 @@ export function transformBnxtPbp(gameId, rawPayload, canonicalTeams = null, reso
 		}
 		let playerId = action.playerId ? String(action.playerId) : (action.player ? String(action.player) : (action.personId ? String(action.personId) : null));
 		let secondaryPlayerId = action.secondaryPlayerId ? String(action.secondaryPlayerId) : (action.assistPlayer ? String(action.assistPlayer) : null);
-		if (rawPayload.source === 'fiba_livestats') {
+		if (rawPayload.source === 'fiba_livestats' || rawPayload.source === 'bnxt_league') {
 			playerId = normalizeFibaActorName(playerId);
 			secondaryPlayerId = normalizeFibaActorName(secondaryPlayerId);
 		}
@@ -450,9 +454,31 @@ export function transformBnxtPbp(gameId, rawPayload, canonicalTeams = null, reso
 		}
 	}
 
-	const sourceStarters = rawPayload.source === 'fiba_livestats'
-		? (getFibaStartingLineups(rawPayload) || { home: [], away: [] })
-		: null;
+	let sourceStarters = null;
+	if (rawPayload.source === 'fiba_livestats') {
+		sourceStarters = getFibaStartingLineups(rawPayload) || { home: [], away: [] };
+	} else if (rawPayload.source === 'bnxt_league') {
+		const starters = bnxtLeagueStartingLineups(rawPayload);
+		sourceStarters = starters
+			? {
+				home: starters.home.map(normalizeFibaActorName),
+				away: starters.away.map(normalizeFibaActorName)
+			}
+			: { home: [], away: [] };
+	}
+	// Event actors are canonical roster ids after resolvePlayer, so the
+	// starters must use the same id space or no substitution can change the
+	// lineup. A side that cannot be fully resolved is not a usable five.
+	if (sourceStarters && typeof resolvePlayer === 'function' && canonicalTeams) {
+		const resolveSide = (names, teamId) => {
+			const ids = names.map((name) => resolvePlayer(teamId, name));
+			return ids.length === 5 && new Set(ids).size === 5 && ids.every(Boolean) ? ids : [];
+		};
+		sourceStarters = {
+			home: resolveSide(sourceStarters.home, canonicalTeams.homeTeamId),
+			away: resolveSide(sourceStarters.away, canonicalTeams.awayTeamId)
+		};
+	}
 	const stints = buildStintsFromEvents(cleanGameId, competitionId, events, canonicalTeams, sourceStarters);
 
 	return { events, stints };
