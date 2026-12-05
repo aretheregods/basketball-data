@@ -37,6 +37,16 @@ export const NUMERIC_EVENT_CODES = Object.freeze({
 });
 
 /**
+ * @description Provider marker classes that are not NBA codes. NBL's live feed
+ * marks the start of each possession with its own row and names the team holding
+ * the ball, so the marker travels in the stream under its own class. The
+ * possession rules ignore it; the marker count is read from the stream, which is
+ * what lets the marker stream score the rejected rebuild.
+ * @type {Readonly<Record<string, number>>}
+ */
+export const PROVIDER_MARKER_CODES = Object.freeze({ POSSESSION_MARKER: 11 });
+
+/**
  * @description A mapping entry. `null` means the row is not a possession event
  * and the reason says why; otherwise the numeric code is given, with a rebound
  * subtype or a made/missed shot result where the code needs one.
@@ -108,7 +118,7 @@ export const LEAGUE_PROVIDER_EVENT_CODES = Object.freeze({
 		'timeOut': entry(NUMERIC_EVENT_CODES.TIMEOUT),
 		'timeout': entry(NUMERIC_EVENT_CODES.TIMEOUT),
 		'period': { code: NUMERIC_EVENT_CODES.PERIOD_START, clockCue: 'start-or-end' },
-		'possession': { ignored: 'A provider possession start marker, used as the reference rather than as an event.' },
+		'possession': entry(PROVIDER_MARKER_CODES.POSSESSION_MARKER),
 		'possessionArrow': { ignored: 'A provider possession-arrow marker, not an event.' },
 		'game': { ignored: 'A game-level row, not an event.' },
 		'fixture': { ignored: 'A fixture-level row, not an event.' },

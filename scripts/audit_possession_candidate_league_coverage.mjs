@@ -72,10 +72,12 @@ export const POSSESSION_CANDIDATE_LEAGUES = [
 		eventSchema: 'provider-string',
 		reference: 'none',
 		referenceSource: null,
-		blockedReason: 'The crosswalk produces a numeric stream, but the provider publishes possession '
-			+ 'start markers (48,337 rows) rather than a count, and the separate marker rebuild already '
-			+ 'fails its own declared ±2.0 gate (2.79 raw / 2.14 normalised absolute count difference), '
-			+ 'so there is no count to score against.',
+		blockedReason: 'The crosswalk now reads the provider\'s possession-start markers as their own '
+			+ 'class, so the marker stream was re-scored instead of being compared with the box alone: '
+			+ 'the markers cover only 276 of 895 games and are 31.05 possessions short per team-game '
+			+ 'where they appear (MAE 35.581, 9.78% within one), which fails the rebuild\'s own ±2.0 '
+			+ 'gate — the stream is partial, so there is no complete count to score against '
+			+ '(scripts/audit_nbl_marker_crosswalk.mjs).',
 	},
 	{
 		league: 'euroleague',

@@ -1,66 +1,67 @@
 {
-	"name": "basketball-data",
-	"version": "1.0.0",
-	"description": "",
-	"main": "index.js",
-	"scripts": {
-		"test": "node --test --test-concurrency=1",
-		"audit:player-features": "node scripts/audit_player_feature_readiness.mjs",
-		"audit:bleague-provider-player-rates": "node scripts/audit_bleague_player_box_rate_parity.mjs",
-		"audit:analysis-metric-inputs": "node scripts/audit_analysis_metric_inputs.mjs",
-		"audit:descriptive-metrics": "node scripts/audit_descriptive_metric_acceptance.mjs",
-		"audit:provider-native-ratings": "node scripts/audit_provider_native_ratings.mjs",
-		"audit:native-field-inventory": "node scripts/audit_native_field_inventory.mjs",
-		"audit:provider-native-window": "node scripts/audit_provider_native_window.mjs",
-		"audit:league-readiness": "node scripts/audit_league_readiness.mjs",
-		"capture:provider-native-ratings": "node scripts/capture_provider_native_ratings.mjs",
-		"reconcile:completed-games": "node scripts/reconcile_completed_games.mjs",
-		"audit:nbl-pbp-reconciliation": "node scripts/audit_nbl_pbp_reconciliation.mjs",
-		"audit:nbl-provider-possessions": "node scripts/audit_nbl_provider_possessions.mjs",
-		"audit:nbl-shot-context": "node scripts/audit_nbl_shot_context.mjs",
-		"audit:nbl-possession-review-sample": "node scripts/build_nbl_possession_review_sample.mjs",
-		"audit:cba": "node scripts/audit_cba.mjs",
-		"harvest:cba-tencent-supplements": "node scripts/harvest_cba_tencent_supplements.mjs",
-		"harvest:cba-tencent-supplements:dry": "node scripts/harvest_cba_tencent_supplements.mjs --dry-run",
-		"harvest:cba-tencent-supplements:smoke": "node scripts/harvest_cba_tencent_supplements.mjs --smoke",
-		"audit:bnxt-pbp-identity": "node scripts/audit_bnxt_pbp_identity.mjs",
-		"audit:bnxt-box-pbp-minutes": "node scripts/audit_bnxt_boxscore_pbp_minutes.mjs",
-		"verify:bnxt-official-candidate": "node scripts/verify_bnxt_official_candidate.mjs",
-		"audit:bnxt-isolated-pbp": "node scripts/audit_bnxt_isolated_pbp.mjs",
-		"audit:nbl-historical-schedule-linkage": "node scripts/audit_nbl_historical_schedule_linkage.mjs",
-		"audit:europe-player-box-reconciliation": "node scripts/audit_europe_player_box_reconciliation.mjs",
-		"build:europe-player-crosswalk": "node scripts/build_europe_player_crosswalk.mjs",
-		"audit:nba-possession-state": "node scripts/audit_nba_possession_state.mjs",
-		"audit:nba-possession-candidate": "node scripts/audit_nba_provider_possession_candidate.mjs",
-		"audit:possession-candidate-coverage": "node scripts/audit_possession_candidate_league_coverage.mjs",
-		"audit:stint-possession-rule": "node scripts/audit_stint_possession_rule.mjs",
-		"audit:nbl-pbp-candidate": "node scripts/audit_nbl_pbp_candidate_transform.mjs",
-		"capture:nbl-missing-pbp": "node scripts/capture_nbl_missing_pbp.mjs",
-		"verify:nbl-missing-pbp": "node scripts/verify_nbl_missing_pbp_candidate.mjs",
-		"audit:league-capabilities": "node scripts/audit_league_capabilities.mjs",
-		"refresh:league": "node scripts/refresh_league.mjs"
-	},
-	"keywords": [],
-	"author": "",
-	"license": "ISC",
-	"devEngines": {
-		"packageManager": {
-			"name": "pnpm",
-			"version": "^11.10.0",
-			"onFail": "download"
-		}
-	},
-	"type": "module",
-	"imports": {
-		"#utils": "./src/utils/index.mjs"
-	},
-	"devDependencies": {
-		"playwright": "^1.62.1",
-		"typescript": "^7.0.2"
-	},
-	"dependencies": {
-		"ajv": "^8.20.0",
-		"sqlite": "^5.1.1",
-		"sqlite3": "^6.0.1"
-	}
+  "name": "basketball-data",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test --test-concurrency=1",
+    "audit:player-features": "node scripts/audit_player_feature_readiness.mjs",
+    "audit:bleague-provider-player-rates": "node scripts/audit_bleague_player_box_rate_parity.mjs",
+    "audit:analysis-metric-inputs": "node scripts/audit_analysis_metric_inputs.mjs",
+    "audit:descriptive-metrics": "node scripts/audit_descriptive_metric_acceptance.mjs",
+    "audit:provider-native-ratings": "node scripts/audit_provider_native_ratings.mjs",
+    "audit:native-field-inventory": "node scripts/audit_native_field_inventory.mjs",
+    "audit:provider-native-window": "node scripts/audit_provider_native_window.mjs",
+    "audit:league-readiness": "node scripts/audit_league_readiness.mjs",
+    "capture:provider-native-ratings": "node scripts/capture_provider_native_ratings.mjs",
+    "reconcile:completed-games": "node scripts/reconcile_completed_games.mjs",
+    "audit:nbl-pbp-reconciliation": "node scripts/audit_nbl_pbp_reconciliation.mjs",
+    "audit:nbl-provider-possessions": "node scripts/audit_nbl_provider_possessions.mjs",
+    "audit:nbl-shot-context": "node scripts/audit_nbl_shot_context.mjs",
+    "audit:nbl-possession-review-sample": "node scripts/build_nbl_possession_review_sample.mjs",
+    "audit:cba": "node scripts/audit_cba.mjs",
+    "harvest:cba-tencent-supplements": "node scripts/harvest_cba_tencent_supplements.mjs",
+    "harvest:cba-tencent-supplements:dry": "node scripts/harvest_cba_tencent_supplements.mjs --dry-run",
+    "harvest:cba-tencent-supplements:smoke": "node scripts/harvest_cba_tencent_supplements.mjs --smoke",
+    "audit:bnxt-pbp-identity": "node scripts/audit_bnxt_pbp_identity.mjs",
+    "audit:bnxt-box-pbp-minutes": "node scripts/audit_bnxt_boxscore_pbp_minutes.mjs",
+    "verify:bnxt-official-candidate": "node scripts/verify_bnxt_official_candidate.mjs",
+    "audit:bnxt-isolated-pbp": "node scripts/audit_bnxt_isolated_pbp.mjs",
+    "audit:nbl-historical-schedule-linkage": "node scripts/audit_nbl_historical_schedule_linkage.mjs",
+    "audit:europe-player-box-reconciliation": "node scripts/audit_europe_player_box_reconciliation.mjs",
+    "build:europe-player-crosswalk": "node scripts/build_europe_player_crosswalk.mjs",
+    "audit:nba-possession-state": "node scripts/audit_nba_possession_state.mjs",
+    "audit:nba-possession-candidate": "node scripts/audit_nba_provider_possession_candidate.mjs",
+    "audit:possession-candidate-coverage": "node scripts/audit_possession_candidate_league_coverage.mjs",
+    "audit:stint-possession-rule": "node scripts/audit_stint_possession_rule.mjs",
+    "audit:nbl-pbp-candidate": "node scripts/audit_nbl_pbp_candidate_transform.mjs",
+    "capture:nbl-missing-pbp": "node scripts/capture_nbl_missing_pbp.mjs",
+    "verify:nbl-missing-pbp": "node scripts/verify_nbl_missing_pbp_candidate.mjs",
+    "audit:league-capabilities": "node scripts/audit_league_capabilities.mjs",
+    "refresh:league": "node scripts/refresh_league.mjs",
+    "audit:nbl-marker-crosswalk": "node scripts/audit_nbl_marker_crosswalk.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "^11.10.0",
+      "onFail": "download"
+    }
+  },
+  "type": "module",
+  "imports": {
+    "#utils": "./src/utils/index.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.62.1",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "ajv": "^8.20.0",
+    "sqlite": "^5.1.1",
+    "sqlite3": "^6.0.1"
+  }
 }
