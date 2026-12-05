@@ -50,6 +50,7 @@ import {
 	transformAbaPbp
 } from '../src/scrapers/europe/pbp/AbaPbpTransformer.mjs';
 import {
+	bnxtActionPeriod,
 	parseBnxtClock,
 	normalizeBnxtAction,
 	transformBnxtPbp
@@ -600,6 +601,47 @@ test('BNXT League PBP Harvester & Transformer Unit Tests', async (t) => {
 			] } }, { homeTeamId: 'home-team', awayTeamId: 'away-team' });
 		assert.ok(result.stints.length > 0);
 		assert.ok(result.stints.every((stint) => JSON.parse(stint.home_lineup_hash).length === 0 && JSON.parse(stint.away_lineup_hash).length === 0));
+	});
+
+	await t.test('FIBA LiveStats overtime periods continue past regulation instead of sorting inside it', () => {
+		// The provider restarts `period` at 1 for each overtime, so the raw number
+		// must not be used as the chronological period.
+		assert.equal(bnxtActionPeriod({ period: 1, periodType: 'REGULAR' }), 1);
+		assert.equal(bnxtActionPeriod({ period: 4, periodType: 'REGULAR' }), 4);
+		assert.equal(bnxtActionPeriod({ period: 1, periodType: 'OVERTIME' }), 5);
+		assert.equal(bnxtActionPeriod({ period: 2, periodType: 'OVERTIME' }), 6);
+		assert.equal(bnxtActionPeriod({ period: 5, periodType: 'OVERTIME' }), 5);
+		const periodBoundary = (period, periodType, home, away, actionNumber) => ({
+			gt: '00:00', clock: '00:00:00', period, periodType, actionNumber,
+			actionType: 'game', subType: 'end', tno: 0, s1: home, s2: away,
+		});
+		const periodStart = (period, periodType, home, away, actionNumber) => ({
+			gt: periodType === 'OVERTIME' ? '05:00' : '10:00', period, periodType, actionNumber,
+			actionType: 'game', subType: 'start', tno: 0, s1: home, s2: away,
+		});
+		const result = transformBnxtPbp('N2027_overtime_fixture', {
+			seasonYear: '2027', competitionId: 'BNXT2027', source: 'fiba_livestats',
+			data: {
+				tm: { 1: { name: 'Home', score: 113 }, 2: { name: 'Away', score: 106 } },
+				pbp: [
+					periodStart(1, 'REGULAR', 0, 0, 1),
+					periodBoundary(1, 'REGULAR', 20, 18, 10),
+					periodStart(2, 'REGULAR', 20, 18, 11),
+					periodBoundary(2, 'REGULAR', 40, 38, 20),
+					periodBoundary(3, 'REGULAR', 62, 60, 30),
+					periodBoundary(4, 'REGULAR', 84, 84, 40),
+					periodStart(1, 'OVERTIME', 84, 84, 50),
+					periodBoundary(1, 'OVERTIME', 96, 92, 60),
+					periodStart(2, 'OVERTIME', 96, 92, 61),
+					periodBoundary(2, 'OVERTIME', 113, 106, 70),
+				],
+			},
+		}, { homeTeamId: 'home-team', awayTeamId: 'away-team' });
+		assert.deepEqual(result.events.map((event) => event.period), [1, 1, 2, 2, 3, 4, 5, 5, 6, 6]);
+		assert.equal(result.events.at(-1).home_score, 113);
+		assert.equal(result.events.at(-1).away_score, 106);
+		assert.ok(result.stints.some((stint) => stint.period === 5));
+		assert.ok(result.stints.some((stint) => stint.period === 6));
 	});
 
 	await t.test('BNXT late clock corrections sort before period-end rows despite later action numbers', () => {

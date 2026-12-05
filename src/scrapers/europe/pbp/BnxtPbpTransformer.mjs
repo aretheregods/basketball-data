@@ -22,6 +22,26 @@ export function calculateGameSecondsRemaining(period, secondsInPeriod) {
 }
 
 /**
+ * Resolves the chronological period number for one provider action.
+ *
+ * FIBA LiveStats restarts ``period`` at 1 for every overtime and labels the
+ * phase in ``periodType`` (``REGULAR`` / ``OVERTIME``). Sorting or keying on the
+ * raw number places overtime rows inside regulation, which corrupts the running
+ * score and quarantines the whole game. Overtime periods therefore continue
+ * after the fourth regulation period. A payload that already numbers overtime
+ * periods 5 and up is left untouched.
+ *
+ * @param {{period?: number|string, periodType?: string}} action - Provider action row.
+ * @returns {number} Chronological period (1-4 regulation, 5+ overtime).
+ */
+export function bnxtActionPeriod(action) {
+	const parsed = parseInt(action?.period ?? 1, 10);
+	const period = Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+	const periodType = String(action?.periodType || '').toUpperCase();
+	return periodType === 'OVERTIME' && period <= 4 ? 4 + period : period;
+}
+
+/**
  * @description Parses BNXT clock string into remaining period seconds (0-600s).
  * Handles formats like "00:09:40", "09:40", "10:00", or numeric seconds.
  * @param {string|number} [clockStr] - Clock value
@@ -368,8 +388,8 @@ export function transformBnxtPbp(gameId, rawPayload, canonicalTeams = null, reso
 	// appended after a period-end row with an earlier game clock. Use period and remaining
 	// clock as the primary order; retain action number for same-clock provider sequence.
 	const actions = rawActions.slice().sort((a, b) => {
-		const pA = parseInt(a.period || 1, 10);
-		const pB = parseInt(b.period || 1, 10);
+		const pA = bnxtActionPeriod(a);
+		const pB = bnxtActionPeriod(b);
 		if (pA !== pB) return pA - pB;
 
 		const clockA = parseBnxtClock(a.gameTime || a.gt || a.clock || a.time);
@@ -387,7 +407,7 @@ export function transformBnxtPbp(gameId, rawPayload, canonicalTeams = null, reso
 	for (let i = 0; i < actions.length; i++) {
 		const action = actions[i];
 
-		const period = parseInt(action.period || 1, 10);
+		const period = bnxtActionPeriod(action);
 		const rawClock = action.gameTime || action.gt || action.clock || action.time || "10:00";
 		let clockStr = String(rawClock);
 		if (clockStr.startsWith("00:") && clockStr.split(':').length === 3) {
