@@ -92,7 +92,16 @@ export function countNbaPossessions(events, teams = {}) {
 			const next = sorted[index].event;
 			if (Number(next.period) !== period) return null;
 			const nextType = Number(next.event_type);
-			if (nextType === 12 || nextType === 13 || nextType === 3 || nextType === 4 || nextType === 6 || nextType === 10) return null;
+			if (nextType === 12 || nextType === 13) return null;
+			// A foul, a free throw, a substitution or a timeout does not change
+			// which team has the ball, so it is passed over: the WNBA feed puts
+			// them between the technical free throw and the resumed possession.
+			// A foul cannot ground the team instead - reading it off the foul's
+			// kind raised the unresolved games, so it is not used.
+			// A rebound would name the shooting side's opponent instead of the
+			// team that resumed control, so it still ends the search.
+			if (nextType === 4 || nextType === 10) return null;
+			if ([3, 6, 8, 9].includes(nextType)) continue;
 			if ([0, 1, 2, 5].includes(nextType)) {
 				const resumedTeam = eventTeam(next);
 				return resumedTeam === homeId || resumedTeam === awayId ? resumedTeam : null;
