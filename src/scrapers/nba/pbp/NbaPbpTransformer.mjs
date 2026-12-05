@@ -113,6 +113,7 @@ function resolveSubstitutionPlayers(events, lineupContext) {
 function parseRawAction(gameId, action, index, headerMap = null, competitionId = null, sourceProvider = 'unknown') {
 	let actionNumber, sourceActionId, period, clock, eventType, subType, teamId, playerId, secondaryPlayerId;
 	let description, homeScore, awayScore, locX, locY, shotDistance, shotValue, shotResult, assistPlayerId, isScoringPlay;
+	let possessionTeamId = null;
 
 	if (Array.isArray(action) && headerMap) {
 		// Stats API rowSet array with case-insensitive header lookup
@@ -234,6 +235,16 @@ function parseRawAction(gameId, action, index, headerMap = null, competitionId =
 		shotResult = action.shotResult ?? action.shot_result ?? null;
 		assistPlayerId = action.assistPersonId ?? action.assistPlayerId ?? action.assist_player_id ?? null;
 
+		// The newer live feed states which team holds the ball on every action.
+		// It is the provider's own possession marker, not a count derived from
+		// shot outcomes; zero marks a period boundary. The older feed does not
+		// carry the field, so those rows keep a null marker.
+		const rawPossession = action.possession ?? action.possessionTeamId ?? action.possession_team_id ?? null;
+		const parsedPossession = Number(rawPossession);
+		possessionTeamId = rawPossession === null || rawPossession === undefined || !Number.isFinite(parsedPossession) || parsedPossession === 0
+			? null
+			: String(rawPossession);
+
 		isScoringPlay = (action.isFieldGoal === 1 || action.shotResult === 'made' || eventType === 1 || (eventType === 3 && action.shotResult === 'made')) ? 1 : 0;
 	} else {
 		actionNumber = index + 1;
@@ -316,6 +327,7 @@ function parseRawAction(gameId, action, index, headerMap = null, competitionId =
 		shot_result: shotResult === null || shotResult === undefined || shotResult === '' ? null : String(shotResult),
 		assist_player_id: explicitAssistId,
 		assist_player_name: assistPlayerName,
+		possession_team_id: possessionTeamId,
 		is_scoring_play: safeEventType === 2 ? 0 : (isScoringPlay ? 1 : 0)
 	};
 }
@@ -351,6 +363,35 @@ function buildStintsFromEvents(gameId, events, competitionId = null, initialLine
 		periodMap.get(evt.period).push(evt);
 	}
 
+	// The provider's marker is usable only when every live action carries it.
+	// A game with a gap would otherwise mix a measured count and a guessed one
+	// under the same label. Period boundaries carry no holding team.
+	const possessionMeasured = events.length > 0 && events.every((evt) =>
+		[0, 12, 13].includes(Number(evt.event_type)) || Boolean(evt.possession_team_id));
+	// A possession is the run of actions sharing one holding team; a stint
+	// counts the possessions that end inside it, because the ending action
+	// carries the points (a made shot, turnover or rebounding turnover).
+	const possessionSegments = new Map();
+	for (const [period, pEvents] of periodMap.entries()) {
+		const segments = [];
+		let segmentStart = -1;
+		let segmentTeam = null;
+		pEvents.forEach((evt, index) => {
+			const marker = evt.possession_team_id || null;
+			if (!marker) return;
+			if (segmentTeam === null) {
+				segmentTeam = marker;
+				segmentStart = index;
+			} else if (marker !== segmentTeam) {
+				segments.push({ start: segmentStart, end: index - 1 });
+				segmentTeam = marker;
+				segmentStart = index;
+			}
+		});
+		if (segmentTeam !== null) segments.push({ start: segmentStart, end: pEvents.length - 1 });
+		possessionSegments.set(period, segments);
+	}
+
 	for (const [period, pEvents] of periodMap.entries()) {
 		const periodStartLineups = initialLineups?.lineupsByPeriod?.[String(period)];
 		if (periodStartLineups !== undefined) {
@@ -372,6 +413,7 @@ function buildStintsFromEvents(gameId, events, competitionId = null, initialLine
 		let homeLineup = new Set(activeHomeLineup);
 		let awayLineup = new Set(activeAwayLineup);
 
+		let stintStartIndex = 0;
 		let stintStartClock = pEvents[0]?.clock || (period <= 4 ? "12:00" : "05:00");
 		let stintStartSecs = pEvents[0]?.seconds_remaining ?? (period <= 4 ? 720 : 300);
 		let stintStartHomePts = pEvents[0]?.home_score || 0;
@@ -445,6 +487,10 @@ function buildStintsFromEvents(gameId, events, competitionId = null, initialLine
 
 				// Calculate estimated stint possessions: FGA + 0.44 * FTA - OREB + TOV
 				const possEst = Math.max(0, Number((stintFga + (0.44 * stintFta) - stintOreb + stintTov).toFixed(1)));
+				const segments = possessionSegments.get(period) || [];
+				const providerPossessions = possessionMeasured
+					? segments.filter((segment) => segment.end >= stintStartIndex && segment.end <= i).length
+					: null;
 
 				const homeArray = lineupStateTrusted ? Array.from(homeLineup).sort() : [];
 				const awayArray = lineupStateTrusted ? Array.from(awayLineup).sort() : [];
@@ -461,10 +507,12 @@ function buildStintsFromEvents(gameId, events, competitionId = null, initialLine
 					away_lineup_hash: JSON.stringify(awayArray),
 					home_pts: runningHomeScore - stintStartHomePts,
 					away_pts: runningAwayScore - stintStartAwayPts,
-					possessions: possEst
+					possessions: providerPossessions === null ? possEst : providerPossessions,
+					possession_source: providerPossessions === null ? 'formula-estimate' : 'provider-marker'
 				});
 
 				stintIndex++;
+				stintStartIndex = i;
 				stintStartClock = evt.clock;
 				stintStartSecs = evt.seconds_remaining;
 				stintStartHomePts = runningHomeScore;
