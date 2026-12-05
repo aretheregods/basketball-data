@@ -53,7 +53,7 @@ function normalizeOptionalId(value) {
 
 function parseRawAction(gameId, action, index, headerMap = null, competitionId = null) {
 	let actionNumber, period, clock, eventType, subType, teamId, playerId, secondaryPlayerId;
-	let description, homeScore, awayScore, locX, locY, shotDistance, isScoringPlay;
+	let description, homeScore, awayScore, locX, locY, shotDistance, isScoringPlay, possessionTeamId;
 
 	if (Array.isArray(action) && headerMap) {
 		// Stats API rowSet array with case-insensitive header lookup
@@ -166,6 +166,11 @@ function parseRawAction(gameId, action, index, headerMap = null, competitionId =
 		locX = action.xLegacy ?? action.x ?? action.locX ?? action.loc_x ?? null;
 		locY = action.yLegacy ?? action.y ?? action.locY ?? action.loc_y ?? null;
 		shotDistance = action.shotDistance ?? action.shot_distance ?? null;
+		// The 2026 CDN feed states which team holds the ball on every live
+		// action. It is the provider's own possession marker, not a count
+		// derived from shot outcomes. The 2025 feed and the Stats API rows do
+		// not carry it, so those events keep a null marker.
+		possessionTeamId = normalizeOptionalId(action.possession ?? action.possessionTeamId ?? action.possession_team_id);
 
 		isScoringPlay = (action.isFieldGoal === 1 || action.shotResult === 'made' || eventType === 1 || (eventType === 3 && action.shotResult === 'made')) ? 1 : 0;
 	} else {
@@ -184,6 +189,7 @@ function parseRawAction(gameId, action, index, headerMap = null, competitionId =
 		locY = null;
 		shotDistance = null;
 		isScoringPlay = 0;
+		possessionTeamId = null;
 	}
 
 	const parsedEventType = Number(eventType);
@@ -216,6 +222,7 @@ function parseRawAction(gameId, action, index, headerMap = null, competitionId =
 		loc_x: (locX !== null && locX !== undefined && !isNaN(Number(locX))) ? Number(locX) : null,
 		loc_y: (locY !== null && locY !== undefined && !isNaN(Number(locY))) ? Number(locY) : null,
 		shot_distance: (shotDistance !== null && shotDistance !== undefined && !isNaN(Number(shotDistance))) ? Number(shotDistance) : null,
+		possession_team_id: possessionTeamId,
 		is_scoring_play: isScoringPlay ? 1 : 0
 	};
 }
@@ -296,6 +303,38 @@ function buildStintsFromEvents(gameId, events, competitionId = null, lineupConte
 		periodMap.get(event.period).push(event);
 	}
 
+	// The provider's marker is usable only when every live action carries it:
+	// a game with a gap would otherwise mix a measured count with a guessed
+	// one under the same label. Period boundaries (period start, period end,
+	// game end) carry no holding team and are excluded from the check.
+	const possessionMeasured = events.length > 0 && events.every((event) =>
+		[0, 12, 13].includes(Number(event.event_type)) || Boolean(event.possession_team_id));
+	// A possession is the run of actions that share one holding team. A stint
+	// counts the possessions that end inside it, because the ending action
+	// carries the points: a made shot, a turnover or the rebound that hands
+	// the ball over. Counting starts instead would leave a stint that opens
+	// mid-possession with points and no exposure.
+	const possessionSegments = new Map();
+	for (const [period, periodEvents] of periodMap.entries()) {
+		const segments = [];
+		let start = -1;
+		let team = null;
+		periodEvents.forEach((event, index) => {
+			const marker = event.possession_team_id || null;
+			if (!marker) return;
+			if (team === null) {
+				team = marker;
+				start = index;
+			} else if (marker !== team) {
+				segments.push({ start, end: index - 1 });
+				team = marker;
+				start = index;
+			}
+		});
+		if (team !== null) segments.push({ start, end: periodEvents.length - 1 });
+		possessionSegments.set(period, segments);
+	}
+
 	for (const [period, periodEvents] of periodMap.entries()) {
 		const periodLineups = lineupContext?.lineupsByPeriod?.[String(period)];
 		if (periodLineups) {
@@ -311,6 +350,7 @@ function buildStintsFromEvents(gameId, events, competitionId = null, lineupConte
 		}
 
 		let stintIndex = 1;
+		let stintStartIndex = -1;
 		let startClock = periodEvents[0]?.clock || (period <= 4 ? '10:00' : '05:00');
 		let startSeconds = periodEvents[0]?.seconds_remaining ?? (period <= 4 ? 600 : 300);
 		let startHomeScore = periodEvents[0]?.home_score || 0;
@@ -347,6 +387,13 @@ function buildStintsFromEvents(gameId, events, competitionId = null, lineupConte
 			if (shouldClose) {
 				const homeArray = lineupStateTrusted && homeLineup.size === 5 ? [...homeLineup].sort() : [];
 				const awayArray = lineupStateTrusted && awayLineup.size === 5 ? [...awayLineup].sort() : [];
+				// The possession that ends at the action closing this stint
+				// belongs to it; a possession that ends exactly at the
+				// substitution opening the next stint belonged to that one.
+				const segments = possessionSegments.get(period) || [];
+				const providerPossessions = possessionMeasured
+					? segments.filter((segment) => segment.end > stintStartIndex && segment.end <= index).length
+					: null;
 				stints.push({
 					stint_id: `${gameId}_${period}_${stintIndex}`,
 					game_id: String(gameId),
@@ -359,9 +406,13 @@ function buildStintsFromEvents(gameId, events, competitionId = null, lineupConte
 					away_lineup_hash: JSON.stringify(awayArray),
 					home_pts: runningHomeScore - startHomeScore,
 					away_pts: runningAwayScore - startAwayScore,
-					possessions: Math.max(0, Number((fga + (0.44 * fta) - oreb + tov).toFixed(1))),
+					possessions: providerPossessions === null
+						? Math.max(0, Number((fga + (0.44 * fta) - oreb + tov).toFixed(1)))
+						: providerPossessions,
+					possession_source: providerPossessions === null ? 'formula-estimate' : 'provider-marker',
 				});
 				stintIndex++;
+				stintStartIndex = index;
 				startClock = event.clock;
 				startSeconds = event.seconds_remaining;
 				startHomeScore = runningHomeScore;
