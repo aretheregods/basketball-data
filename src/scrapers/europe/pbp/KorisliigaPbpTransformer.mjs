@@ -310,8 +310,16 @@ function buildStintsFromEvents(gameId, competitionId, events, starters = null) {
 		// held until the matching out frees one; dropping it empties the lineup and
 		// no later stint can form. An unmatched hold is discarded with the period.
 		const pendingIns = new Map([['home', []], ['away', []]]);
+		const stintKeys = new Set();
 
 		const pushStint = (durationSecs, endClock, homeScore, awayScore, possEst) => {
+			const key = [
+				period, stintStartClock, endClock,
+				JSON.stringify(Array.from(homeLineup).sort()),
+				JSON.stringify(Array.from(awayLineup).sort()),
+			].join('|');
+			if (stintKeys.has(key)) return;
+			stintKeys.add(key);
 			stints.push({
 				stint_id: `${competitionId}_${gameId}_stint_${period}_${stintIndex}`,
 				game_id: String(gameId),
@@ -491,6 +499,15 @@ export function transformKorisliigaPbp(gameId, rawPayload, starterContext = null
 		const providerEvents = periods.flatMap((period) =>
 			(Array.isArray(period.events) ? period.events : []).map((event) => ({ ...event, periodId: event.periodId ?? period.periodId }))
 		);
+		// The widget appends late-logged corrections (notably substitutions) to the end of a
+		// period, so source order is not chronological. Stints built in that order overlap and
+		// count live time twice. Sort by period then descending clock; a stable sort preserves
+		// the provider's order for events at the same clock, including an out/in pair.
+		providerEvents.sort((a, b) => {
+			const periodDelta = Number(a.periodId) - Number(b.periodId);
+			if (periodDelta !== 0) return periodDelta;
+			return parseKorisliigaClock(b.clock) - parseKorisliigaClock(a.clock);
+		});
 
 		for (let index = 0; index < providerEvents.length; index++) {
 			const action = providerEvents[index];

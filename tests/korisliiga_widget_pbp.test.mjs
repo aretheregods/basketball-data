@@ -39,6 +39,33 @@ function providerPbpResponse() {
 	};
 }
 
+test('Korisliiga widget sorts late-logged substitutions before building stints', () => {
+	const payload = providerPbpResponse();
+	payload.providerResponse = { data: payload.data };
+	payload.source = 'sportradar_widget_pbp';
+	payload.providerFixtureId = fixtureId;
+	payload.gameId = 'F2026_late-sub-order';
+	payload.competitionId = 'KORISLIIGA2026';
+	payload.providerResponse.data.periodData[0].events = [
+		{ eventId: 'start', eventType: 'jumpBall', clock: 'PT10M0S', entityId: homeTeamId, scores: { [homeTeamId]: 0, [awayTeamId]: 0 } },
+		{ eventId: 'shot-1', eventType: '2pt', clock: 'PT09M0S', entityId: homeTeamId, personId: 'h0', success: true, scores: { [homeTeamId]: 2, [awayTeamId]: 0 } },
+		{ eventId: 'shot-2', eventType: '2pt', clock: 'PT06M0S', entityId: homeTeamId, personId: 'h1', success: true, scores: { [homeTeamId]: 4, [awayTeamId]: 0 } },
+		{ eventId: 'shot-3', eventType: '2pt', clock: 'PT04M0S', entityId: homeTeamId, personId: 'h2', success: true, scores: { [homeTeamId]: 6, [awayTeamId]: 0 } },
+		// The provider appends this correction after the 04:00 event; it belongs at 08:00.
+		{ eventId: 'late-out', eventType: 'substitution', eventSubType: 'out', clock: 'PT08M0S', entityId: homeTeamId, personId: 'h0', scores: { [homeTeamId]: 6, [awayTeamId]: 0 } },
+		{ eventId: 'late-in', eventType: 'substitution', eventSubType: 'in', clock: 'PT08M0S', entityId: homeTeamId, personId: 'h5', scores: { [homeTeamId]: 6, [awayTeamId]: 0 } },
+	];
+	const starterContext = {
+		home: Array.from({ length: 5 }, (_, index) => ({ id: `h${index}` })),
+		away: Array.from({ length: 5 }, (_, index) => ({ id: `a${index}` })),
+	};
+	const transformed = transformKorisliigaPbp(payload.gameId, payload, starterContext);
+	const stints = transformed.stints;
+	assert.deepEqual(stints.map((stint) => [stint.start_clock, stint.end_clock]), [['10:00', '08:00'], ['08:00', '00:00']]);
+	assert.equal(stints.reduce((sum, stint) => sum + stint.duration_seconds, 0), 600);
+	assert.ok(stints.every((stint) => stint.duration_seconds > 0));
+});
+
 test('Korisliiga Sportradar widget PBP source', async (t) => {
 	await t.test('extracts only the requested official tab state', () => {
 		const token = deflateSync(JSON.stringify({ s: 'site-1', l: 'en-EN', z: 'statistics', f: fixtureId })).toString('base64url');

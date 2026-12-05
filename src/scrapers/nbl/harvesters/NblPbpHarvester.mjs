@@ -4,6 +4,39 @@ import { HTTPClient } from '#utils';
 import { buildNblTeamIdSet, isInterleaguePreseasonMatch } from './nblScheduleUtils.mjs';
 
 /**
+ * @description Removes verbatim repeated actions before a payload is cached.
+ *
+ * Rosetta sometimes lists the same action twice. Keeping the duplicate in the
+ * immutable capture would make every later transform over-count possessions, so
+ * the capture boundary removes exact repeats. Differing rows with the same id
+ * are preserved.
+ * @param {Object} payload - Raw PBP payload.
+ * @returns {Object} Payload with duplicate actions removed.
+ */
+function dedupePbpPayload(payload) {
+	if (!payload || typeof payload !== 'object') return payload;
+	const dedupe = (actions) => {
+		if (!Array.isArray(actions)) return actions;
+		const seen = new Set();
+		return actions.filter((action) => {
+			const key = JSON.stringify(action);
+			if (seen.has(key)) return false;
+			seen.add(key);
+			return true;
+		});
+	};
+	const next = { ...payload };
+	if (Array.isArray(next.actions)) next.actions = dedupe(next.actions);
+	if (Array.isArray(next.pbp)) next.pbp = dedupe(next.pbp);
+	if (next.data && typeof next.data === 'object') {
+		next.data = { ...next.data };
+		if (Array.isArray(next.data.play_by_play)) next.data.play_by_play = dedupe(next.data.play_by_play);
+		if (Array.isArray(next.data.pbp)) next.data.pbp = dedupe(next.data.pbp);
+	}
+	return next;
+}
+
+/**
  * @description Returns a numeric Genius Sports media ID from a schedule match.
  * @param {Object|null|undefined} match - Rosetta schedule match object.
  * @returns {string} Numeric media ID, or an empty string when unavailable.
@@ -179,7 +212,7 @@ export class NblPbpHarvester extends HTTPClient {
 			if (cached && cached.trim().length > 0) {
 				const parsed = JSON.parse(cached);
 				if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
-					return parsed;
+					return dedupePbpPayload(parsed);
 				}
 			}
 		} catch (e) {
@@ -303,6 +336,7 @@ export class NblPbpHarvester extends HTTPClient {
 			return { gameId, competitionId: `NBL${year}`, seasonYear: String(year), actions: [] };
 		}
 
+		payload = dedupePbpPayload(payload);
 		try {
 			await fs.mkdir(cacheDir, { recursive: true });
 			await fs.writeFile(cachePath, JSON.stringify(payload, null, 2), 'utf8');

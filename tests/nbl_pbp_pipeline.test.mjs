@@ -8,7 +8,7 @@ import { NblPbpHarvester } from '../src/scrapers/nbl/harvesters/NblPbpHarvester.
 import { extractStage } from '../src/stages/1-extract.mjs';
 import { transformStage } from '../src/stages/2-transform.mjs';
 import { loadStage, initDatabase } from '../src/stages/3-load.mjs';
-import { transformNblPbp, parseFibaClockToSeconds, calculateGameSecondsRemaining, normalizeNblAction, sortActionsChronologically } from '../src/scrapers/nbl/pbp/NblPbpTransformer.mjs';
+import { transformNblPbp, parseFibaClockToSeconds, calculateGameSecondsRemaining, normalizeNblAction, sortActionsChronologically, dedupeNblActions } from '../src/scrapers/nbl/pbp/NblPbpTransformer.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -416,7 +416,26 @@ test.describe('NBL Play-by-Play Unit Tests', () => {
 		assert.equal(result.stints.filter(stint => stint.period === 1).reduce((total, stint) => total + stint.away_pts, 0), 2);
 	});
 
-	test('transformNblPbp should handle Tier 1 API payload and Tier 2 Webflow payload formats', () => {
+	test('dedupeNblActions removes verbatim repeats without dropping a corrected action', () => {
+	const action = { action_id: 7, period: 1, clock: '09:30', action_type: '2pt', sub_type: 'layup', personId: 'p1', success: true };
+	const corrected = { ...action, sub_type: 'dunk' };
+	assert.deepEqual(dedupeNblActions([action, { ...action }, corrected]), [action, corrected]);
+});
+
+test('transformNblPbp does not double a stint when the provider repeats an action', () => {
+	const shot = { action_id: 2, period: 1, clock: '09:30', action_type: '2pt', sub_type: 'layup', personId: 'p1', success: true, score_1: '2', score_2: '0' };
+	const duplicate = JSON.parse(JSON.stringify(shot));
+	const result = transformNblPbp('O2026_duplicate-actions', { play_by_play: [
+		{ action_id: 1, period: 1, clock: '10:00', action_type: 'period', sub_type: 'Start' },
+		shot,
+		duplicate,
+		{ action_id: 3, period: 1, clock: '00:00', action_type: 'period', sub_type: 'Confirmed' },
+	] }, 'NBL2026');
+	assert.equal(result.events.filter((event) => event.event_type === '2FGM').length, 1);
+	assert.equal(result.stints.reduce((sum, stint) => sum + stint.possessions, 0), 1);
+});
+
+test('transformNblPbp should handle Tier 1 API payload and Tier 2 Webflow payload formats', () => {
 		const t1Result = transformNblPbp('O2024_10002', mockTier1ApiPayload);
 		assert.equal(t1Result.events.length, 2);
 		assert.equal(t1Result.events[0].event_type, '3FGM');

@@ -131,6 +131,29 @@ function periodStartClock(period) {
 }
 
 /**
+ * @description Removes exact duplicate actions from a provider payload.
+ *
+ * The Rosetta NBL feed occasionally repeats an action verbatim (same action_id
+ * and body), which doubles the possession estimate if the transform consumes it.
+ * Only exact duplicates are removed: two actions that share an id but differ in
+ * content are both kept so a corrected provider row is not silently discarded.
+ * @param {Object[]} actions - Raw play-by-play actions.
+ * @returns {Object[]} Actions with exact repeats removed.
+ */
+export function dedupeNblActions(actions) {
+	if (!Array.isArray(actions)) return [];
+	const seen = new Set();
+	const unique = [];
+	for (const action of actions) {
+		const key = JSON.stringify(action);
+		if (seen.has(key)) continue;
+		seen.add(key);
+		unique.push(action);
+	}
+	return unique;
+}
+
+/**
  * @description Sorts raw play-by-play actions into chronological order. The Rosetta/NBL feed
  * is not reliably ordered (some games arrive newest-first, others carry late-logged actions
  * out of sequence), so stint construction and running-score accumulation require an explicit
@@ -577,7 +600,7 @@ export function transformNblPbp(gameId, rawJson, competitionId = null) {
 	// Sort chronologically before transforming. Rosetta payloads arrive in inconsistent order
 	// (frequently newest-first), which otherwise produces inverted/zero-length stints and
 	// makes and-one resolution scan backwards.
-	const orderedActions = sortActionsChronologically(rawEvents);
+	const orderedActions = sortActionsChronologically(dedupeNblActions(rawEvents));
 	const compId = competitionId || (rawJson && (rawJson.competitionId || rawJson.competition_id)) || null;
 	// Rosetta occasionally records a made basket without a player; recover those scorers via
 	// the and-one free throw that follows so event-level player attribution stays complete.
