@@ -28,6 +28,7 @@ import { AuditEngine } from './src/audit/AuditEngine.mjs';
 import { startServer } from './src/audit/server.mjs';
 import fs from 'fs';
 import path from 'path';
+import { spawn } from 'node:child_process';
 
 /**
  * @description Parses process.argv arguments into an options object.
@@ -158,6 +159,31 @@ function runCliAudit() {
 }
 
 /**
+ * @description Runs the CBA Tencent supplement harvest as a pipeline step, forwarding
+ * `--dry-run`, `--smoke` and `--force`. The child process is the same repeatable
+ * script the npm task uses; its exit code is enforced so a failed smoke test fails the
+ * pipeline rather than being logged as success.
+ * @param {string} year - Season start year
+ * @param {Record<string, string>} flags - Parsed CLI flags
+ * @returns {Promise<void>}
+ */
+async function runCbaSupplementHarvest(year, flags) {
+	const script = path.resolve('scripts/harvest_cba_tencent_supplements.mjs');
+	const args = [script, year];
+	if (flags['dry-run'] === 'true') args.push('--dry-run');
+	if (flags.smoke === 'true') args.push('--smoke');
+	if (flags.force === 'true') args.push('--force');
+	if (flags.limit) args.push('--limit', String(flags.limit));
+	await new Promise((resolve, reject) => {
+		const child = spawn(process.execPath, args, { stdio: 'inherit', cwd: process.cwd() });
+		child.on('error', reject);
+		child.on('exit', (code) => code === 0
+			? resolve()
+			: reject(new Error(`CBA supplement harvest for ${year} exited with code ${code}`)));
+	});
+}
+
+/**
  * @description Main pipeline orchestrator function.
  * @returns {Promise<void>}
  */
@@ -189,6 +215,22 @@ async function main() {
 		for (const league of targetLeagues) {
 			assertPbpSupported(league, boxscoreType);
 		}
+	}
+
+	// Handle direct --step=supplements interceptor: a repeatable provider harvest that
+	// is not part of the default ETL sequence. `--dry-run` plans with no network and
+	// `--smoke` performs one live game as a real network smoke test.
+	if (activeSteps.includes('supplements')) {
+		for (const league of targetLeagues) {
+			if (league.toLowerCase() !== 'cba') {
+				console.error(`❌ Supplements step is only implemented for CBA, not "${league}".`);
+				continue;
+			}
+			for (const year of targetYears) {
+				await runCbaSupplementHarvest(year, flags);
+			}
+		}
+		if (activeSteps.length === 1) return;
 	}
 
 	// Handle direct --step=audit interceptor

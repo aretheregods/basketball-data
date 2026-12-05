@@ -1,0 +1,88 @@
+{
+  "generatedAt": "2026-12-05T00:13:18.443Z",
+  "database": "data/SQL/CBA.sqlite",
+  "seasons": [
+    {
+      "auditVersion": "cba-exposure-gap-split-v1",
+      "season": "2025",
+      "gameSeconds": 2400,
+      "minimumCoverage": 0.99,
+      "gamesWithFiveStints": 492,
+      "passing": 356,
+      "blocked": 136,
+      "attributed": 136,
+      "blockedShare": 0.276423,
+      "buckets": {
+        "missingPlayerRows": {
+          "games": 44,
+          "lostSeconds": 36345
+        },
+        "incompleteBoxStarters": {
+          "games": 0,
+          "lostSeconds": 0
+        },
+        "incompleteBoxRoster": {
+          "games": 0,
+          "lostSeconds": 0
+        },
+        "missingUpTimeRows": {
+          "games": 0,
+          "lostSeconds": 0
+        },
+        "unresolvedBoxUpTimeTargets": {
+          "games": 92,
+          "lostSeconds": 40156
+        },
+        "shortFiveTime": {
+          "games": 0,
+          "lostSeconds": 0
+        },
+        "noCapture": {
+          "games": 0,
+          "lostSeconds": 0
+        }
+      }
+    },
+    {
+      "auditVersion": "cba-exposure-gap-split-v1",
+      "season": "2026",
+      "gameSeconds": 2400,
+      "minimumCoverage": 0.99,
+      "gamesWithFiveStints": 125,
+      "passing": 105,
+      "blocked": 20,
+      "attributed": 20,
+      "blockedShare": 0.16,
+      "buckets": {
+        "missingPlayerRows": {
+          "games": 3,
+          "lostSeconds": 573
+        },
+        "incompleteBoxStarters": {
+          "games": 0,
+          "lostSeconds": 0
+        },
+        "incompleteBoxRoster": {
+          "games": 0,
+          "lostSeconds": 0
+        },
+        "missingUpTimeRows": {
+          "games": 0,
+          "lostSeconds": 0
+        },
+        "unresolvedBoxUpTimeTargets": {
+          "games": 17,
+          "lostSeconds": 6761
+        },
+        "shortFiveTime": {
+          "games": 0,
+          "lostSeconds": 0
+        },
+        "noCapture": {
+          "games": 0,
+          "lostSeconds": 0
+        }
+      }
+    }
+  ]
+}

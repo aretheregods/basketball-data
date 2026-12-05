@@ -434,3 +434,41 @@ test('Tencent live text identifies games by the official schedule id', async () 
 		{ period: 5, inName: '闫鹏飞', outName: '王哲林', clock: '05:00' },
 	]);
 });
+
+test('Tencent supplement harvest dry-run plans without network or writes', async () => {
+	const os = await import('node:os');
+	const { DatabaseSync } = await import('node:sqlite');
+	const { harvestCbaTencentSupplements } = await import(
+		'../scripts/harvest_cba_tencent_supplements.mjs'
+	);
+	const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'cba-supplement-dry-'));
+	const databasePath = path.join(directory, 'cba.sqlite');
+	const db = new DatabaseSync(databasePath);
+	try {
+		db.exec(`
+			CREATE TABLE games (id TEXT PRIMARY KEY, season_id TEXT, game_state TEXT,
+				game_date TEXT, home_team_id TEXT, away_team_id TEXT);
+			CREATE TABLE player_game_stats (game_id TEXT, player_id TEXT, player_name TEXT,
+				team_id TEXT, start_position TEXT, up_time REAL, plus_minus REAL);
+		`);
+		db.prepare(`INSERT INTO games (id, season_id, game_state, game_date, home_team_id, away_team_id)
+			VALUES (?, '2026', 'final', '2026-12-01', 'home', 'away')`).run('CBA2026_100110655');
+		db.prepare(`INSERT INTO player_game_stats (game_id, player_id, player_name, team_id,
+			start_position, up_time, plus_minus) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+			.run('CBA2026_100110655', '1', '球员甲', 'home', '1', 2400, 1);
+	} finally {
+		db.close();
+	}
+	try {
+		const report = await harvestCbaTencentSupplements({
+			season: '2026', dryRun: true, databasePath,
+		});
+		assert.equal(report.dryRun, true);
+		assert.equal(report.planned, 1);
+		assert.deepEqual(report.plan, ['CBA2026_100110655']);
+		assert.equal(report.processed, 0);
+		assert.equal(report.written, 0);
+	} finally {
+		await fs.rm(directory, { recursive: true, force: true });
+	}
+});
