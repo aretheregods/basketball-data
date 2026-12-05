@@ -302,6 +302,32 @@ function getFibaStartingLineups(payload) {
 }
 
 /**
+ * @description Indexes the FIBA LiveStats shot chart by side and action number.
+ * The 2027 feed carries coordinates in `data.tm[side].shot`, while the PBP rows
+ * carry only an action number. A missing chart row stays missing; no coordinate
+ * is inferred from an event's type or from another shot.
+ * @param {Object} payload - Raw FIBA LiveStats payload.
+ * @returns {Map<string, {x: number, y: number}>}
+ */
+function buildFibaShotIndex(payload) {
+	const index = new Map();
+	const teams = payload?.data?.tm;
+	if (!teams || typeof teams !== 'object') return index;
+	for (const side of ['1', '2']) {
+		const shots = teams[side]?.shot;
+		if (!Array.isArray(shots)) continue;
+		for (const shot of shots) {
+			const actionNumber = Number(shot?.actionNumber);
+			const x = Number(shot?.x);
+			const y = Number(shot?.y);
+			if (!Number.isFinite(actionNumber) || !Number.isFinite(x) || !Number.isFinite(y)) continue;
+			index.set(`${side}:${actionNumber}`, { x, y });
+		}
+	}
+	return index;
+}
+
+/**
  * @description Transforms raw BNXT play-by-play payload into standardized event rows and stint intervals.
  * @param {string} gameId - Game identifier
  * @param {Object} rawPayload - Raw BNXT play-by-play payload object
@@ -318,6 +344,9 @@ export function transformBnxtPbp(gameId, rawPayload, canonicalTeams = null, reso
 	const cleanGameId = String(gameId || '').trim();
 	const seasonYear = rawPayload.seasonYear || '2024';
 	const competitionId = rawPayload.competitionId || `BNXT${seasonYear}`;
+	const fibaShotIndex = rawPayload.source === 'fiba_livestats'
+		? buildFibaShotIndex(rawPayload)
+		: new Map();
 
 	let rawActions = [];
 
@@ -415,6 +444,12 @@ export function transformBnxtPbp(gameId, rawPayload, canonicalTeams = null, reso
 		}
 
 		const actionId = action.actionNumber || action.id || i;
+		const shotSide = action.tno !== undefined && action.tno !== null
+			? String(action.tno)
+			: (action.teamId !== undefined && action.teamId !== null ? String(action.teamId) : null);
+		const shotCoordinate = shotSide && action.actionNumber !== undefined && action.actionNumber !== null
+			? fibaShotIndex.get(`${shotSide}:${Number(action.actionNumber)}`)
+			: null;
 
 		events.push({
 			event_id: `${competitionId}_${cleanGameId}_bnxt_pbp_${actionId}_${i}`,
@@ -432,8 +467,8 @@ export function transformBnxtPbp(gameId, rawPayload, canonicalTeams = null, reso
 			description: String(desc || actionType || ''),
 			home_score: runningHomeScore,
 			away_score: runningAwayScore,
-			loc_x: action.coordinates?.x ?? action.loc_x ?? action.x ?? null,
-			loc_y: action.coordinates?.y ?? action.loc_y ?? action.y ?? null,
+			loc_x: shotCoordinate?.x ?? action.coordinates?.x ?? action.loc_x ?? action.x ?? null,
+			loc_y: shotCoordinate?.y ?? action.coordinates?.y ?? action.loc_y ?? action.y ?? null,
 			shot_distance: action.shotDistance ?? action.distance ?? null,
 			is_scoring_play: isScoring
 		});
