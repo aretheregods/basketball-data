@@ -421,9 +421,20 @@ function buildStintsFromEvents(gameId, events, competitionId = null, payloadHome
 			// and team turnovers). Match the player-stat possession inputs by counting only
 			// events with a resolved player actor; the source event itself remains preserved.
 			if (evt.player_id) {
+				// A rebound credited immediately after a missed free throw is a dead-ball
+				// rebound: the provider logs it, but the ball was not in play, and the
+				// official box score never counts it as an offensive rebound. Counting it
+				// as a possession-ending event subtracts a possession that does not exist
+				// and deflates the live-time possession estimate. The event itself stays
+				// in the stream; only its possession weight is withheld.
+				const previousEvent = pEvents[i - 1];
+				const followsMissedFreeThrow = previousEvent !== undefined
+					&& String(previousEvent.event_type || '').toUpperCase() === 'FTA';
 				if (isFieldGoal) stintFga++;
 				else if (isFreeThrow) stintFta++;
-				else if (isRebound && String(evt.sub_type || '').toLowerCase().includes('off')) stintOreb++;
+				else if (isRebound && String(evt.sub_type || '').toLowerCase().includes('off')) {
+					if (!followsMissedFreeThrow) stintOreb++;
+				}
 				else if (isTurnover) stintTov++;
 			}
 

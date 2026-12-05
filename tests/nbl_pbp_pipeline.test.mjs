@@ -584,3 +584,19 @@ test.describe('NBL PBP Pipeline Integration Tests', () => {
 		}
 	});
 });
+
+test('NBL dead-ball rebound after a missed free throw is not a possession-ending event', () => {
+	const payload = {
+		play_by_play: [
+			{ actionNumber: 1, period: 1, gt: '10:00', actionType: 'period', subType: 'start', text: 'Start of 1st Quarter', s1: 0, s2: 0 },
+			{ actionNumber: 2, period: 1, gt: '09:00', actionType: 'freeThrow', success: false, personId: 'p1', tno: 'HOME', text: 'Free Throw Missed', s1: 0, s2: 0 },
+			{ actionNumber: 3, period: 1, gt: '09:00', actionType: 'rebound', subType: 'offensive', personId: 'p2', tno: 'HOME', text: 'Offensive Rebound', s1: 0, s2: 0 },
+		],
+	};
+	const { stints } = transformNblPbp('dead-ball-game', payload);
+	assert.equal(stints.length, 1);
+	// The free throw still weighs 0.44; the dead-ball rebound must not subtract a
+	// possession that the official box score never counted.
+	assert.equal(stints[0].possessions, 0.4);
+	assert.equal(stints[0].duration_seconds, 60);
+});

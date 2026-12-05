@@ -351,7 +351,15 @@ function buildStintsFromEvents(gameId, competitionId, events, starters = null) {
 			} else if (['FTM', 'FTA', 'FT'].some(t => typeUpper.includes(t))) {
 				stintFta++;
 			} else if (['ORB', 'OFFENSE_REBOUND'].some(t => typeUpper.includes(t))) {
-				stintOreb++;
+				// A rebound directly after a missed free throw is a dead-ball rebound:
+				// the provider logs it, but the ball was not live and the official box
+				// score never counts it as an offensive rebound. Subtracting it would
+				// deflate the possession estimate, so the event stays in the stream
+				// and only its possession weight is withheld.
+				const previousEvent = pEvents[i - 1];
+				const followsMissedFreeThrow = previousEvent !== undefined
+					&& String(previousEvent.event_type || '').toUpperCase().includes('FTA');
+				if (!followsMissedFreeThrow) stintOreb++;
 			} else if (['TOV', 'TO', 'TURNOVER'].some(t => typeUpper.includes(t))) {
 				stintTov++;
 			}
