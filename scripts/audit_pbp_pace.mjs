@@ -105,6 +105,43 @@ function percentile(sorted, fraction) {
 }
 
 /**
+ * @description Reports where live-time pace disagrees most with box pace.
+ * @param {Array<{gameId: string, date: string | null, boxPace: number, pbpPace: number, difference: number, liveSeconds: number, liveCoverage: number, stints: number}>} comparisons - Matched games.
+ * @returns {Record<string, unknown>} Top disagreements and live-coverage bands.
+ */
+function summarizeDisagreements(comparisons) {
+  const threshold = 2;
+  const sorted = [...comparisons].sort((a, b) => b.difference - a.difference);
+  const bands = [
+    { label: 'under_100_percent', test: (value) => value < 1.0 },
+    { label: '100_to_105_percent', test: (value) => value >= 1.0 && value < 1.05 },
+    { label: '105_percent_and_over', test: (value) => value >= 1.05 },
+  ];
+  const mean = (values) => values.length
+    ? Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(4))
+    : null;
+  return {
+    threshold,
+    gamesOverThreshold: comparisons.filter((row) => row.difference > threshold).length,
+    shareOverThreshold: comparisons.length
+      ? Number((comparisons.filter((row) => row.difference > threshold).length / comparisons.length).toFixed(4))
+      : null,
+    top: sorted.slice(0, 10),
+    byLiveCoverage: bands.map((band) => {
+      const rows = comparisons.filter((row) => band.test(row.liveCoverage));
+      const values = rows.map((row) => row.difference).sort((a, b) => a - b);
+      return {
+        band: band.label,
+        games: rows.length,
+        meanAbsoluteDifference: mean(values),
+        p95AbsoluteDifference: percentile(values, 0.95),
+        maxAbsoluteDifference: values.length ? values.at(-1) : null,
+      };
+    }),
+  };
+}
+
+/**
  * @description Reads one league's completed games and measures live-time pace against box pace.
  * @param {{league: string, file: string, gameLengthMinutes: number}} league - League source.
  * @returns {Record<string, unknown>} League result.
@@ -126,6 +163,7 @@ function auditLeague(league) {
   let shortLiveTime = 0;
   let noTeamRows = 0;
   let boxUnavailable = 0;
+  const comparisons = [];
 
   for (const game of finalGames) {
     const stints = db.prepare(
@@ -158,6 +196,14 @@ function auditLeague(league) {
     boxPaces.push(box);
     pbpPaces.push(live.value);
     differences.push(Math.abs(live.value - box));
+    comparisons.push({
+      gameId: game.id, date: game.scheduled_start ?? null,
+      boxPace: Number(box.toFixed(4)), pbpPace: Number(live.value.toFixed(4)),
+      difference: Number(Math.abs(live.value - box).toFixed(4)),
+      liveSeconds: Number(live.liveSeconds.toFixed(2)),
+      liveCoverage: Number(live.coverage.toFixed(4)),
+      stints: stints.length,
+    });
     if (!Number.isFinite(box)) boxUnavailable += 1;
   }
 
@@ -184,6 +230,7 @@ function auditLeague(league) {
       shortLiveTime,
       noTeamRows,
     },
+    disagreement: summarizeDisagreements(comparisons),
     agreement: differences.length === 0 ? null : {
       games: differences.length,
       boxPaceMean: Number(boxMean.toFixed(4)),
@@ -210,7 +257,7 @@ const results = LEAGUES.map((league) => {
 const report = {
   version: 'pbp-live-time-pace-audit-v1',
   generatedAt: new Date().toISOString(),
-  method: 'For each completed game, sum stint duration_seconds and possessions, skip zero-duration intervals, require at least 95% of the documented game length as live exposure, and compute (possessions / 2) / (liveSeconds / 60) * gameLengthMinutes. Compare that with the mean of the two team rows\' box pace (FGA - OREB + TOV + 0.44 * FTA) / minutes * gameLengthMinutes.',
+  method: 'For each completed game, sum stint duration_seconds and possessions, skip zero-duration intervals, require at least 95% of the documented game length as live exposure, and compute (possessions / 2) / (liveSeconds / 60) * gameLengthMinutes. Compare that with the mean of the two team rows\' box pace (FGA - OREB + TOV + 0.44 * FTA) / minutes * gameLengthMinutes; report the largest disagreements and their live-coverage bands as validation, not as a replacement.',
   caveat: 'The stint possession count is the transformer\'s game possession estimate, not a provider-measured pace field for these six leagues. Agreement with the box estimate does not validate either one as provider parity.',
   leagues: results,
 };
