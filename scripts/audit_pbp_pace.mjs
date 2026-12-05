@@ -142,6 +142,98 @@ function summarizeDisagreements(comparisons) {
 }
 
 /**
+ * @description Converts a clock string to elapsed seconds remaining.
+ * @param {string | null} clock - Clock in MM:SS form.
+ * @returns {number | null} Seconds remaining, or null.
+ */
+function clockSeconds(clock) {
+  if (typeof clock !== 'string' || !clock.includes(':')) return null;
+  const [minutes, seconds] = clock.split(':').map(Number);
+  if (!Number.isFinite(minutes) || !Number.isFinite(seconds)) return null;
+  return minutes * 60 + seconds;
+}
+
+/**
+ * @description Measures stint overlap and period-time overflow for one game.
+ *
+ * Stints are intervals over a period. Two intervals overlap when a later-starting
+ * stint ends before an earlier-starting stint ends. A period whose stints add up
+ * to more than its documented length has duplicated or overlapping live time.
+ * @param {Array<{period: number, start_clock: string | null, end_clock: string | null, duration_seconds: number | null}>} stints - Stint rows.
+ * @param {number} gameLengthMinutes - Documented period length in minutes.
+ * @returns {Record<string, unknown>} Overlap count, overflowing periods and by-period seconds.
+ */
+function stintDiagnostics(stints, gameLengthMinutes) {
+  const byPeriod = new Map();
+  for (const stint of stints) {
+    const key = Number(stint.period);
+    if (!byPeriod.has(key)) byPeriod.set(key, []);
+    byPeriod.get(key).push(stint);
+  }
+  let overlappingStints = 0;
+  const periodSeconds = {};
+  const periodsOverLength = [];
+  // These leagues play four periods, so a single period cannot exceed a
+  // quarter of the documented game length. Comparing against the full game
+  // length would hide the exact overflow this diagnosis is looking for.
+  const limit = (gameLengthMinutes / 4) * 60 + 1;
+  for (const [period, rows] of [...byPeriod.entries()].sort((a, b) => a[0] - b[0])) {
+    const seconds = rows.reduce((sum, row) => sum + (Number(row.duration_seconds) || 0), 0);
+    periodSeconds[period] = Number(seconds.toFixed(2));
+    if (seconds > limit) periodsOverLength.push(period);
+    for (let i = 0; i < rows.length; i += 1) {
+      for (let j = i + 1; j < rows.length; j += 1) {
+        const a = rows[i];
+        const b = rows[j];
+        const aStart = clockSeconds(a.start_clock);
+        const aEnd = clockSeconds(a.end_clock);
+        const bStart = clockSeconds(b.start_clock);
+        const bEnd = clockSeconds(b.end_clock);
+        if (aStart === null || aEnd === null || bStart === null || bEnd === null) continue;
+        if (Math.min(aStart, bStart) > Math.max(aEnd, bEnd)) overlappingStints += 1;
+      }
+    }
+  }
+  return {
+    overlappingStints,
+    periodsOverLength,
+    periodSeconds,
+    periodTimeOverflow: periodsOverLength.length > 0,
+  };
+}
+
+/**
+ * @description Finds a visible cause for one large pace disagreement.
+ * @param {import('node:sqlite').DatabaseSync} db - League database.
+ * @param {string} gameId - Game identifier.
+ * @param {Array<{duration_seconds: number | null, possessions: number | null}>} stints - Stint rows.
+ * @param {number} gameLengthMinutes - Documented period length in minutes.
+ * @returns {Record<string, unknown>} Diagnosis and its evidence.
+ */
+function diagnoseGame(db, gameId, stints, gameLengthMinutes) {
+  const diag = stintDiagnostics(stints, gameLengthMinutes);
+  const events = db.prepare(
+    `SELECT COUNT(*) AS total, COUNT(DISTINCT event_type || '|' || COALESCE(sub_type,'') || '|' || COALESCE(clock,'') || '|' || COALESCE(player_id,'') || '|' || COALESCE(description,'') || '|' || COALESCE(home_score,'') || '|' || COALESCE(away_score,'')) AS distinct_rows FROM game_play_by_play WHERE game_id=?`,
+  ).get(gameId);
+  const total = Number(events?.total ?? 0);
+  const distinct = Number(events?.distinct_rows ?? 0);
+  const duplicateShare = total ? Number(((total - distinct) / total).toFixed(4)) : 0;
+  let diagnosis = 'possession_estimate_mismatch';
+  if (duplicateShare > 0.02) diagnosis = 'duplicate_play_by_play_events';
+  else if (diag.periodTimeOverflow) diagnosis = 'stint_period_time_overflow';
+  else if (diag.overlappingStints > 0) diagnosis = 'overlapping_stints';
+  return {
+    diagnosis,
+    duplicatePbpEventShare: duplicateShare,
+    pbpEvents: total,
+    distinctPbpEvents: distinct,
+    overlappingStints: diag.overlappingStints,
+    periodsOverLength: diag.periodsOverLength,
+    periodSeconds: diag.periodSeconds,
+  };
+}
+
+/**
  * @description Reads one league's completed games and measures live-time pace against box pace.
  * @param {{league: string, file: string, gameLengthMinutes: number}} league - League source.
  * @returns {Record<string, unknown>} League result.
@@ -164,10 +256,11 @@ function auditLeague(league) {
   let noTeamRows = 0;
   let boxUnavailable = 0;
   const comparisons = [];
+  const diagnoses = new Map();
 
   for (const game of finalGames) {
     const stints = db.prepare(
-      'SELECT duration_seconds, possessions' + (hasSource ? ', possession_source' : '') + ' FROM game_stints WHERE game_id=?',
+      'SELECT duration_seconds, possessions, period, start_clock, end_clock' + (hasSource ? ', possession_source' : '') + ' FROM game_stints WHERE game_id=?',
     ).all(game.id);
     if (stints.length === 0) continue;
     gamesWithStints += 1;
@@ -196,14 +289,21 @@ function auditLeague(league) {
     boxPaces.push(box);
     pbpPaces.push(live.value);
     differences.push(Math.abs(live.value - box));
-    comparisons.push({
+    const difference = Math.abs(live.value - box);
+    const row = {
       gameId: game.id, date: game.scheduled_start ?? null,
       boxPace: Number(box.toFixed(4)), pbpPace: Number(live.value.toFixed(4)),
-      difference: Number(Math.abs(live.value - box).toFixed(4)),
+      difference: Number(difference.toFixed(4)),
       liveSeconds: Number(live.liveSeconds.toFixed(2)),
       liveCoverage: Number(live.coverage.toFixed(4)),
       stints: stints.length,
-    });
+    };
+    if (box > 0 && difference / box > 0.25) {
+      const diagnosis = diagnoseGame(db, game.id, stints, league.gameLengthMinutes);
+      Object.assign(row, diagnosis);
+      diagnoses.set(diagnosis.diagnosis, (diagnoses.get(diagnosis.diagnosis) ?? 0) + 1);
+    }
+    comparisons.push(row);
     if (!Number.isFinite(box)) boxUnavailable += 1;
   }
 
@@ -231,6 +331,7 @@ function auditLeague(league) {
       noTeamRows,
     },
     disagreement: summarizeDisagreements(comparisons),
+    largeDisagreementCauses: Object.fromEntries([...diagnoses.entries()].sort()),
     agreement: differences.length === 0 ? null : {
       games: differences.length,
       boxPaceMean: Number(boxMean.toFixed(4)),
