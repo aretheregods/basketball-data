@@ -19,9 +19,10 @@ test('the league registry covers nine catalogs and names every gap', () => {
 		if (entry.reference !== 'none') {
 			assert.ok(entry.referenceSource, `${entry.league} names its reference source`);
 		}
-		// A league is scorable only with both numeric event codes and a count
-		// reference; every other league must say which part is missing.
-		const scorable = entry.eventSchema === 'numeric' && entry.reference === 'provider-team-possessions';
+		// A league is scorable with a count reference and an event stream: the
+		// numeric codes, or the crosswalk for a provider-string catalog.
+		const scorable = entry.reference === 'provider-team-possessions'
+			|| entry.reference === 'provider-shared-game-estimate';
 		if (scorable) assert.equal(entry.blockedReason, null);
 		else assert.ok(entry.blockedReason, `${entry.league} names what is missing`);
 	}

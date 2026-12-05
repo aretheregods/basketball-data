@@ -26,6 +26,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { countNbaPossessions } from '../src/utils/possession_reconciliation.mjs';
+import { crosswalkProviderEvents } from '../src/utils/provider_event_codes.mjs';
 import {
 	compareNbaCandidateWithProvider,
 	evaluateAcceptance,
@@ -63,9 +64,7 @@ export const POSSESSION_CANDIDATE_LEAGUES = [
 		eventSchema: 'provider-string',
 		reference: 'provider-shared-game-estimate',
 		referenceSource: 'team_game_stats provider_metrics.poss (shared game estimate, 602 games)',
-		blockedReason: 'The candidate rules are written against the numeric event types and this catalog '
-			+ 'stores provider strings (2FGM, DRB, FOUL, …). The provider does publish a shared game '
-			+ '`poss`, so a documented event-type crosswalk would make this league measurable.',
+		blockedReason: null,
 	},
 	{
 		league: 'nbl',
@@ -73,10 +72,10 @@ export const POSSESSION_CANDIDATE_LEAGUES = [
 		eventSchema: 'provider-string',
 		reference: 'none',
 		referenceSource: null,
-		blockedReason: 'The candidate rules are written against the numeric event types and this catalog '
-			+ 'stores provider strings. The provider publishes possession start markers (48,337 rows), not '
-			+ 'a count: the separate marker rebuild already fails its own declared ±2.0 gate (2.79 raw / '
-			+ '2.14 normalised absolute count difference), so there is no count to score here.',
+		blockedReason: 'The crosswalk produces a numeric stream, but the provider publishes possession '
+			+ 'start markers (48,337 rows) rather than a count, and the separate marker rebuild already '
+			+ 'fails its own declared ±2.0 gate (2.79 raw / 2.14 normalised absolute count difference), '
+			+ 'so there is no count to score against.',
 	},
 	{
 		league: 'euroleague',
@@ -84,8 +83,8 @@ export const POSSESSION_CANDIDATE_LEAGUES = [
 		eventSchema: 'provider-string',
 		reference: 'none',
 		referenceSource: null,
-		blockedReason: 'Provider strings instead of numeric event types, and the widget payload publishes '
-			+ 'no per-team possession count, so neither the candidate nor a reference exists.',
+		blockedReason: 'The crosswalk produces a numeric stream, but the widget payload publishes no '
+			+ 'per-team possession count, so there is no reference to score against.',
 	},
 	{
 		league: 'eurocup',
@@ -93,8 +92,8 @@ export const POSSESSION_CANDIDATE_LEAGUES = [
 		eventSchema: 'provider-string',
 		reference: 'none',
 		referenceSource: null,
-		blockedReason: 'Provider strings instead of numeric event types, and the widget payload publishes '
-			+ 'no per-team possession count, so neither the candidate nor a reference exists.',
+		blockedReason: 'The crosswalk produces a numeric stream, but the widget payload publishes no '
+			+ 'per-team possession count, so there is no reference to score against.',
 	},
 	{
 		league: 'bnxt',
@@ -102,8 +101,8 @@ export const POSSESSION_CANDIDATE_LEAGUES = [
 		eventSchema: 'provider-string',
 		reference: 'none',
 		referenceSource: null,
-		blockedReason: 'Provider strings instead of numeric event types, and the widget payload publishes '
-			+ 'no per-team possession count, so neither the candidate nor a reference exists.',
+		blockedReason: 'The crosswalk produces a numeric stream, but the widget payload publishes no '
+			+ 'per-team possession count, so there is no reference to score against.',
 	},
 	{
 		league: 'korisliiga',
@@ -111,8 +110,8 @@ export const POSSESSION_CANDIDATE_LEAGUES = [
 		eventSchema: 'provider-string',
 		reference: 'none',
 		referenceSource: null,
-		blockedReason: 'Provider strings instead of numeric event types, and the widget payload publishes '
-			+ 'no per-team possession count, so neither the candidate nor a reference exists.',
+		blockedReason: 'The crosswalk produces a numeric stream, but the widget payload publishes no '
+			+ 'per-team possession count, so there is no reference to score against.',
 	},
 	{
 		league: 'cba',
@@ -120,8 +119,8 @@ export const POSSESSION_CANDIDATE_LEAGUES = [
 		eventSchema: 'provider-string',
 		reference: 'none',
 		referenceSource: null,
-		blockedReason: 'Provider strings instead of numeric event types, and the provider payload publishes '
-			+ 'no per-team possession count, so neither the candidate nor a reference exists.',
+		blockedReason: 'The crosswalk produces a numeric stream, but the provider payload publishes no '
+			+ 'per-team possession count, so there is no reference to score against.',
 	},
 ];
 
@@ -143,15 +142,18 @@ function parseFlags(argv) {
 /**
  * @description Scores the candidate against a provider `possessions` value that
  * is stored per team row in `team_game_stats.provider_metrics`.
- * @param {string} databasePath - Catalog path.
- 	 * @returns {{pairedGames: number, closedGames: number, candidate: ReturnType<typeof summarise>, boxFormula: ReturnType<typeof summarise>, closedCandidate: ReturnType<typeof summarise>, closedBoxFormula: ReturnType<typeof summarise>, acceptance: ReturnType<typeof evaluateAcceptance>, unresolvedReasonGameCounts: Record<string, number>}} Measurement.
+  * @param {string} databasePath - Catalog path.
+ * @param {{league?: string, metricKey?: string, sharedGameEstimate?: boolean}} [options] - Provider
+ *   metric key, and the catalog whose stored event strings need crosswalking first.
+	 * @returns {{pairedGames: number, closedGames: number, candidate: ReturnType<typeof summarise>, boxFormula: ReturnType<typeof summarise>, closedCandidate: ReturnType<typeof summarise>, closedBoxFormula: ReturnType<typeof summarise>, acceptance: ReturnType<typeof evaluateAcceptance>, unresolvedReasonGameCounts: Record<string, number>, crosswalked: boolean}} Measurement.
  */
-export function measureStoredProviderPossessions(databasePath) {
+export function measureStoredProviderPossessions(databasePath, options = {}) {
+	const metricKey = options.metricKey || 'possessions';
 	const db = new DatabaseSync(databasePath, { readOnly: true });
 	try {
 		const providerRows = db.prepare(
-			"SELECT game_id, team_id, provider_metrics FROM team_game_stats "
-			+ "WHERE provider_metrics LIKE '%\"possessions\"%'",
+			'SELECT game_id, team_id, provider_metrics FROM team_game_stats '
+			+ `WHERE provider_metrics LIKE '%"${metricKey}"%'`,
 		).all();
 		/** @type {Map<string, Map<string, number>>} */
 		const providerByGame = new Map();
@@ -163,7 +165,7 @@ export function measureStoredProviderPossessions(databasePath) {
 			} catch {
 				continue;
 			}
-			const possessions = Number(metrics?.possessions);
+			const possessions = Number(metrics?.[metricKey]);
 			if (!Number.isFinite(possessions)) continue;
 			if (!providerByGame.has(gameId)) providerByGame.set(gameId, new Map());
 			providerByGame.get(gameId)?.set(String(row.team_id), possessions);
@@ -183,12 +185,18 @@ export function measureStoredProviderPossessions(databasePath) {
 		for (const [gameId, providerByTeam] of providerByGame) {
 			const game = db.prepare('SELECT home_team_id, away_team_id FROM games WHERE id=?').get(gameId);
 			if (!game) continue;
-			const events = db.prepare(
+			const storedEvents = db.prepare(
 				'SELECT period, clock, event_type, sub_type, team_id, player_id, description, '
 				+ 'home_score, away_score, shot_result FROM game_play_by_play WHERE game_id=? '
 				+ 'ORDER BY period, seconds_remaining DESC, CAST(event_id AS INTEGER)',
 			).all(gameId);
-			if (!events.length) continue;
+			if (!storedEvents.length) continue;
+			// A provider-string catalog cannot feed the numeric rules directly: the
+			// crosswalk produces the numeric stream, and an ignored row is dropped
+			// rather than given a code the rules would act on.
+			const events = options.league
+				? crosswalkProviderEvents(storedEvents, options.league).events
+				: storedEvents;
 			// Some catalogs leave `team_id` null on a rebound or turnover row even
 			// though the description names the team. The candidate takes the team
 			// names for exactly that case, so supply the catalog's own names rather
@@ -244,6 +252,7 @@ export function measureStoredProviderPossessions(databasePath) {
 			closedBoxFormula: summarise(closedBoxDiffs),
 			acceptance: evaluateAcceptance(candidate, boxFormula),
 			unresolvedReasonGameCounts: Object.fromEntries([...unresolvedReasons].sort()),
+			crosswalked: Boolean(options.league),
 		};
 	} finally {
 		db.close();
@@ -301,7 +310,7 @@ export async function auditPossessionCandidateCoverage({ databaseRoot, rawRoot, 
 			});
 			continue;
 		}
-		if (entry.eventSchema !== 'numeric' || entry.reference === 'none') {
+		if (entry.reference === 'none') {
 			const games = (() => {
 				const db = new DatabaseSync(databasePath, { readOnly: true });
 				try {
@@ -321,7 +330,9 @@ export async function auditPossessionCandidateCoverage({ databaseRoot, rawRoot, 
 			});
 			continue;
 		}
-		const measurement = measureStoredProviderPossessions(databasePath);
+		const measurement = measureStoredProviderPossessions(databasePath, entry.reference === 'provider-shared-game-estimate'
+			? { league: entry.league, metricKey: 'poss', sharedGameEstimate: true }
+			: { metricKey: 'possessions' });
 		leagues.push({
 			league: entry.league,
 			status: recordStatus(measurement.acceptance.accepted),
@@ -332,6 +343,7 @@ export async function auditPossessionCandidateCoverage({ databaseRoot, rawRoot, 
 			closedGames: measurement.closedGames,
 			candidate: measurement.candidate,
 			boxFormula: measurement.boxFormula,
+			crosswalked: measurement.crosswalked,
 			closedCandidate: measurement.closedCandidate,
 			closedBoxFormula: measurement.closedBoxFormula,
 			acceptance: {
