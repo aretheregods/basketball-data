@@ -32,6 +32,8 @@
 		"build:europe-player-crosswalk": "node scripts/build_europe_player_crosswalk.mjs",
 		"audit:nba-possession-state": "node scripts/audit_nba_possession_state.mjs",
 		"audit:nba-possession-candidate": "node scripts/audit_nba_provider_possession_candidate.mjs",
+		"audit:possession-candidate-coverage": "node scripts/audit_possession_candidate_league_coverage.mjs",
+		"audit:stint-possession-rule": "node scripts/audit_stint_possession_rule.mjs",
 		"audit:nbl-pbp-candidate": "node scripts/audit_nbl_pbp_candidate_transform.mjs",
 		"capture:nbl-missing-pbp": "node scripts/capture_nbl_missing_pbp.mjs",
 		"verify:nbl-missing-pbp": "node scripts/verify_nbl_missing_pbp_candidate.mjs",

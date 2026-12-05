@@ -31,6 +31,30 @@ const DEFAULT_DATABASE = 'data/SQL/NBA.sqlite';
 const DEFAULT_RAW = 'data/raw/nba/provider-native';
 
 /**
+ * @description The declared acceptance bar for carrying this event-derived
+ * possession count as an analysis input, applied per league-season.
+ *
+ * None of these numbers is fitted to a measurement. `maxMeanAbsoluteDifference`
+ * is the repository's existing ±2.0 count gate from
+ * `src/core/possession_boundaries.py` (`INFERRED_MAX_COUNT_DIFFERENCE`, declared
+ * 2026-12-03 for the NBL marker rebuild), reused here rather than invented for
+ * this series. `minWithinOneShare` is a tail guard: an average inside the bar
+ * must not hide a heavy tail, and one possession on a ~100-possession game is
+ * about a 1% relative error in the per-possession response. It was declared on
+ * 2026-12-05, when the first NBA measurement already existed, so it may only be
+ * tightened later, never loosened; a season that fails keeps the labelled box
+ * estimate instead of receiving a smoothed count. `beatBoxFormula` requires the
+ * candidate to be strictly closer than the estimate it would replace, so a
+ * rejection of the box formula is earned rather than asserted.
+ */
+export const NBA_POSSESSION_ACCEPTANCE = {
+	maxMeanAbsoluteDifference: 2.0,
+	minWithinOneShare: 0.9,
+	beatBoxFormula: true,
+	declaredAt: '2026-12-05',
+};
+
+/**
  * @description Parses `--name=value` pairs from the command line.
  * @param {string[]} argv - `process.argv.slice(2)`.
  * @returns {Record<string, string>} Flag values by name.
@@ -83,6 +107,45 @@ export function estimateTeamBoxPossessions(row) {
 	if (values.some((value) => value === null || !Number.isFinite(value))) return null;
 	const [fga, oreb, tov, fta] = /** @type {number[]} */ (values);
 	return fga - oreb + tov + 0.44 * fta;
+}
+
+/**
+ * @description Applies the declared acceptance bar to one season's measurement.
+ * @param {{mae: number, within1: number, count: number}} candidate - Candidate summary.
+ * @param {{mae: number}} boxSummary - Box formula summary on the same games.
+ * @returns {{accepted: boolean, criteria: Array<{name: string, bar: string, measured: number, passed: boolean}>, reason: string|null}} Verdict.
+ */
+export function evaluateAcceptance(candidate, boxSummary) {
+	const bar = NBA_POSSESSION_ACCEPTANCE;
+	const withinOneShare = candidate.count ? candidate.within1 / candidate.count : 0;
+	const criteria = [
+		{
+			name: 'meanAbsoluteDifference',
+			bar: `<= ${bar.maxMeanAbsoluteDifference} possessions per team-game`,
+			measured: candidate.mae,
+			passed: candidate.mae <= bar.maxMeanAbsoluteDifference,
+		},
+		{
+			name: 'withinOnePossessionShare',
+			bar: `>= ${bar.minWithinOneShare}`,
+			measured: Math.round(withinOneShare * 10000) / 10000,
+			passed: withinOneShare >= bar.minWithinOneShare,
+		},
+		{
+			name: 'beatBoxFormula',
+			bar: 'candidate MAE < box formula MAE on the same games',
+			measured: candidate.mae,
+			passed: !bar.beatBoxFormula || candidate.mae < boxSummary.mae,
+		},
+	];
+	const failed = criteria.filter((criterion) => !criterion.passed);
+	return {
+		accepted: failed.length === 0,
+		criteria,
+		reason: failed.length === 0
+			? null
+			: failed.map((criterion) => `${criterion.name} ${criterion.measured} misses ${criterion.bar}`).join('; '),
+	};
 }
 
 /**
@@ -179,10 +242,15 @@ export async function compareNbaCandidateWithProvider({ databasePath, rawRoot })
 
 		/** @type {Array<{gameId: string, season: string, providerHome: number, providerAway: number, candidateHome: number, candidateAway: number, candidateHomeDiff: number, candidateAwayDiff: number, boxHome: number|null, boxAway: number|null, boxHomeDiff: number|null, boxAwayDiff: number|null}>} */
 		const paired = [];
+		/** @type {Map<string, number>} */
+		const pairedUnresolvedReasonGames = new Map();
 		for (const [gameId, providerPossessions] of provider.byGame) {
 			const game = gameRows.get(gameId);
 			const gameCandidate = candidate.get(gameId);
 			if (!game || !gameCandidate) continue;
+			for (const reason of gameCandidate.reasons) {
+				pairedUnresolvedReasonGames.set(reason, (pairedUnresolvedReasonGames.get(reason) || 0) + 1);
+			}
 			const teamRows = db.prepare(
 				'SELECT team_id, fga, oreb, tov, fta FROM team_game_stats WHERE game_id=?',
 			).all(gameId);
@@ -225,15 +293,23 @@ export async function compareNbaCandidateWithProvider({ databasePath, rawRoot })
 		for (const season of [...new Set(paired.map((game) => game.season))].sort()) {
 			const games = paired.filter((game) => game.season === season);
 			const resolved = games.filter((game) => (candidate.get(game.gameId)?.unresolved ?? 1) === 0);
+			const candidateSummary = summarise(games
+				.flatMap((game) => [game.candidateHomeDiff, game.candidateAwayDiff]));
+			const boxSummary = summarise(games.flatMap((game) => [game.boxHomeDiff, game.boxAwayDiff])
+				.filter((value) => value !== null));
+			const verdict = evaluateAcceptance(candidateSummary, boxSummary);
 			bySeason.push({
 				season,
 				pairedGames: games.length,
 				resolvedGames: resolved.length,
-				candidateMae: summarise(games.flatMap((game) => [game.candidateHomeDiff, game.candidateAwayDiff])).mae,
+				candidateMae: candidateSummary.mae,
+				candidateWithinOneShare: candidateSummary.count
+					? Math.round((candidateSummary.within1 / candidateSummary.count) * 10000) / 10000
+					: 0,
 				candidateResolvedMae: summarise(resolved
 					.flatMap((game) => [game.candidateHomeDiff, game.candidateAwayDiff])).mae,
-				boxMae: summarise(games.flatMap((game) => [game.boxHomeDiff, game.boxAwayDiff])
-					.filter((value) => value !== null)).mae,
+				boxMae: boxSummary.mae,
+				acceptance: { accepted: verdict.accepted, reason: verdict.reason },
 			});
 		}
 
@@ -258,10 +334,19 @@ export async function compareNbaCandidateWithProvider({ databasePath, rawRoot })
 			pairedGames: paired.length,
 			pairedResolvedGames: resolvedPaired.length,
 			pairedUnresolvedGames: paired.length - resolvedPaired.length,
+			pairedUnresolvedReasonGameCounts: Object.fromEntries([...pairedUnresolvedReasonGames].sort()),
 			candidate: summarise(candidateDiffs),
 			candidateResolvedGamesOnly: summarise(resolvedCandidateDiffs),
 			boxFormula: summarise(boxDiffs),
 			boxFormulaResolvedGamesOnly: summarise(resolvedBoxDiffs),
+			acceptance: {
+				...evaluateAcceptance(summarise(candidateDiffs), summarise(boxDiffs)),
+				bar: NBA_POSSESSION_ACCEPTANCE,
+				scope: 'all paired NBA games, one league-season series per season',
+				notClaimed: 'This accepts the event-derived count as a labelled analysis input within '
+					+ 'the declared tolerance. It is not provider parity (the reference is also event-derived), '
+					+ 'it does not cover the other eight leagues, and it does not change the RAPM inputs by itself.',
+			},
 			bySeason,
 			largestResiduals,
 			interpretation: 'The provider advanced-box possession count is the reference; '

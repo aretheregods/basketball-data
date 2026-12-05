@@ -4,10 +4,48 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+	NBA_POSSESSION_ACCEPTANCE,
 	estimateTeamBoxPossessions,
+	evaluateAcceptance,
 	loadProviderPossessions,
 	summarise,
 } from '../scripts/audit_nba_provider_possession_candidate.mjs';
+
+test('the declared bar is the repository count gate plus a tail guard', () => {
+	// Pinned so loosening the bar after a measurement is a failing change, not an
+	// edit nobody notices. The 2.0 is `INFERRED_MAX_COUNT_DIFFERENCE` from
+	// `src/core/possession_boundaries.py`, not a number fitted to this series.
+	assert.deepEqual(NBA_POSSESSION_ACCEPTANCE, {
+		maxMeanAbsoluteDifference: 2.0,
+		minWithinOneShare: 0.9,
+		beatBoxFormula: true,
+		declaredAt: '2026-12-05',
+	});
+});
+
+test('acceptance passes only when every criterion passes', () => {
+	const candidate = { count: 100, mae: 0.5, within1: 95 };
+	const verdict = evaluateAcceptance(candidate, { mae: 2 });
+	assert.equal(verdict.accepted, true);
+	assert.equal(verdict.reason, null);
+
+	const tooImprecise = evaluateAcceptance({ count: 100, mae: 2.5, within1: 95 }, { mae: 2 });
+	assert.equal(tooImprecise.accepted, false);
+	assert.match(String(tooImprecise.reason), /meanAbsoluteDifference/);
+
+	const heavyTail = evaluateAcceptance({ count: 100, mae: 0.5, within1: 89 }, { mae: 2 });
+	assert.equal(heavyTail.accepted, false);
+	assert.match(String(heavyTail.reason), /withinOnePossessionShare/);
+
+	const notBetterThanBox = evaluateAcceptance({ count: 100, mae: 2, within1: 95 }, { mae: 2 });
+	assert.equal(notBetterThanBox.accepted, false);
+	assert.match(String(notBetterThanBox.reason), /beatBoxFormula/);
+});
+
+test('acceptance is exactly at the bar, not only inside it', () => {
+	assert.equal(evaluateAcceptance({ count: 100, mae: 2, within1: 90 }, { mae: 2.5 }).accepted, true);
+	assert.equal(evaluateAcceptance({ count: 100, mae: 2.001, within1: 90 }, { mae: 2.5 }).accepted, false);
+});
 
 test('summarise reports zeros for no paired differences', () => {
 	assert.deepEqual(summarise([]), {
