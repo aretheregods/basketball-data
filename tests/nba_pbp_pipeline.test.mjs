@@ -443,7 +443,9 @@ test('NBA PBP timeouts cover both stalled requests and stalled response bodies',
 		};
 		const harvester = new NbaPbpHarvester({ requestTimeoutMs: 20 });
 		assert.deepEqual(await harvester.fetchNbaPbp('0022300999', 'pbp_timeout_test'), mockStatsApiPbpResponse);
-		assert.equal(calls, 2);
+		// The CDN feed is tried first, so a stalled CDN costs one attempt, a page attempt,
+		// and then the Stats fallback that answers with JSON.
+		assert.equal(calls, 3);
 	}
 });
 
@@ -464,7 +466,7 @@ test('NBA PBP rejects empty, invalid and unrelated responses and reaches the Sta
 test('NBA PBP reports every exhausted source', async () => {
 	const { NbaPbpHarvester } = await import('../src/scrapers/nba/harvesters/NbaPbpHarvester.mjs');
 	fetchMock = async () => ({ ok: false, status: 404 });
-	await assert.rejects(new NbaPbpHarvester().fetchNbaPbp('0022300999', 'pbp_failure_test'), /All PBP sources failed.*www.nba.com.*cdn.nba.com.*stats.nba.com/);
+	await assert.rejects(new NbaPbpHarvester().fetchNbaPbp('0022300999', 'pbp_failure_test'), /All PBP sources failed.*cdn.nba.com.*www.nba.com.*stats.nba.com/);
 });
 
 test('NBA period-start rotation overrides a drifted play-by-play lineup', () => {
@@ -536,18 +538,20 @@ test('Every NBA PBP source times out and releases the game for retry', async () 
 	assert.equal(calls, 3);
 });
 
-test('NBA PBP uses the play-by-play page first without waiting for blocked API sources', async () => {
+test('NBA PBP tries the CDN feed first and falls back to the page when the CDN is blocked', async () => {
 	const { NbaPbpHarvester } = await import('../src/scrapers/nba/harvesters/NbaPbpHarvester.mjs');
 	const urls = [];
 	const playByPlay = { gameId: '0022600168', actions: mockCdnPbpResponse.game.actions };
 	fetchMock = async (url, { signal }) => {
 		urls.push(url);
-		assert.equal(url, 'https://www.nba.com/game/0022600168/play-by-play');
 		assert.ok(signal);
+		if (url.includes('cdn.nba.com')) return { ok: false, status: 403 };
+		assert.equal(url, 'https://www.nba.com/game/0022600168/play-by-play');
 		return { ok: true, text: async () => `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { playByPlay } } })}</script>` };
 	};
 	assert.deepEqual(await new NbaPbpHarvester().fetchNbaPbp('0022600168', 'page_source_test'), playByPlay);
-	assert.equal(urls.length, 1);
+	assert.match(urls[0], /^https:\/\/cdn\.nba\.com\/static\/json\/liveData\/playbyplay\/playbyplay_0022600168\.json$/);
+	assert.equal(urls.length, 2);
 });
 
 test('NBA PBP reports a page shell without embedded data and uses the V3 Stats fallback', async () => {

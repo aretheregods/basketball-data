@@ -118,7 +118,10 @@ export class NbaPbpHarvester extends HTTPClient {
 
 	/**
 	 * @description Fetches raw NBA Play-by-play payload for a given game ID with fallback mechanism.
-	 * Uses the NBA play-by-play webpage first, with CDN and Stats API fallbacks. A cached page
+	 * Tries the CDN live feed first because only that payload carries the provider's
+	 * `action.possession` marker; the game page embeds the same actions without it, so a page
+	 * capture silently downgrades a game from measured stints to the possession formula. The
+	 * page and Stats API remain fallbacks for environments where the CDN is blocked. A cached page
 	 * payload is only reused when it is complete for the game's state: for a game the catalog
 	 * already marks final, a snapshot that stops before the fourth period is refetched rather than
 	 * trusted, because the page stores whatever was on screen while the game was live.
@@ -151,7 +154,7 @@ export class NbaPbpHarvester extends HTTPClient {
 		const statsUrl = `https://stats.nba.com/stats/playbyplayv3?GameID=${cleanGameId}&StartPeriod=0&EndPeriod=14`;
 
 		const gameUrl = `https://www.nba.com/game/${cleanGameId}/play-by-play`;
-		const sources = [gameUrl, cdnUrl, statsUrl];
+		const sources = [cdnUrl, gameUrl, statsUrl];
 		const failures = [];
 		for (const url of sources) {
 			try {
