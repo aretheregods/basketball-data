@@ -1,0 +1,128 @@
+{
+  "generatedAt": "2026-12-05T00:29:11.003Z",
+  "database": "data/SQL/CBA.sqlite",
+  "seasons": [
+    {
+      "auditVersion": "cba-uptime-tolerance-sensitivity-v1",
+      "season": "2025",
+      "productionTolerancePoints": 2,
+      "productionToleranceSeconds": 5,
+      "subjects": 92,
+      "uniqueByTolerance": {
+        "1": 6,
+        "2": 0,
+        "3": 2,
+        "4": 4,
+        "5": 4,
+        "6": 5
+      },
+      "newlyResolved": [
+        {
+          "gameId": "CBA2025_100105912",
+          "firstTolerance": 1,
+          "coverage": 0.65375,
+          "fiveSeconds": 1569
+        },
+        {
+          "gameId": "CBA2025_100106085",
+          "firstTolerance": 1,
+          "coverage": 0.771667,
+          "fiveSeconds": 1852
+        },
+        {
+          "gameId": "CBA2025_100106087",
+          "firstTolerance": 1,
+          "coverage": 0.4125,
+          "fiveSeconds": 990
+        },
+        {
+          "gameId": "CBA2025_100106155",
+          "firstTolerance": 1,
+          "coverage": 0.864167,
+          "fiveSeconds": 2074
+        },
+        {
+          "gameId": "CBA2025_100106506",
+          "firstTolerance": 1,
+          "coverage": 0.704583,
+          "fiveSeconds": 1691
+        },
+        {
+          "gameId": "CBA2025_100106524",
+          "firstTolerance": 1,
+          "coverage": 0.9525,
+          "fiveSeconds": 2286
+        },
+        {
+          "gameId": "CBA2025_100106130",
+          "firstTolerance": 3,
+          "coverage": 0.96875,
+          "fiveSeconds": 2325
+        },
+        {
+          "gameId": "CBA2025_100109765",
+          "firstTolerance": 3,
+          "coverage": 0.794583,
+          "fiveSeconds": 1907
+        },
+        {
+          "gameId": "CBA2025_100106053",
+          "firstTolerance": 4,
+          "coverage": 0.59875,
+          "fiveSeconds": 1437
+        },
+        {
+          "gameId": "CBA2025_100106210",
+          "firstTolerance": 4,
+          "coverage": 0.664167,
+          "fiveSeconds": 1594
+        },
+        {
+          "gameId": "CBA2025_100106044",
+          "firstTolerance": 6,
+          "coverage": 0.844583,
+          "fiveSeconds": 2027
+        }
+      ],
+      "newlyResolvedCount": 11,
+      "stillUnresolved": 81
+    },
+    {
+      "auditVersion": "cba-uptime-tolerance-sensitivity-v1",
+      "season": "2026",
+      "productionTolerancePoints": 2,
+      "productionToleranceSeconds": 5,
+      "subjects": 17,
+      "uniqueByTolerance": {
+        "1": 1,
+        "2": 0,
+        "3": 1,
+        "4": 1,
+        "5": 1,
+        "6": 2
+      },
+      "newlyResolved": [
+        {
+          "gameId": "CBA2026_100111254",
+          "firstTolerance": 1,
+          "coverage": 0.8625,
+          "fiveSeconds": 2070
+        },
+        {
+          "gameId": "CBA2026_100110983",
+          "firstTolerance": 3,
+          "coverage": 0.965,
+          "fiveSeconds": 2316
+        },
+        {
+          "gameId": "CBA2026_100110925",
+          "firstTolerance": 6,
+          "coverage": 0.922083,
+          "fiveSeconds": 2213
+        }
+      ],
+      "newlyResolvedCount": 3,
+      "stillUnresolved": 14
+    }
+  ]
+}

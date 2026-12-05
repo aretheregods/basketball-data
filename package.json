@@ -26,6 +26,8 @@
 		"audit:cba-transition-cases": "node scripts/audit_cba_transition_cases.mjs",
 		"audit:cba-roster-lineup-rebuild": "node scripts/audit_cba_roster_lineup_rebuild.mjs",
 		"audit:cba-exposure-gap-split": "node scripts/audit_cba_exposure_gap_split.mjs",
+		"audit:cba-uptime-tolerance-sensitivity": "node scripts/audit_cba_uptime_tolerance_sensitivity.mjs",
+		"audit:cba-zero-five-periods": "node scripts/audit_cba_zero_five_periods.mjs",
 		"harvest:cba-tencent-supplements": "node scripts/harvest_cba_tencent_supplements.mjs",
 		"harvest:cba-tencent-supplements:dry": "node scripts/harvest_cba_tencent_supplements.mjs --dry-run",
 		"harvest:cba-tencent-supplements:smoke": "node scripts/harvest_cba_tencent_supplements.mjs --smoke",

@@ -1,0 +1,786 @@
+{
+  "generatedAt": "2026-12-05T00:29:22.161Z",
+  "database": "data/SQL/CBA.sqlite",
+  "seasons": [
+    {
+      "auditVersion": "cba-zero-five-periods-v1",
+      "season": "2025",
+      "zeroPeriods": 33,
+      "gamesWithZeroPeriod": 27,
+      "periodSides": 66,
+      "byPeriod": {
+        "2": 4,
+        "3": 7,
+        "4": 20,
+        "5": 2
+      },
+      "byDriftingSide": {
+        "home": 13,
+        "away": 8,
+        "both": 12,
+        "none": 0
+      },
+      "byDepartureDirection": {
+        "under": 20,
+        "over": 25,
+        "duplicate": 0
+      },
+      "byExposureBucket": {
+        "missingPlayerRows": 15,
+        "unresolvedBoxUpTimeTargets": 18
+      },
+      "byDepartureClock": {
+        "9:09": 1,
+        "0:34": 1,
+        "5:00": 2,
+        "8:23": 1,
+        "7:35": 1,
+        "8:26": 1,
+        "7:42": 1,
+        "6:48": 1,
+        "10:00": 1,
+        "8:00": 1,
+        "7:45": 2,
+        "7:25": 1,
+        "1:27": 1,
+        "6:30": 2,
+        "6:51": 1,
+        "8:55": 1,
+        "4:30": 1,
+        "8:54": 1,
+        "7:10": 1,
+        "7:16": 1,
+        "8:28": 2,
+        "7:38": 1,
+        "8:09": 1,
+        "5:13": 1,
+        "8:32": 1,
+        "5:49": 1,
+        "7:26": 1,
+        "7:24": 1,
+        "8:03": 1,
+        "3:56": 1,
+        "6:53": 1,
+        "7:55": 1,
+        "9:01": 2,
+        "8:47": 1,
+        "6:36": 1,
+        "8:01": 1,
+        "2:42": 1,
+        "6:52": 1,
+        "5:47": 1,
+        "7:39": 1
+      },
+      "openingDepartures": 3,
+      "departureCount": 45,
+      "nonFiveSeconds": 19200,
+      "bySeasonPeriod": {
+        "2": {
+          "zeroPeriods": 4,
+          "games": 4,
+          "secondsLost": 2400
+        },
+        "3": {
+          "zeroPeriods": 7,
+          "games": 7,
+          "secondsLost": 4200
+        },
+        "4": {
+          "zeroPeriods": 20,
+          "games": 20,
+          "secondsLost": 12000
+        },
+        "5": {
+          "zeroPeriods": 2,
+          "games": 2,
+          "secondsLost": 600
+        }
+      },
+      "periods": [
+        {
+          "gameId": "CBA2025_100105800",
+          "period": 4,
+          "bucket": "missingPlayerRows",
+          "driftingSide": "both",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "9:09",
+              "direction": "under",
+              "length": 4,
+              "distinct": 4,
+              "lastFiveClock": null
+            },
+            {
+              "side": "away",
+              "departureClock": "0:34",
+              "direction": "under",
+              "length": 4,
+              "distinct": 4,
+              "lastFiveClock": "10:00"
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100105806",
+          "period": 5,
+          "bucket": "missingPlayerRows",
+          "driftingSide": "away",
+          "departures": [
+            {
+              "side": "away",
+              "departureClock": "5:00",
+              "direction": "over",
+              "length": 6,
+              "distinct": 6,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 300
+        },
+        {
+          "gameId": "CBA2025_100105814",
+          "period": 4,
+          "bucket": "unresolvedBoxUpTimeTargets",
+          "driftingSide": "home",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "8:23",
+              "direction": "over",
+              "length": 6,
+              "distinct": 6,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100105817",
+          "period": 4,
+          "bucket": "unresolvedBoxUpTimeTargets",
+          "driftingSide": "away",
+          "departures": [
+            {
+              "side": "away",
+              "departureClock": "7:35",
+              "direction": "under",
+              "length": 4,
+              "distinct": 4,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100105836",
+          "period": 4,
+          "bucket": "unresolvedBoxUpTimeTargets",
+          "driftingSide": "away",
+          "departures": [
+            {
+              "side": "away",
+              "departureClock": "8:26",
+              "direction": "over",
+              "length": 6,
+              "distinct": 6,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100105844",
+          "period": 4,
+          "bucket": "missingPlayerRows",
+          "driftingSide": "both",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "7:42",
+              "direction": "over",
+              "length": 6,
+              "distinct": 6,
+              "lastFiveClock": null
+            },
+            {
+              "side": "away",
+              "departureClock": "6:48",
+              "direction": "over",
+              "length": 6,
+              "distinct": 6,
+              "lastFiveClock": "7:42"
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100105871",
+          "period": 4,
+          "bucket": "unresolvedBoxUpTimeTargets",
+          "driftingSide": "both",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "10:00",
+              "direction": "over",
+              "length": 6,
+              "distinct": 6,
+              "lastFiveClock": "4:22"
+            },
+            {
+              "side": "away",
+              "departureClock": "8:00",
+              "direction": "over",
+              "length": 6,
+              "distinct": 6,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100105875",
+          "period": 4,
+          "bucket": "missingPlayerRows",
+          "driftingSide": "both",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "7:45",
+              "direction": "under",
+              "length": 4,
+              "distinct": 4,
+              "lastFiveClock": null
+            },
+            {
+              "side": "away",
+              "departureClock": "7:45",
+              "direction": "under",
+              "length": 4,
+              "distinct": 4,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100105914",
+          "period": 4,
+          "bucket": "unresolvedBoxUpTimeTargets",
+          "driftingSide": "both",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "7:25",
+              "direction": "over",
+              "length": 6,
+              "distinct": 6,
+              "lastFiveClock": null
+            },
+            {
+              "side": "away",
+              "departureClock": "1:27",
+              "direction": "over",
+              "length": 6,
+              "distinct": 6,
+              "lastFiveClock": "6:22"
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100105936",
+          "period": 3,
+          "bucket": "unresolvedBoxUpTimeTargets",
+          "driftingSide": "both",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "6:30",
+              "direction": "over",
+              "length": 6,
+              "distinct": 6,
+              "lastFiveClock": null
+            },
+            {
+              "side": "away",
+              "departureClock": "6:30",
+              "direction": "under",
+              "length": 4,
+              "distinct": 4,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100105945",
+          "period": 3,
+          "bucket": "missingPlayerRows",
+          "driftingSide": "home",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "6:51",
+              "direction": "over",
+              "length": 6,
+              "distinct": 6,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100105956",
+          "period": 4,
+          "bucket": "missingPlayerRows",
+          "driftingSide": "home",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "8:55",
+              "direction": "over",
+              "length": 6,
+              "distinct": 6,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100105992",
+          "period": 3,
+          "bucket": "unresolvedBoxUpTimeTargets",
+          "driftingSide": "away",
+          "departures": [
+            {
+              "side": "away",
+              "departureClock": "4:30",
+              "direction": "under",
+              "length": 3,
+              "distinct": 3,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100105992",
+          "period": 4,
+          "bucket": "unresolvedBoxUpTimeTargets",
+          "driftingSide": "away",
+          "departures": [
+            {
+              "side": "away",
+              "departureClock": "8:54",
+              "direction": "under",
+              "length": 3,
+              "distinct": 3,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100105995",
+          "period": 3,
+          "bucket": "missingPlayerRows",
+          "driftingSide": "both",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "7:10",
+              "direction": "over",
+              "length": 6,
+              "distinct": 6,
+              "lastFiveClock": "7:16"
+            },
+            {
+              "side": "away",
+              "departureClock": "7:16",
+              "direction": "under",
+              "length": 3,
+              "distinct": 3,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100106010",
+          "period": 4,
+          "bucket": "unresolvedBoxUpTimeTargets",
+          "driftingSide": "both",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "8:28",
+              "direction": "under",
+              "length": 4,
+              "distinct": 4,
+              "lastFiveClock": null
+            },
+            {
+              "side": "away",
+              "departureClock": "8:28",
+              "direction": "over",
+              "length": 6,
+              "distinct": 6,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100106043",
+          "period": 2,
+          "bucket": "missingPlayerRows",
+          "driftingSide": "home",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "7:38",
+              "direction": "over",
+              "length": 6,
+              "distinct": 6,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100106071",
+          "period": 2,
+          "bucket": "missingPlayerRows",
+          "driftingSide": "away",
+          "departures": [
+            {
+              "side": "away",
+              "departureClock": "8:09",
+              "direction": "under",
+              "length": 4,
+              "distinct": 4,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100106071",
+          "period": 3,
+          "bucket": "missingPlayerRows",
+          "driftingSide": "both",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "5:13",
+              "direction": "over",
+              "length": 6,
+              "distinct": 6,
+              "lastFiveClock": "7:20"
+            },
+            {
+              "side": "away",
+              "departureClock": "8:32",
+              "direction": "under",
+              "length": 3,
+              "distinct": 3,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100106084",
+          "period": 4,
+          "bucket": "unresolvedBoxUpTimeTargets",
+          "driftingSide": "home",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "5:49",
+              "direction": "under",
+              "length": 4,
+              "distinct": 4,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100106087",
+          "period": 3,
+          "bucket": "unresolvedBoxUpTimeTargets",
+          "driftingSide": "home",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "7:26",
+              "direction": "over",
+              "length": 6,
+              "distinct": 6,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100106087",
+          "period": 4,
+          "bucket": "unresolvedBoxUpTimeTargets",
+          "driftingSide": "home",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "7:24",
+              "direction": "over",
+              "length": 6,
+              "distinct": 6,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100106132",
+          "period": 4,
+          "bucket": "unresolvedBoxUpTimeTargets",
+          "driftingSide": "both",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "8:03",
+              "direction": "under",
+              "length": 4,
+              "distinct": 4,
+              "lastFiveClock": null
+            },
+            {
+              "side": "away",
+              "departureClock": "3:56",
+              "direction": "over",
+              "length": 6,
+              "distinct": 6,
+              "lastFiveClock": "4:38"
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100106145",
+          "period": 4,
+          "bucket": "unresolvedBoxUpTimeTargets",
+          "driftingSide": "both",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "6:53",
+              "direction": "under",
+              "length": 4,
+              "distinct": 4,
+              "lastFiveClock": "7:55"
+            },
+            {
+              "side": "away",
+              "departureClock": "7:55",
+              "direction": "under",
+              "length": 3,
+              "distinct": 3,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100106150",
+          "period": 4,
+          "bucket": "unresolvedBoxUpTimeTargets",
+          "driftingSide": "both",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "9:01",
+              "direction": "over",
+              "length": 7,
+              "distinct": 7,
+              "lastFiveClock": null
+            },
+            {
+              "side": "away",
+              "departureClock": "9:01",
+              "direction": "over",
+              "length": 6,
+              "distinct": 6,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100106154",
+          "period": 2,
+          "bucket": "missingPlayerRows",
+          "driftingSide": "home",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "8:47",
+              "direction": "over",
+              "length": 6,
+              "distinct": 6,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100106154",
+          "period": 3,
+          "bucket": "missingPlayerRows",
+          "driftingSide": "home",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "6:36",
+              "direction": "over",
+              "length": 7,
+              "distinct": 7,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100106154",
+          "period": 4,
+          "bucket": "missingPlayerRows",
+          "driftingSide": "home",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "8:01",
+              "direction": "over",
+              "length": 7,
+              "distinct": 7,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100106162",
+          "period": 4,
+          "bucket": "unresolvedBoxUpTimeTargets",
+          "driftingSide": "away",
+          "departures": [
+            {
+              "side": "away",
+              "departureClock": "2:42",
+              "direction": "under",
+              "length": 4,
+              "distinct": 4,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100106199",
+          "period": 2,
+          "bucket": "missingPlayerRows",
+          "driftingSide": "home",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "6:52",
+              "direction": "under",
+              "length": 3,
+              "distinct": 3,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100106199",
+          "period": 5,
+          "bucket": "missingPlayerRows",
+          "driftingSide": "home",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "5:00",
+              "direction": "under",
+              "length": 4,
+              "distinct": 4,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 300
+        },
+        {
+          "gameId": "CBA2025_100106210",
+          "period": 4,
+          "bucket": "unresolvedBoxUpTimeTargets",
+          "driftingSide": "home",
+          "departures": [
+            {
+              "side": "home",
+              "departureClock": "5:47",
+              "direction": "under",
+              "length": 4,
+              "distinct": 4,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        },
+        {
+          "gameId": "CBA2025_100106506",
+          "period": 4,
+          "bucket": "unresolvedBoxUpTimeTargets",
+          "driftingSide": "away",
+          "departures": [
+            {
+              "side": "away",
+              "departureClock": "7:39",
+              "direction": "over",
+              "length": 7,
+              "distinct": 7,
+              "lastFiveClock": null
+            }
+          ],
+          "nonFiveSeconds": 600
+        }
+      ]
+    },
+    {
+      "auditVersion": "cba-zero-five-periods-v1",
+      "season": "2026",
+      "zeroPeriods": 0,
+      "gamesWithZeroPeriod": 0,
+      "periodSides": 0,
+      "byPeriod": {},
+      "byDriftingSide": {
+        "home": 0,
+        "away": 0,
+        "both": 0,
+        "none": 0
+      },
+      "byDepartureDirection": {
+        "under": 0,
+        "over": 0,
+        "duplicate": 0
+      },
+      "byExposureBucket": {},
+      "byDepartureClock": {},
+      "openingDepartures": 0,
+      "departureCount": 0,
+      "nonFiveSeconds": 0,
+      "bySeasonPeriod": {},
+      "periods": []
+    }
+  ]
+}
