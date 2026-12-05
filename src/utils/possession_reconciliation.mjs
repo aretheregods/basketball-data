@@ -9,9 +9,11 @@
  *
  * @param {Array<Record<string, unknown>>} events Provider-ordered events for one game.
  * @param {{homeTeamId?: string|null, awayTeamId?: string|null, homeTeamNames?: string[], awayTeamNames?: string[]}} [teams]
+ * @param {{onCharge?: (teamId: string, kind: string, detail?: Record<string, unknown>) => void}} [options]
+ *   Observation hook only: it cannot change a count.
  * @returns {{home: number, away: number, unresolved: number, reasons: string[], unresolvedEvents: Array<{reason: string, period: number, eventType: number, teamId: string|null, playerId: string|null, description: string}>}}
  */
-export function countNbaPossessions(events, teams = {}) {
+export function countNbaPossessions(events, teams = {}, options = {}) {
 	const sorted = events.map((event, index) => ({ event, index }))
 		.sort((a, b) => Number(a.event.period) - Number(b.event.period) || a.index - b.index);
 	const homeId = teams.homeTeamId == null ? null : String(teams.homeTeamId);
@@ -37,7 +39,7 @@ export function countNbaPossessions(events, teams = {}) {
 	let andOneTeam = null;
 	let alreadyCountedTeam = null;
 
-	const charge = (team) => {
+	const charge = (team, kind = 'unknown', detail = undefined) => {
 		if (team && team === alreadyCountedTeam) {
 			alreadyCountedTeam = null;
 			return;
@@ -45,6 +47,7 @@ export function countNbaPossessions(events, teams = {}) {
 		if (team === homeId) home += 1;
 		else if (team === awayId) away += 1;
 		else markUnresolved('unknown-offense-team', activeEvent);
+		if (team === homeId || team === awayId) options.onCharge?.(String(team), kind, detail);
 	};
 	const markUnresolved = (reason, event = activeEvent) => {
 		unresolved += 1;
@@ -61,7 +64,7 @@ export function countNbaPossessions(events, teams = {}) {
 	};
 	const resolvePending = () => {
 		if (lastMissedTeam) {
-			charge(lastMissedTeam);
+			charge(lastMissedTeam, 'missed-field-goal');
 			lastMissedTeam = null;
 		}
 	};
@@ -141,7 +144,7 @@ export function countNbaPossessions(events, teams = {}) {
 			if (lastMissedTeam === alreadyCountedTeam) lastMissedTeam = null;
 			const possessionClosedByPeriodEnd = lastMissedTeam;
 			resolvePending();
-			if (offense && offense !== possessionClosedByPeriodEnd) charge(offense);
+			if (offense && offense !== possessionClosedByPeriodEnd) charge(offense, 'period-end');
 			offense = null;
 			madeShotContext = null;
 			andOneTeam = null;
@@ -161,7 +164,7 @@ export function countNbaPossessions(events, teams = {}) {
 			if (!team) { markUnresolved('field-goal-missing-team'); continue; }
 			setOffense(team);
 			if (!isMissedFieldGoal) {
-				charge(team);
+				charge(team, 'made-field-goal');
 				offense = null;
 				lastMissedTeam = null;
 				pendingFreeThrows.delete(team);
@@ -214,12 +217,12 @@ export function countNbaPossessions(events, teams = {}) {
 			if (lastMissedTeam) {
 				const missedTeam = lastMissedTeam;
 				lastMissedTeam = null;
-				if (missedTeam !== team) charge(missedTeam);
+				if (missedTeam !== team) charge(missedTeam, 'missed-field-goal');
 				setOffense(team);
 			} else if (reboundKind === 'offensive') {
 				setOffense(team);
 			} else if (reboundKind === 'defensive') {
-				if (offense && offense !== team) charge(offense);
+				if (offense && offense !== team) charge(offense, 'missed-field-goal');
 				offense = team;
 				pendingFreeThrows.delete(team === homeId ? awayId : homeId);
 			} else if (!offense) {
@@ -229,7 +232,7 @@ export function countNbaPossessions(events, teams = {}) {
 			} else if (offense && !invalidCounterDelta && !totals) {
 				// In this feed the rebound row's team is the controlling team. If it
 				// matches the known offense, control was retained; otherwise it ended.
-				if (offense !== team) charge(offense);
+				if (offense !== team) charge(offense, 'missed-field-goal');
 				offense = team;
 			} else {
 				markUnresolved('unknown-rebound-kind');
@@ -239,7 +242,7 @@ export function countNbaPossessions(events, teams = {}) {
 		if (type === 5) {
 			if (!team) { markUnresolved('turnover-missing-team'); continue; }
 			setOffense(team);
-			charge(team);
+			charge(team, 'turnover');
 			offense = team === homeId ? awayId : team === awayId ? homeId : null;
 			lastMissedTeam = null;
 			continue;
@@ -293,7 +296,7 @@ export function countNbaPossessions(events, teams = {}) {
 				if (Number(n) >= Number(total)) {
 					pendingFreeThrows.delete(team);
 					if (made) {
-						charge(team);
+						charge(team, 'made-free-throw', { attempts: attemptTotal });
 						offense = team === homeId ? awayId : team === awayId ? homeId : null;
 						lastMissedTeam = null;
 					} else {
@@ -308,7 +311,7 @@ export function countNbaPossessions(events, teams = {}) {
 		if (type === 7 && /shot clock|offensive goaltending|double dribble|travel/i.test(String(event.description || ''))) {
 			if (team) {
 				setOffense(team);
-				charge(team);
+				charge(team, 'violation');
 				offense = team === homeId ? awayId : team === awayId ? homeId : null;
 			} else { markUnresolved('violation-missing-team'); }
 		}
