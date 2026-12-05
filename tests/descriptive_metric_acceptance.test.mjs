@@ -9,10 +9,10 @@ import {
 	TEAM_RATING_METRICS, runFic40SelfCheck, runFormulaSelfCheck,
 } from '../scripts/audit_descriptive_metric_acceptance.mjs';
 
-test('formula self-check replays the shipped player-box-rates-v1 fixture', () => {
+test('formula self-check replays the shipped player-box-rates-v2 fixture', () => {
 	const check = runFormulaSelfCheck();
 	assert.equal(check.passed, true, JSON.stringify(check.comparisons.filter((entry) => !entry.matches)));
-	assert.equal(check.comparisons.length, 13);
+	assert.equal(check.comparisons.length, 15);
 });
 
 test('FIC40 self-check replays the shipped player FIC40 fixture', () => {
@@ -46,7 +46,8 @@ test('every registered metric declares its acceptance fields and a status', () =
 	}
 	const technicalFouls = DESCRIPTIVE_METRICS.find((metric) => metric.key === 'technicalFouls');
 	assert.equal(technicalFouls.status, 'unavailable_source');
-	assert.equal(DESCRIPTIVE_METRICS.find((metric) => metric.key === 'pointsPerShot').status, 'specified_not_implemented');
+	assert.equal(DESCRIPTIVE_METRICS.find((metric) => metric.key === 'pointsPerShot').status, 'box_derived_only');
+	assert.equal(DESCRIPTIVE_METRICS.find((metric) => metric.key === 'paceAdjustedPointsPerMinute').status, 'box_derived_only');
 });
 
 function bleagueTeam(name, overrides = {}) {
@@ -116,9 +117,11 @@ test('coverage counts exclude non-player summary rows and attribute each blocker
 	const assistsPerTurnover = report.metrics.assistsPerTurnover;
 	assert.equal(assistsPerTurnover.eligibleRows, 2);
 	assert.equal(assistsPerTurnover.blockers.nonPositiveDenominator, 1);
-	// The metric with no implementation claims no coverage rather than a value.
-	assert.equal(report.metrics.pointsPerShot.coverage, 0);
-	assert.equal(report.metrics.pointsPerShot.status, 'specified_not_implemented');
+	// PPS is implemented from player counts alone; PPR stays blocked without pace.
+	assert.equal(report.metrics.pointsPerShot.coverage, 1);
+	assert.equal(report.metrics.pointsPerShot.status, 'box_derived_only');
+	assert.equal(report.metrics.paceAdjustedPointsPerMinute.coverage, 0);
+	assert.equal(report.metrics.paceAdjustedPointsPerMinute.status, 'box_derived_only');
 	// Without play-by-play the team-versus-player rebound gap is reported as unexplained,
 	// never silently treated as a transform defect.
 	assert.equal(report.teamReboundAndTurnoverAttribution.teamGamesWithoutPbpRebounds, 2);

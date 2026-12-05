@@ -41,8 +41,8 @@ const DATABASES = Object.freeze({
 
 /** Formula/version owners. A metric with no owner is not implemented. */
 export const FORMULA_VERSIONS = Object.freeze({
-	boxRates: 'player-box-rates-v1',
-	boxRateRoll: 'player-box-rate-roll-v1',
+	boxRates: 'player-box-rates-v2',
+	boxRateRoll: 'player-box-rate-roll-v2',
 	usage: 'player-usage-estimate-v1',
 	fic40: 'player-fic40-v1',
 	fourFactors: 'team-four-factors-v1',
@@ -216,24 +216,24 @@ export const DESCRIPTIVE_METRICS = Object.freeze([
 		exclusions: ['non-player summary rows', 'zero/missing-minute rows', 'rows whose opponent team row is missing'],
 	},
 	{
-		key: 'pointsPerShot', label: 'PPS', apiField: null,
-		formulaVersion: null, formula: 'PTS / FGA (free throws excluded by definition)',
-		scale: 'count_ratio', providerField: null, status: 'specified_not_implemented',
+		key: 'pointsPerShot', label: 'PPS', apiField: 'boxRates.values.pointsPerShot',
+		formulaVersion: FORMULA_VERSIONS.boxRates, formula: 'PTS / FGA (free throws excluded by definition)',
+		scale: 'count_ratio', providerField: null, status: 'box_derived_only',
 		requiredPlayerFields: ['pts', 'fga'], requiredTeamFields: [], requiredOpponentFields: [],
 		denominator: 'player FGA',
 		minuteConvention: 'none — per-attempt rate',
-		nullPolicy: 'not implemented; would be null when FGA is non-positive',
-		exclusions: ['not published: no implementation or API field exists, so no row is accepted'],
+		nullPolicy: 'null when PTS or FGA is missing, or when FGA is non-positive',
+		exclusions: ['non-player summary rows', 'rows whose FGA is missing/non-positive'],
 	},
 	{
-		key: 'pointsPerPossessionRole', label: 'PPR', apiField: null,
-		formulaVersion: null, formula: '100 * (league pace / team pace) * ((AST * 2/3 - TOV) / player minutes)',
-		scale: 'percent_points', providerField: null, status: 'specified_not_implemented',
+		key: 'paceAdjustedPointsPerMinute', label: 'PPR', apiField: 'boxRates.values.paceAdjustedPointsPerMinute',
+		formulaVersion: FORMULA_VERSIONS.boxRates, formula: '100 * (league pace / team pace) * ((AST * 2/3 - TOV) / player minutes)',
+		scale: 'percent_points', providerField: null, status: 'box_derived_only',
 		requiredPlayerFields: ['ast', 'tov', 'min'], requiredTeamFields: ['min'], requiredOpponentFields: [],
 		denominator: 'player minutes scaled by a league/team pace ratio',
-		minuteConvention: 'requires an accepted pace series and a cross-league normalization decision that does not yet exist',
-		nullPolicy: 'not implemented; the pace ratio units and league comparability are unresolved',
-		exclusions: ['not published: pace scale, units and league comparability are unresolved'],
+		minuteConvention: 'both paces are resolved by the static three-source resolver; PPR is null when either is unavailable',
+		nullPolicy: 'null when minutes are missing/non-positive, AST or TOV is missing, or either pace is unavailable/non-positive',
+		exclusions: ['zero/missing-minute rows', 'rows whose team or league pace is unavailable', 'rows whose same-game team row is missing'],
 	},
 	{
 		key: 'totalShootingPercentage', label: 'Total S%', apiField: null,
@@ -521,6 +521,15 @@ export function computeMetric(metricKey, context) {
 			return make(c.fgm === null || c.fg3m === null ? null : c.fgm + 0.5 * c.fg3m, c.fga);
 		case 'freeThrowsPerFieldGoalAttempt':
 			return make(c.fta, c.fga);
+		case 'pointsPerShot':
+			return make(c.pts, c.fga);
+		case 'paceAdjustedPointsPerMinute': {
+			if (c.playerMinutes === null || c.playerMinutes <= 0
+				|| c.teamPace === null || c.teamPace === undefined || c.teamPace <= 0
+				|| c.leaguePace === null || c.leaguePace === undefined || c.leaguePace <= 0
+				|| c.ast === null || c.tov === null) return make(null, null);
+			return make(100 * (c.leaguePace / c.teamPace) * (c.ast * 2 / 3 - c.tov), c.playerMinutes);
+		}
 		case 'assistsPerTurnover':
 			return make(c.ast, c.tov);
 		case 'stealsPerTurnover':
@@ -620,6 +629,7 @@ const SELF_CHECK_FIXTURE = Object.freeze({
 		assistPercentage: 0.4211, stealPercentage: 0.022, blockPercentage: 0.04,
 		turnoverPercentage: 0.1066, handsOnBuckets: 0.3429,
 		assistsPerTurnover: 2, stealsPerTurnover: 0.5,
+		pointsPerShot: 1.3333, paceAdjustedPointsPerMinute: null,
 	},
 });
 
