@@ -1,0 +1,101 @@
+{
+  "audit": "possession-candidate-league-coverage",
+  "generatedAt": "2026-12-05T22:04:14.877Z",
+  "databaseRoot": "basketball-data/data/SQL",
+  "rawRoot": "data/raw",
+  "bar": {
+    "maxMeanAbsoluteDifference": 2,
+    "minWithinOneShare": 0.9,
+    "beatBoxFormula": true,
+    "declaredAt": "2026-12-05"
+  },
+  "measuredLeagues": [],
+  "unavailableLeagues": [
+    "nba",
+    "wnba",
+    "bleague",
+    "nbl",
+    "euroleague",
+    "eurocup",
+    "bnxt",
+    "korisliiga",
+    "cba"
+  ],
+  "acceptedLeagues": [],
+  "rejectedLeagues": [],
+  "leagues": [
+    {
+      "league": "nba",
+      "status": "unavailable",
+      "eventSchema": "numeric",
+      "reference": "provider-team-possessions",
+      "referenceSource": "provider-native boxscoreadvanced team possessions",
+      "reason": "No local catalog at basketball-data/data/SQL/NBA.sqlite."
+    },
+    {
+      "league": "wnba",
+      "status": "unavailable",
+      "eventSchema": "numeric",
+      "reference": "provider-team-possessions",
+      "referenceSource": "team_game_stats provider_metrics.possessions",
+      "reason": "No local catalog at basketball-data/data/SQL/WNBA.sqlite."
+    },
+    {
+      "league": "bleague",
+      "status": "unavailable",
+      "eventSchema": "provider-string",
+      "reference": "provider-shared-game-estimate",
+      "referenceSource": "team_game_stats provider_metrics.poss (shared game estimate, 602 games)",
+      "reason": "No local catalog at basketball-data/data/SQL/BLEAGUE.sqlite."
+    },
+    {
+      "league": "nbl",
+      "status": "unavailable",
+      "eventSchema": "provider-string",
+      "reference": "none",
+      "referenceSource": null,
+      "reason": "No local catalog at basketball-data/data/SQL/NBL.sqlite."
+    },
+    {
+      "league": "euroleague",
+      "status": "unavailable",
+      "eventSchema": "provider-string",
+      "reference": "none",
+      "referenceSource": null,
+      "reason": "No local catalog at basketball-data/data/SQL/EUROLEAGUE.sqlite."
+    },
+    {
+      "league": "eurocup",
+      "status": "unavailable",
+      "eventSchema": "provider-string",
+      "reference": "none",
+      "referenceSource": null,
+      "reason": "No local catalog at basketball-data/data/SQL/EUROCUP.sqlite."
+    },
+    {
+      "league": "bnxt",
+      "status": "unavailable",
+      "eventSchema": "provider-string",
+      "reference": "none",
+      "referenceSource": null,
+      "reason": "No local catalog at basketball-data/data/SQL/BNXT.sqlite."
+    },
+    {
+      "league": "korisliiga",
+      "status": "unavailable",
+      "eventSchema": "provider-string",
+      "reference": "none",
+      "referenceSource": null,
+      "reason": "No local catalog at basketball-data/data/SQL/KORISLIIGA.sqlite."
+    },
+    {
+      "league": "cba",
+      "status": "unavailable",
+      "eventSchema": "provider-string",
+      "reference": "none",
+      "referenceSource": null,
+      "reason": "No local catalog at basketball-data/data/SQL/CBA.sqlite."
+    }
+  ],
+  "interpretation": "Two of nine leagues can be scored: the candidate needs the numeric event codes and the provider has to publish a possession count. The seven that cannot be scored are reported with their exact missing part, never as a pass and never with a box-derived proxy standing in for the reference. An accepted league is a labelled analysis input inside the declared tolerance, not provider parity."
+}

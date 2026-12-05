@@ -181,6 +181,20 @@ test.describe('WNBA Play-by-Play Scraper & Pipeline Integration', () => {
 		] }, 'WNBA2026', lineupContext);
 		assert.equal(teamActor.events[0].player_id, null);
 		assert.equal(teamActor.events[1].player_id, null);
+
+		// The 2025 feed states the side in `location` and leaves `teamId` at zero
+		// on a team rebound and a turnover. That declaration grounds the team;
+		// a row with no side stays null rather than being guessed.
+		const sided = transformWnbaPbp('WNBA-SIDED', { actions: [
+			{ actionNumber: 1, period: 1, clock: '09:50', actionType: 'Rebound', subType: 'Normal Rebound', teamId: 0, personId: 'HOME', location: 'h', description: 'SKY Rebound' },
+			{ actionNumber: 2, period: 1, clock: '09:40', actionType: 'Turnover', teamId: 0, personId: 0, location: 'v', description: 'Liberty Turnover: Shot Clock (T#1)' },
+			{ actionNumber: 3, period: 1, clock: '09:30', actionType: 'Rebound', teamId: 0, personId: 0, location: '', description: 'Unstated Rebound' },
+		] }, 'WNBA2025', lineupContext);
+		assert.equal(sided.events[0].team_id, 'HOME');
+		assert.equal(sided.events[0].player_id, null);
+		assert.equal(sided.events[1].team_id, 'AWAY');
+		assert.equal(sided.events[2].team_id, null);
+		assert.equal(sided.events[2].player_id, null);
 	});
 
 	test('transformWnbaPbp should clean Stats API PBP rowSet array and handle scores correctly', () => {

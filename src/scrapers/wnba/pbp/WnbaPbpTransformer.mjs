@@ -51,7 +51,7 @@ function normalizeOptionalId(value) {
 	return String(value);
 }
 
-function parseRawAction(gameId, action, index, headerMap = null, competitionId = null) {
+function parseRawAction(gameId, action, index, headerMap = null, competitionId = null, lineupContext = null) {
 	let actionNumber, period, clock, eventType, subType, teamId, playerId, secondaryPlayerId;
 	let description, homeScore, awayScore, locX, locY, shotDistance, isScoringPlay, possessionTeamId;
 
@@ -142,6 +142,18 @@ function parseRawAction(gameId, action, index, headerMap = null, competitionId =
 
 		const rawTeamId = action.teamId ?? action.team_id ?? action.player1TeamId ?? action.player1_team_id;
 		teamId = normalizeOptionalId(rawTeamId);
+		// The 2025 WNBA feed leaves `teamId` at zero on a team rebound and on a
+		// turnover, and states which side holds the ball in `location` instead.
+		// That is the provider's own declaration of the team, not a count read
+		// off the shot outcome, so the side grounds the team id when the lineup
+		// context names the game's two sides.
+		if (!teamId && (Number(eventType) === 4 || Number(eventType) === 5)) {
+			const side = String(action.location ?? '').trim().toLowerCase();
+			const homeTeamId = normalizeOptionalId(lineupContext?.homeTeamId);
+			const awayTeamId = normalizeOptionalId(lineupContext?.awayTeamId);
+			if (side === 'h' && homeTeamId) teamId = homeTeamId;
+			else if (side === 'v' && awayTeamId) teamId = awayTeamId;
+		}
 
 		const rawPlayerId = action.personId ?? action.playerId ?? action.player_id ?? action.person1Id ?? action.player1Id ?? action.player1_id;
 		playerId = normalizeOptionalId(rawPlayerId);
@@ -514,7 +526,7 @@ export function transformWnbaPbp(gameId, rawJson, competitionId = null, lineupCo
 	}
 
 	const compId = competitionId || (rawJson && (rawJson.competitionId || rawJson.competition_id)) || null;
-	const events = rawActions.map((action, index) => parseRawAction(gameId, action, index, headerMap, compId));
+	const events = rawActions.map((action, index) => parseRawAction(gameId, action, index, headerMap, compId, lineupContext));
 
 	// Carry over cumulative score if raw payload actions omit score on non-scoring plays
 	let currentHomeScore = 0;
