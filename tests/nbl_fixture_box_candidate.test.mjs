@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
 	NBL_FIXTURE_BOX_ACCEPTANCE,
+	NBL_FIXTURE_BOX_EVENT_QUERY,
 	evaluateFixtureBoxAcceptance,
 	parseMinutes,
 	sumFixtureBox,
@@ -38,4 +39,13 @@ test('the fixture-box bar is the rejected rebuild\'s ±2.0 gate and a shortfall 
 	assert.equal(failing.accepted, false);
 	const passing = evaluateFixtureBoxAcceptance({ mae: 1.4, withinOneShare: 0.93 });
 	assert.equal(passing.accepted, true);
+});
+
+test('the audit reads the clock the counting rule uses for its made-shot context', () => {
+	// The audit and the gap split disagreed by ~1.1 possessions per team-game in
+	// 2025 until this column travelled: without it the rule cannot tell that a
+	// free throw belongs to the possession a made shot already closed, so it
+	// counts one extra possession per and-one.
+	assert.match(NBL_FIXTURE_BOX_EVENT_QUERY, /\bclock\b/);
+	assert.match(NBL_FIXTURE_BOX_EVENT_QUERY, /\bperiod\b/);
 });

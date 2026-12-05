@@ -41,7 +41,9 @@
     "refresh:league": "node scripts/refresh_league.mjs",
     "audit:nbl-marker-crosswalk": "node scripts/audit_nbl_marker_crosswalk.mjs",
     "export:nba-candidate-possessions": "node scripts/export_nba_candidate_possessions.mjs",
-    "audit:nbl-fixture-box-candidate": "node scripts/audit_nbl_fixture_box_candidate.mjs"
+    "audit:nbl-fixture-box-candidate": "node scripts/audit_nbl_fixture_box_candidate.mjs",
+    "audit:nbl-tightened-rule": "node scripts/audit_nbl_tightened_rule.mjs",
+    "audit:bleague-possession-gap": "node scripts/diagnose_bleague_possession_gap.mjs"
   },
   "keywords": [],
   "author": "",

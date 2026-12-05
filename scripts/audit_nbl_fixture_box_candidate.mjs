@@ -12,7 +12,10 @@
  * The bar is the rejected rebuild's own ±2.0 possessions per team-game and a
  * 90% within-one share. A fixture whose periods are missing is reported as
  * unpaired rather than filled in, and a period row is attributed to its own
- * team code. Read-only: no catalog row is written.
+ * team code. The event query must read `clock`: the counting rule uses it to
+ * bound its made-shot context, so a stream without it suppresses one real
+ * possession per and-one and agrees with the gap split only when the column is
+ * present. Read-only: no catalog row is written.
  *
  * Usage:
  *   node scripts/audit_nbl_fixture_box_candidate.mjs \
@@ -35,6 +38,19 @@ export const NBL_FIXTURE_BOX_ACCEPTANCE = Object.freeze({
 	maxMeanAbsoluteDifference: 2.0,
 	minWithinOneShare: 0.9,
 });
+
+/**
+ * @description The event columns this audit feeds the counting rule. `clock`
+ * bounds the rule's made-shot context, so a query that omits it changes the
+ * measured count; `possession_team_id` travels with the row but the rule does not
+ * read it.
+ * @type {string}
+ */
+export const NBL_FIXTURE_BOX_EVENT_QUERY = `
+			SELECT game_id, event_type, sub_type, team_id, player_id, description, period,
+				clock, seconds_remaining, home_score, away_score, possession_team_id
+			FROM game_play_by_play ORDER BY game_id, period, source_action_id, event_id
+		`;
 
 /**
  * @description Reads a `--name=value` argument.
@@ -164,11 +180,7 @@ export async function auditNblFixtureBox({ databaseRoot = DEFAULT_DATABASE_ROOT,
 			JOIN team_game_stats a ON a.game_id = g.id AND a.team_id = g.away_team_id
 		`).all();
 		const teamRows = database.prepare('SELECT id, canonical_name, abbreviation FROM teams').all();
-		const eventRows = database.prepare(`
-			SELECT game_id, event_type, sub_type, team_id, player_id, description, period,
-				seconds_remaining, home_score, away_score, possession_team_id
-			FROM game_play_by_play ORDER BY game_id, period, source_action_id, event_id
-		`).all();
+		const eventRows = database.prepare(NBL_FIXTURE_BOX_EVENT_QUERY).all();
 		const eventsByGame = new Map();
 		for (const row of eventRows) {
 			const key = String(row.game_id);
