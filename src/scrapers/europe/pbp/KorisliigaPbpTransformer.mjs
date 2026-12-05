@@ -305,6 +305,12 @@ function buildStintsFromEvents(gameId, competitionId, events, starters = null) {
 		let runningHomeScore = stintStartHomePts;
 		let runningAwayScore = stintStartAwayPts;
 
+		// The 2026 fixture tab lists the entering player before the departing one at
+		// the same clock. A full five has no slot for the entering player, so it is
+		// held until the matching out frees one; dropping it empties the lineup and
+		// no later stint can form. An unmatched hold is discarded with the period.
+		const pendingIns = new Map([['home', []], ['away', []]]);
+
 		const pushStint = (durationSecs, endClock, homeScore, awayScore, possEst) => {
 			stints.push({
 				stint_id: `${competitionId}_${gameId}_stint_${period}_${stintIndex}`,
@@ -374,15 +380,23 @@ function buildStintsFromEvents(gameId, competitionId, events, starters = null) {
 
 				if (isSub) {
 					const isOut = descLower.includes('pois') || subTypeUpper === 'OUT';
+					const side = isHome ? 'home' : isAway ? 'away' : null;
 					if (isOut) {
 						if (isHome) homeLineup.delete(evt.player_id);
 						if (isAway) awayLineup.delete(evt.player_id);
+						const waiting = side ? pendingIns.get(side) : null;
+						const lineup = side === 'home' ? homeLineup : awayLineup;
+						if (waiting?.length && lineup.size < 5) {
+							lineup.add(waiting.shift());
+						}
 					} else {
 						if (isHome && homeLineup.size < 5) homeLineup.add(evt.player_id);
 						else if (isAway && awayLineup.size < 5) awayLineup.add(evt.player_id);
 						else if (!isHome && !isAway) {
 							if (homeLineup.size < 5) homeLineup.add(evt.player_id);
 							else if (awayLineup.size < 5) awayLineup.add(evt.player_id);
+						} else if (side) {
+							pendingIns.get(side).push(evt.player_id);
 						}
 					}
 				}

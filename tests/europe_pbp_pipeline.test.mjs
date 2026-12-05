@@ -815,6 +815,70 @@ test('Korisliiga PBP Harvester & Transformer Unit Tests', async (t) => {
 		]);
 	});
 
+	await t.test('a same-clock in-before-out pair keeps the Korisliiga five on court', () => {
+		// The 2026 fixture tab lists the entering player before the departing one.
+		// If the incoming row is dropped because the five is full, the out then
+		// leaves four players and no later stint can form.
+		const rawPayload = {
+			seasonYear: '2026',
+			competitionId: 'KORISLIIGA2026',
+			providerFixtureId: 'F2026_431de40c',
+			providerStatistics: {
+				...korisliigaStatistics,
+				data: {
+					...korisliigaStatistics.data,
+					banner: { fixture: { id: 'F2026_431de40c' } },
+				},
+			},
+			actions: [
+				{
+					id: 1,
+					period: 1,
+					gameTime: '00:09:50',
+					type: '3P',
+					isSuccessful: true,
+					teamId: 'PYR',
+					playerId: 'topias-palmi',
+					homeScore: 3,
+					awayScore: 0,
+					description: 'Topias Palmi onnistunut 3p hypäri'
+				},
+				{
+					id: 2,
+					period: 1,
+					gameTime: '00:09:00',
+					type: 'VAIHTO',
+					teamId: 'PYR',
+					playerId: 'vaihtopelaaja-kaksi',
+					subType: 'IN',
+					homeScore: 3,
+					awayScore: 0,
+					description: 'Vaihto: Vaihtopelaaja Kaksi sisään'
+				},
+				{
+					id: 3,
+					period: 1,
+					gameTime: '00:09:00',
+					type: 'VAIHTO',
+					teamId: 'PYR',
+					playerId: 'topias-palmi',
+					subType: 'OUT',
+					homeScore: 3,
+					awayScore: 0,
+					description: 'Vaihto: Topias Palmi pois'
+				}
+			]
+		};
+		const starterContext = extractKorisliigaWidgetStarterContext(rawPayload);
+		const { stints } = transformKorisliigaPbp('F2026_431de40c', rawPayload, starterContext);
+		assert.equal(stints.length, 2);
+		for (const stint of stints) {
+			assert.equal(JSON.parse(stint.home_lineup_hash).length, 5);
+			assert.equal(JSON.parse(stint.away_lineup_hash).length, 5);
+		}
+		assert.ok(JSON.parse(stints[1].home_lineup_hash).includes('vaihtopelaaja-kaksi'));
+	});
+
 	await t.test('period score summaries are retained as raw data but not misrepresented as play-by-play', () => {
 		const result = transformKorisliigaPbp('F2026_game', {
 			seasonYear: '2026', competitionId: 'KORISLIIGA2026', source: 'period_scores',

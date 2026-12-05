@@ -285,7 +285,11 @@ export async function extractStage(scraper, league, year, options = {}) {
 							&& scraper.finalGameIds?.has(String(gameId)) === true;
 						const partialFinalNbaPbp = expectsFinalNbaPbp && hasPbpContent(parsed)
 							&& !isFinalNbaPbpPayload(parsed);
-						if (hasPbpContent(parsed) && !missingBox && !partialFinalNbaPbp) {
+						// A period-summary capture carries a dozen synthetic "actions" that
+						// look like PBP rows to the shape check but cannot seed stints. It is a
+						// fallback, not a capture, so it never suppresses a provider fetch.
+						const periodSummaryOnly = isPbp && parsed?.source === 'period_scores';
+						if (hasPbpContent(parsed) && !missingBox && !partialFinalNbaPbp && !periodSummaryOnly) {
 							console.log(`⏭️ Game ID: ${gameId} already exists in raw PBP cache. Skipping...`);
 							continue;
 						}
@@ -296,7 +300,9 @@ export async function extractStage(scraper, league, year, options = {}) {
 							console.warn(`⚠️ Cached PBP for ${gameId} stops before the final period; refetching the complete capture.`);
 							await fs.rm(filePath, { force: true });
 						} else {
-							console.warn(`⚠️ Cached PBP for ${gameId} contains no event or period-summary rows; retrying extraction.`);
+							console.warn(periodSummaryOnly
+								? `⚠️ Cached PBP for ${gameId} is a period summary, not an event feed; retrying extraction.`
+								: `⚠️ Cached PBP for ${gameId} contains no event or period-summary rows; retrying extraction.`);
 							await fs.rm(filePath, { force: true });
 						}
 					} else {
@@ -376,7 +382,14 @@ export async function extractStage(scraper, league, year, options = {}) {
 			if (!isPbp && BaseNormalizer.isGameUnplayed(rawData, league)) {
 				console.log(`⚠️ Game ID: ${gameId} is currently unplayed. Skipping cache file creation.`);
 			} else if (isPbp) {
-				if (hasPbpContent(rawData)) {
+				// The Korisliiga harvester writes its provider payload to the immutable
+				// `.sportradar_widget.json` capture itself. Writing the same payload to
+				// the plain `.json` path would make the transform read the game twice.
+				const widgetCaptureExists = rawData?.source === 'sportradar_widget_pbp'
+					&& await fs.stat(path.join(targetOutputDir, `${gameId}.sportradar_widget.json`)).then(() => true, () => false);
+				if (widgetCaptureExists) {
+					console.log(`💾 Provider widget capture already on disk for ${gameId}; skipping duplicate plain cache.`);
+				} else if (hasPbpContent(rawData)) {
 					await fs.writeFile(filePath, JSON.stringify(rawData, null, 2), 'utf8');
 					console.log(`💾 Saved raw data to ${filePath}`);
 				} else {
