@@ -262,6 +262,33 @@ function buildStintsFromEvents(gameId, competitionId, events, starters = null) {
 	for (const [period, pEvents] of periodMap.entries()) {
 		let stintIndex = 1;
 
+		// A later period opens with a declared five-for-five swap at the rule's
+		// clock. Applying the swap row by row to the carried lineup can leave
+		// four or six players when an out and an in disagree, so the declared
+		// entering five is the period's starting five. Only an exact five on
+		// both sides is used; a partial swap falls back to the carried lineup.
+		const openingSeconds = period <= 4 ? 600 : 300;
+		const openingSkip = new Set();
+		if (period > 1) {
+			const openingSubs = pEvents.filter((evt) => {
+				const t = String(evt.event_type || '').toUpperCase();
+				const s = String(evt.sub_type || '').toUpperCase();
+				const d = String(evt.description || '').toLowerCase();
+				return evt.seconds_remaining === openingSeconds && (t === 'SUB' || s === 'IN' || s === 'OUT' ||
+					d.includes('vaihto') || d.includes('sisään') || d.includes('pois'));
+			});
+			const entering = (teamId) => [...new Set(openingSubs
+				.filter((evt) => evt.team_id === teamId && String(evt.sub_type || '').toUpperCase() === 'IN' && evt.player_id)
+				.map((evt) => evt.player_id))];
+			const homeFive = entering(homeTeamId);
+			const awayFive = entering(awayTeamId);
+			if (homeFive.length === 5 && awayFive.length === 5) {
+				homeLineup = new Set(homeFive);
+				awayLineup = new Set(awayFive);
+				for (const evt of openingSubs) openingSkip.add(evt);
+			}
+		}
+
 		// A period starts on the rule's clock, not on its first event. The
 		// declared five is already on court at the period boundary, so the
 		// seconds before the first event belong to that lineup rather than to no
@@ -298,6 +325,7 @@ function buildStintsFromEvents(gameId, competitionId, events, starters = null) {
 
 		for (let i = 0; i < pEvents.length; i++) {
 			const evt = pEvents[i];
+			if (openingSkip.has(evt)) continue;
 
 			if (evt.home_score > 0) runningHomeScore = evt.home_score;
 			if (evt.away_score > 0) runningAwayScore = evt.away_score;
