@@ -64,6 +64,19 @@ export function freeThrowRowsWithOrdinal(events) {
 }
 
 /**
+ * @description Derives the shared game possession count from each game's box:
+ * the average of the two sides' own formulas. `poss` is a provider-published
+ * `shared_game_estimate` and sits 1.085 below this average, so the derived
+ * value is the count the box itself states rather than an estimate.
+ * @param {number[]} declaredFormulas - Both sides' box formulas.
+ * @returns {number|null} Shared value, or null when a side is missing.
+ */
+export function deriveSharedPossession(declaredFormulas) {
+	if (declaredFormulas.length !== 2) return null;
+	return Number(((declaredFormulas[0] + declaredFormulas[1]) / 2).toFixed(3));
+}
+
+/**
  * @description Splits the candidate's gap against `poss` and attributes it.
  * @param {{databaseRoot?: string}} options
  * @returns {Promise<Record<string, unknown>>} Report.
@@ -126,6 +139,8 @@ export async function diagnoseBleagueGap({ databaseRoot = DEFAULT_DATABASE_ROOT 
 				},
 			});
 			const trips = freeThrowTrips(events);
+			/** @type {Array<{row: Record<string, unknown>, declaredFormula: number}>} */
+			const evaluated = [];
 			for (const [index, team] of teams.entries()) {
 				const reference = declared.get(`${gameId}|${team.teamId}`);
 				if (!reference) continue;
@@ -142,7 +157,7 @@ export async function diagnoseBleagueGap({ databaseRoot = DEFAULT_DATABASE_ROOT 
 				const teamTrips = trips.filter((trip) => trip.teamId === team.teamId);
 				const madeTrips = teamTrips.filter((trip) => String(trip.rows[trip.rows.length - 1].event_type) === 'FTM').length;
 				const missedTrips = teamTrips.length - madeTrips;
-				rows.push({
+				evaluated.push({ declaredFormula, row: {
 					season: String(game.season_id),
 					teamId: team.teamId,
 					candidate,
@@ -160,7 +175,18 @@ export async function diagnoseBleagueGap({ databaseRoot = DEFAULT_DATABASE_ROOT 
 					missedTrips,
 					unnumberedTrips: teamTrips.filter((trip) => trip.rows.length < 2).length,
 					charges: charges[team.teamId],
-				});
+				} });
+			}
+			for (const entry of evaluated) rows.push(entry.row);
+			// A side with no declared row still keeps its provider score; only a
+			// game with both sides has a box to average, so the derived
+			// reference is recorded where it exists and counted where it does.
+			if (evaluated.length !== 2) continue;
+			const derivedSharedPoss = deriveSharedPossession(evaluated.map((entry) => entry.declaredFormula));
+			if (derivedSharedPoss === null) continue;
+			for (const entry of evaluated) {
+				entry.row.derivedSharedPoss = derivedSharedPoss;
+				entry.row.resolvedGap = Number((Number(entry.row.candidate) - derivedSharedPoss).toFixed(3));
 			}
 		}
 	} finally {
@@ -168,15 +194,21 @@ export async function diagnoseBleagueGap({ databaseRoot = DEFAULT_DATABASE_ROOT 
 	}
 	const mean = (values) => (values.length === 0 ? 0 : Number((values.reduce((total, value) => total + value, 0) / values.length).toFixed(3)));
 	const meanAbsolute = (values) => mean(values.map((value) => Math.abs(value)));
+	const withinOne = (values) => (values.length === 0 ? 0 : Number((values.filter((value) => Math.abs(value) <= 1).length / values.length).toFixed(4)));
+	const maxAbsolute = (values) => (values.length === 0 ? 0 : Number(Math.max(...values.map(Math.abs)).toFixed(2)));
 	const meanKind = (kind) => mean(rows.map((row) => Number(row.charges[kind] || 0)));
+	const resolved = (subset) => subset.filter((row) => Number.isFinite(row.resolvedGap));
 	const summary = (subset) => ({
 		teamGames: subset.length,
+		resolvedTeamGames: resolved(subset).length,
 		candidate: mean(subset.map((row) => row.candidate)),
 		poss: mean(subset.map((row) => row.poss)),
 		gap: mean(subset.map((row) => row.gap)),
 		ruleExcess: mean(subset.map((row) => row.ruleExcess)),
 		feedDifference: mean(subset.map((row) => row.feedDifference)),
 		estimateOffset: mean(subset.map((row) => row.estimateOffset)),
+		derivedSharedPoss: mean(resolved(subset).map((row) => row.derivedSharedPoss)),
+		resolvedGap: mean(resolved(subset).map((row) => row.resolvedGap)),
 		madeFreeThrowChargesPerTeamGame: mean(subset.map((row) => Number(row.charges['made-free-throw'] || 0))),
 		periodEndChargesPerTeamGame: mean(subset.map((row) => Number(row.charges['period-end'] || 0))),
 	});
@@ -185,13 +217,21 @@ export async function diagnoseBleagueGap({ databaseRoot = DEFAULT_DATABASE_ROOT 
 		generatedAt: new Date().toISOString(),
 		league: 'BLEAGUE',
 		identity: 'gap = ruleExcess + feedDifference + estimateOffset',
-		reference: 'team_game_stats.provider_metrics.poss (provider-published shared_game_estimate)',
+		reference: 'team_game_stats.provider_metrics.poss (provider-published shared_game_estimate); resolved reference is the average of both sides\' box formulas',
 		...summary(rows),
 		meanAbsolute: {
 			ruleExcess: meanAbsolute(rows.map((row) => row.ruleExcess)),
 			feedDifference: meanAbsolute(rows.map((row) => row.feedDifference)),
 			estimateOffset: meanAbsolute(rows.map((row) => row.estimateOffset)),
 			gap: meanAbsolute(rows.map((row) => row.gap)),
+			resolvedGap: meanAbsolute(resolved(rows).map((row) => row.resolvedGap)),
+		},
+		resolved: {
+			teamGames: resolved(rows).length,
+			bias: mean(resolved(rows).map((row) => row.resolvedGap)),
+			mae: meanAbsolute(resolved(rows).map((row) => row.resolvedGap)),
+			withinOne: withinOne(resolved(rows).map((row) => row.resolvedGap)),
+			maxAbsolute: maxAbsolute(resolved(rows).map((row) => row.resolvedGap)),
 		},
 		chargesPerTeamGame: {
 			madeFieldGoal: meanKind('made-field-goal'),
