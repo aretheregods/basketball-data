@@ -27,6 +27,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { countNbaPossessions } from '../src/utils/possession_reconciliation.mjs';
 import { crosswalkProviderEvents } from '../src/utils/provider_event_codes.mjs';
 import { countComponents, formulaPossessions } from './diagnose_nbl_fixture_box_gap.mjs';
+import { tightenedChargeWeight } from './audit_nbl_tightened_rule.mjs';
 import { deriveSharedPossession } from './diagnose_bleague_possession_gap.mjs';
 import { NBL_FIXTURE_BOX_ACCEPTANCE, evaluateFixtureBoxAcceptance, summarise } from './audit_nbl_fixture_box_candidate.mjs';
 
@@ -71,6 +72,7 @@ export async function auditLeague({ databaseRoot = DEFAULT_DATABASE_ROOT, league
 	let skippedNoRows = 0;
 	let totalEvents = 0;
 	let joinedEvents = 0;
+	let offensiveFoulTotal = 0;
 	/** @type {Record<string, number>} */
 	const ignoredByType = {};
 	const database = new DatabaseSync(path.join(databaseRoot, `${league.database}.sqlite`), { readOnly: true });
@@ -100,7 +102,7 @@ export async function auditLeague({ databaseRoot = DEFAULT_DATABASE_ROOT, league
 		/** @type {Map<string, Array<Record<string, unknown>>>} */
 		const eventsByGame = new Map();
 		for (const row of database.prepare(`
-			SELECT game_id, event_type, sub_type, team_id, player_id, period, clock
+			SELECT game_id, event_type, sub_type, team_id, player_id, period, clock, description
 			FROM game_play_by_play ORDER BY game_id, period, source_action_id, event_id
 		`).all()) {
 			const gameId = String(row.game_id);
@@ -133,8 +135,17 @@ export async function auditLeague({ databaseRoot = DEFAULT_DATABASE_ROOT, league
 			// A stream that is already numeric is read directly instead of
 			// reporting the league as uncrosswalked.
 			const isNumeric = (event) => /^\d+(?:\.0+)?$/.test(String(event.event_type == null ? '' : event.event_type).trim());
+			// The NBA and WNBA also write their sub_type numerically (`1.0`),
+			// which the OREB reader does not recognise as `1`.
+			const numericSubType = (value) => (value == null || !/^\d+(?:\.0+)?$/.test(String(value).trim())
+				? value
+				: String(Math.trunc(Number(value))));
 			const stored = events.every(isNumeric)
-				? events.map((event) => ({ ...event, event_type: String(Math.trunc(Number(event.event_type))) }))
+				? events.map((event) => ({
+					...event,
+					event_type: String(Math.trunc(Number(event.event_type))),
+					sub_type: numericSubType(event.sub_type),
+				}))
 				: crosswalked.events;
 			if (stored.length !== crosswalked.events.length) ignoredByType.storedNumeric = (ignoredByType.storedNumeric || 0) + 1;
 			// A league whose event rows carry a different team id space cannot be
@@ -150,14 +161,30 @@ export async function auditLeague({ databaseRoot = DEFAULT_DATABASE_ROOT, league
 				skippedNoRows += 1;
 				continue;
 			}
+			/** @type {Record<string, number>} */
+			const tightened = { [teams[0].teamId]: 0, [teams[1].teamId]: 0 };
 			const counts = countNbaPossessions(stored, {
 				homeTeamId: teams[0].teamId,
 				awayTeamId: teams[1].teamId,
+			}, {
+				onCharge: (teamId, kind, detail) => {
+					if (!(teamId in tightened)) return;
+					tightened[teamId] += tightenedChargeWeight(kind, detail);
+				},
 			});
+			// Offensive fouls are counted from the stored rows: the catalog maps
+			// them to a foul (or, for the CBA, a foul by description), so the
+			// crosswalked stream no longer says which foul was offensive.
+			const offensiveFouls = events.filter((event) => String(event.event_type).toUpperCase() === 'OF'
+				|| (String(event.event_type) === 'FOUL' && String(event.description || '').includes('进攻犯规'))).length;
+			offensiveFoulTotal += offensiveFouls;
 			for (const [index, team] of teams.entries()) {
 				rows.push({
 					season: String(game.season_id),
 					candidate: index === 0 ? counts.home : counts.away,
+					tightened: Number(tightened[team.teamId].toFixed(3)),
+					playerOreb: components[index].oreb - stored.filter((event) => String(event.team_id) === team.teamId
+						&& Number(event.event_type) === 4 && String(event.sub_type) === '1' && !event.player_id).length,
 					eventFormula: formulaPossessions(components[index]),
 					boxFormula: formulaPossessions(boxComponents[index]),
 					derived,
@@ -174,6 +201,7 @@ export async function auditLeague({ databaseRoot = DEFAULT_DATABASE_ROOT, league
 	const withinOne = (values) => (values.length === 0 ? 0 : Number((values.filter((value) => Math.abs(value) <= 1).length / values.length).toFixed(4)));
 	const pairs = rows.map((row) => ({ left: row.candidate, right: row.derived }));
 	const measured = summarise(pairs);
+	const tightenedMeasured = summarise(rows.map((row) => ({ left: row.tightened, right: row.derived })));
 	const componentTerms = [
 		{ key: 'fga', label: 'fieldGoalAttempts' },
 		{ key: 'fta', label: 'freeThrowAttempts' },
@@ -212,6 +240,13 @@ export async function auditLeague({ databaseRoot = DEFAULT_DATABASE_ROOT, league
 			...measured,
 			acceptance: evaluateFixtureBoxAcceptance(measured),
 		},
+		tightened: {
+			...tightenedMeasured,
+			acceptance: evaluateFixtureBoxAcceptance(tightenedMeasured),
+		},
+		endings: {
+			offensiveFoulsPerTeamGame: rows.length === 0 ? 0 : Number((offensiveFoulTotal / rows.length).toFixed(3)),
+		},
 		componentAgreement,
 		seasons,
 		ignoredEvents: Object.values(ignoredByType).reduce((total, value) => total + value, 0),
@@ -233,9 +268,13 @@ export async function auditBoxReference({ databaseRoot = DEFAULT_DATABASE_ROOT }
 		console.log(JSON.stringify({
 			league: report.league,
 			teamIdShare: report.teamIdJoin.share,
+			offensiveFouls: report.endings.offensiveFoulsPerTeamGame,
 			candidateMae: report.candidate.mae,
-			withinOne: report.candidate.withinOneShare,
-			accepted: report.candidate.acceptance.accepted,
+			candidateBias: report.candidate.bias,
+			tightenedMae: report.tightened.mae,
+			tightenedBias: report.tightened.bias,
+			tightenedWithinOne: report.tightened.withinOneShare,
+			accepted: report.tightened.acceptance.accepted,
 		}));
 	}
 	return {

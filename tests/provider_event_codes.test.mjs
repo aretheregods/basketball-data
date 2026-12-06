@@ -128,6 +128,15 @@ test('the B.League crosswalk carries the derived ordinal and other leagues are u
 	assert.deepEqual(nbl.events.map((event) => event.description), ['Free Throw', 'Free Throw']);
 });
 
+test('a CBA offensive foul ends a possession like a turnover', () => {
+	const foul = crosswalkProviderEvent({ event_type: 'FOUL', description: '迪亚洛进攻犯规', team_id: 'shanghai' }, 'cba');
+	assert.equal(foul.event.event_type, '5');
+	const personal = crosswalkProviderEvent({ event_type: 'FOUL', description: '迪亚洛个人犯规', team_id: 'shanghai' }, 'cba');
+	assert.equal(personal.event.event_type, '6');
+	// The rule is the CBA's; another catalog keeps its own meaning.
+	assert.equal(crosswalkProviderEvent({ event_type: 'FOUL', description: '迪亚洛进攻犯规' }, 'euroleague').event.event_type, '6');
+});
+
 test('a rebound the NBL feed states twice at one clock is charged once', () => {
 	const repeated = [
 		{ event_type: 'ORB', sub_type: 'Offensive', team_id: 'tas', player_id: 'placeholder', period: 3, clock: '07:59' },

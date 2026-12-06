@@ -193,6 +193,8 @@ const CBA_ORDINALS = Object.freeze({
 	'第一罚': '1',
 	'第二罚': '2',
 	'第三罚': '3',
+	// `一罚命中` is a one-attempt trip; the longer forms are matched first.
+	'一罚': '1',
 });
 
 /**
@@ -352,6 +354,13 @@ export function crosswalkProviderEvent(event, league) {
 		if (code === null) return { ignored: `A period row at clock \`${clock}\` that does not say start or end.` };
 	}
 	const description = String(event.description || '');
+	// The CBA writes an offensive foul as a foul row (`进攻犯规`) and its box
+	// counts it in the turnover column, so it ends a possession. The catalog
+	// cannot express that in the event-type map, because the same type is also a
+	// defensive foul.
+	if (leagueKey === 'cba' && code === NUMERIC_EVENT_CODES.FOUL && description.includes('进攻犯规')) {
+		code = NUMERIC_EVENT_CODES.TURNOVER;
+	}
 	let subType = rule.subType == null ? event.sub_type : rule.subType;
 	if (subType === 'description') subType = providerReboundSubType(description, event.sub_type);
 	const normalised = normaliseProviderDescription(description, code);
