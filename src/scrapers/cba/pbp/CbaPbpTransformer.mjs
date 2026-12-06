@@ -583,7 +583,7 @@ function simulateCbaPeriodStart(startIds, events, periodLength, side, index) {
 /**
  * @description Counts up to two period-start assignments (one five per period) whose simulated
  * upTime and plus/minus match the box score within tolerance.
- * @param {Array<Array<{start: string[], seconds: Int32Array, points: Int32Array, dropped?: number}>>} periodCandidates - Candidates per period
+	 * @param {Array<Array<{start: string[], seconds: Int32Array, points: Int32Array, dropped: Array<{rowIndex: number, segIndex: number}>}>>} periodCandidates - Candidates per period
  * @param {Int32Array} targetSeconds - Remaining upTime per player after fixed periods
  * @param {Int32Array} targetPoints - Remaining plus/minus per player after fixed periods
  * @param {number} toleranceSeconds - Per-player seconds tolerance
@@ -722,7 +722,7 @@ export function resolveCbaPeriodStartLineups(input) {
 			}
 			// A five that needs an inconsistent row reduced is only admitted when no five
 			// replays the whole log, so the strictness for consistent games is unchanged.
-			const cleanCandidates = candidates.filter((candidate) => candidate.dropped === 0);
+			const cleanCandidates = candidates.filter((candidate) => candidate.dropped.length === 0);
 			const admitted = cleanCandidates.length > 0 ? cleanCandidates : candidates;
 			if (admitted.length === 0) return null;
 			candidatesByPeriod.push(admitted);

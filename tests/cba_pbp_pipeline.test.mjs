@@ -333,6 +333,32 @@ test.describe('CBA PBP Unit Tests', () => {
 		assert.equal(resolveCbaPeriodStartLineups({ ...input, upTimeByPlayer: missing }), null);
 	});
 
+	test('resolveCbaPeriodStartLineups prefers a five that replays the log cleanly', () => {
+		// A break substitution is written at the period's opening clock, so it moves the
+		// five without consuming time. Carrying the previous five and seating the
+		// re-derived one then both reproduce the box minutes: only the five that applies
+		// the row is a candidate, and the other must not turn that into a tie.
+		const home = ['h1', 'h2', 'h3', 'h4', 'h5'];
+		const away = ['a1', 'a2', 'a3', 'a4', 'a5'];
+		const upTime = new Map([
+			...home.map((id, index) => [id, index === 0 ? 600 : 1200]),
+			['h6', 600],
+			...away.map((id) => [id, 1200]),
+		]);
+		const resolved = resolveCbaPeriodStartLineups({
+			periods: [1, 2],
+			eventsByPeriod: new Map([
+				[1, []],
+				[2, [{ kind: 'sub', secs: 600, side: 'home', inId: 'h6', outId: 'h1' }]],
+			]),
+			starters: { home, away },
+			rosterBySide: { home: [...home, 'h6'], away },
+			upTimeByPlayer: upTime,
+			plusMinusByPlayer: new Map([...upTime.keys()].map((id) => [id, 0])),
+		});
+		assert.deepEqual(resolved?.get(2)?.home, home);
+	});
+
 	test('CBA period breaks re-seed from the derived five', () => {
 		const players = [
 			...['甲', '乙', '丙', '丁', '戊', '己'].map((cnAlias, index) => ({ playerId: `h${index + 1}`, cnAlias, gameStart: 0, side: 'home' })),
