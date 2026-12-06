@@ -1,29 +1,27 @@
 /**
  * @file diagnose_bleague_possession_gap.mjs
- * @description Explains why B.League's crosswalked event stream counts fewer
- * possessions than the provider's own published figure.
+ * @description Explains B.League's possession count against the provider's own
+ * published figure now that the crosswalk derives its free-throw ordinal.
  *
- * The fixture-box audit measured the candidate about 4.6 possessions per team
- * below `team_game_stats.provider_metrics.poss`. That difference splits exactly
- * into three parts:
+ * The fixture-box audit measures the candidate against
+ * `team_game_stats.provider_metrics.poss`. That difference splits exactly into
+ * three parts, per side:
  *
  *   1. ruleExcess     = candidate minus the box formula applied to the *same*
  *                       crosswalked events. This is what the counting rule
- *                       sees or fails to see.
+ *                       charges that the formula cannot see.
  *   2. feedDifference = that formula minus the same formula on the provider's
  *                       own declared `teamCounts`. This is the crosswalk's
- *                       component loss (a dropped event), not a rule.
+ *                       component loss, not a rule.
  *   3. estimateOffset = that declared formula minus `poss`. `poss` is a
- *                       provider-published `shared_game_estimate`, not the
+ *                       provider-published `shared_game_estimate` and not the
  *                       per-team box formula, so it sits away from its own box.
  *
- * The rule excess is attributed by ending action through the counter's
- * observation hook, and a counterfactual pass that supplies the free-throw
- * ordinal the rule reads — derived only from each trip's own consecutive
- * attempts — measures how much of the excess is the uncharged made free throw.
- * B.League states its free throws in Japanese with no `N of M` ordinal and no
- * ordinal column, so the production rule must not guess one; the counterfactual
- * is a measurement and never alters a count or a catalog row.
+ * `crosswalkProviderEvents` derives B.League's free-throw ordinal from each
+ * trip's own consecutive attempts, because the feed states none in any row or
+ * field. This run records what that produced: the charge kinds, the trips left
+ * unnumbered (one attempt, where the feed states no cause), and the components
+ * the feed and the fixture box still disagree on.
  *
  * Read-only. Usage:
  *   node scripts/diagnose_bleague_possession_gap.mjs \
@@ -34,24 +32,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { countNbaPossessions } from '../src/utils/possession_reconciliation.mjs';
-import { crosswalkProviderEvents } from '../src/utils/provider_event_codes.mjs';
+import { crosswalkProviderEvents, freeThrowTrips } from '../src/utils/provider_event_codes.mjs';
 import { countComponents, formulaPossessions } from './diagnose_nbl_fixture_box_gap.mjs';
 
 const DEFAULT_DATABASE_ROOT = 'data/SQL';
-
-/**
- * @description Stored event types that end a free-throw trip: a shot, a
- * rebound, a turnover or a period boundary means the next free throw belongs to
- * a new trip. A substitution, foul, timeout or bookkeeping row between attempts
- * does not.
- * @type {ReadonlySet<string>}
- */
-export const FREE_THROW_TRIP_BREAKS = Object.freeze(new Set([
-	'2FGM', '3FGM', '2FGA', '3FGA',
-	'ORB', 'DRB', 'TEAM_OREB', 'TEAM_DREB',
-	'TOV', 'TEAM_TURNOVER',
-	'PERIOD_START', 'PERIOD_END', 'GAME_START', 'GAME_END',
-]));
 
 /**
  * @description Reads a `--name=value` argument.
@@ -65,62 +49,16 @@ function arg(args, name) {
 }
 
 /**
- * @description Groups a game's stored events into free-throw trips and reports
- * each trip's attempts. A trip is a run of free throws by one team in one
- * period with no shot, rebound, turnover or period boundary between them.
- * @param {Array<Record<string, unknown>>} events - Stored events in provider order.
- * @returns {Array<{teamId: string, period: number, rows: Array<Record<string, unknown>>}>}
- */
-export function freeThrowTrips(events) {
-	/** @type {Array<{teamId: string, period: number, rows: Array<Record<string, unknown>>}>} */
-	const trips = [];
-	/** @type {{teamId: string, period: number, rows: Array<Record<string, unknown>>} | null} */
-	let current = null;
-	for (const event of events) {
-		const type = String(event.event_type ?? '').trim();
-		const teamId = event.team_id == null ? null : String(event.team_id);
-		if ((type === 'FTM' || type === 'FTA') && teamId) {
-			const period = Number(event.period);
-			if (!current || current.teamId !== teamId || current.period !== period) {
-				current = { teamId, period, rows: [] };
-				trips.push(current);
-			}
-			current.rows.push(event);
-			continue;
-		}
-		if (FREE_THROW_TRIP_BREAKS.has(type)) current = null;
-	}
-	return trips;
-}
-
-/**
- * @description Supplies the free-throw ordinal the counting rule reads, derived
- * only from each trip's own consecutive attempts. This is a counterfactual
- * measurement: the production path never annotates a row this way.
- * @param {Array<Record<string, unknown>>} events - Stored events in provider order.
- * @returns {Array<Record<string, unknown>>} Copied events with an `(N of M)` ordinal.
- */
-export function withFreeThrowOrdinals(events) {
-	const annotated = new Map();
-	for (const trip of freeThrowTrips(events)) {
-		trip.rows.forEach((row, index) => {
-			annotated.set(row, `${String(row.description ?? '')} (${index + 1} of ${trip.rows.length})`);
-		});
-	}
-	return events.map((event) => (annotated.has(event) ? { ...event, description: annotated.get(event) } : { ...event }));
-}
-
-/**
- * @description Counts how many stored free-throw rows already state an ordinal.
+ * @description Counts how many stored free-throw rows state an ordinal.
  * @param {Array<Record<string, unknown>>} events - Stored events in provider order.
  * @returns {number}
  */
 export function freeThrowRowsWithOrdinal(events) {
 	let count = 0;
 	for (const event of events) {
-		const type = String(event.event_type ?? '').trim();
+		const type = String(event.event_type == null ? '' : event.event_type).trim();
 		if (type !== 'FTM' && type !== 'FTA') continue;
-		if (/(\d+)\s+of\s+(\d+)/i.test(String(event.description ?? ''))) count += 1;
+		if (/(\d+)\s+of\s+(\d+)/i.test(String(event.description == null ? '' : event.description))) count += 1;
 	}
 	return count;
 }
@@ -176,7 +114,6 @@ export async function diagnoseBleagueGap({ databaseRoot = DEFAULT_DATABASE_ROOT 
 				{ teamId: String(game.away_team_id) },
 			];
 			const crosswalked = crosswalkProviderEvents(events, 'bleague');
-			const ordinalStream = crosswalkProviderEvents(withFreeThrowOrdinals(events), 'bleague');
 			/** @type {Record<string, Record<string, number>>} */
 			const charges = { [teams[0].teamId]: {}, [teams[1].teamId]: {} };
 			const counts = countNbaPossessions(crosswalked.events, {
@@ -188,17 +125,12 @@ export async function diagnoseBleagueGap({ databaseRoot = DEFAULT_DATABASE_ROOT 
 					charges[teamId][kind] = (charges[teamId][kind] || 0) + 1;
 				},
 			});
-			const ordinalCounts = countNbaPossessions(ordinalStream.events, {
-				homeTeamId: teams[0].teamId,
-				awayTeamId: teams[1].teamId,
-			});
 			const trips = freeThrowTrips(events);
 			for (const [index, team] of teams.entries()) {
 				const reference = declared.get(`${gameId}|${team.teamId}`);
 				if (!reference) continue;
 				const components = countComponents(crosswalked.events, team.teamId);
 				const candidate = index === 0 ? counts.home : counts.away;
-				const candidateWithOrdinals = index === 0 ? ordinalCounts.home : ordinalCounts.away;
 				const declaredComponents = {
 					fga: Number(reference.counts.fga || 0),
 					fta: Number(reference.counts.fta || 0),
@@ -214,7 +146,6 @@ export async function diagnoseBleagueGap({ databaseRoot = DEFAULT_DATABASE_ROOT 
 					season: String(game.season_id),
 					teamId: team.teamId,
 					candidate,
-					candidateWithOrdinals,
 					eventFormula,
 					declaredFormula,
 					poss: Number(reference.poss),
@@ -227,8 +158,7 @@ export async function diagnoseBleagueGap({ databaseRoot = DEFAULT_DATABASE_ROOT 
 					trips: teamTrips.length,
 					madeTrips,
 					missedTrips,
-					freeThrowCharges: charges[team.teamId]['made-free-throw'] || 0,
-					periodEndCharges: charges[team.teamId]['period-end'] || 0,
+					unnumberedTrips: teamTrips.filter((trip) => trip.rows.length < 2).length,
 					charges: charges[team.teamId],
 				});
 			}
@@ -237,6 +167,8 @@ export async function diagnoseBleagueGap({ databaseRoot = DEFAULT_DATABASE_ROOT 
 		database.close();
 	}
 	const mean = (values) => (values.length === 0 ? 0 : Number((values.reduce((total, value) => total + value, 0) / values.length).toFixed(3)));
+	const meanAbsolute = (values) => mean(values.map((value) => Math.abs(value)));
+	const meanKind = (kind) => mean(rows.map((row) => Number(row.charges[kind] || 0)));
 	const summary = (subset) => ({
 		teamGames: subset.length,
 		candidate: mean(subset.map((row) => row.candidate)),
@@ -245,31 +177,37 @@ export async function diagnoseBleagueGap({ databaseRoot = DEFAULT_DATABASE_ROOT 
 		ruleExcess: mean(subset.map((row) => row.ruleExcess)),
 		feedDifference: mean(subset.map((row) => row.feedDifference)),
 		estimateOffset: mean(subset.map((row) => row.estimateOffset)),
-		madeFreeThrowChargesPerTeamGame: mean(subset.map((row) => row.freeThrowCharges)),
-		periodEndChargesPerTeamGame: mean(subset.map((row) => row.periodEndCharges)),
+		madeFreeThrowChargesPerTeamGame: mean(subset.map((row) => Number(row.charges['made-free-throw'] || 0))),
+		periodEndChargesPerTeamGame: mean(subset.map((row) => Number(row.charges['period-end'] || 0))),
 	});
-	const withOrdinals = {
-		candidate: mean(rows.map((row) => row.candidateWithOrdinals)),
-		ruleExcess: mean(rows.map((row) => row.candidateWithOrdinals - row.eventFormula)),
-		recoveredChargesPerTeamGame: mean(rows.map((row) => row.candidateWithOrdinals - row.candidate)),
-	};
 	const trips = rows.reduce((total, row) => total + row.trips, 0);
-	const madeTrips = rows.reduce((total, row) => total + row.madeTrips, 0);
-	const missedTrips = rows.reduce((total, row) => total + row.missedTrips, 0);
 	return {
 		generatedAt: new Date().toISOString(),
 		league: 'BLEAGUE',
 		identity: 'gap = ruleExcess + feedDifference + estimateOffset',
 		reference: 'team_game_stats.provider_metrics.poss (provider-published shared_game_estimate)',
 		...summary(rows),
+		meanAbsolute: {
+			ruleExcess: meanAbsolute(rows.map((row) => row.ruleExcess)),
+			feedDifference: meanAbsolute(rows.map((row) => row.feedDifference)),
+			estimateOffset: meanAbsolute(rows.map((row) => row.estimateOffset)),
+			gap: meanAbsolute(rows.map((row) => row.gap)),
+		},
+		chargesPerTeamGame: {
+			madeFieldGoal: meanKind('made-field-goal'),
+			missedFieldGoal: meanKind('missed-field-goal'),
+			turnover: meanKind('turnover'),
+			madeFreeThrow: meanKind('made-free-throw'),
+			periodEnd: meanKind('period-end'),
+		},
 		freeThrows: {
 			trips,
-			madeTrips,
-			missedTrips,
-			madeFreeThrowCharges: rows.reduce((total, row) => total + row.freeThrowCharges, 0),
+			madeTrips: rows.reduce((total, row) => total + row.madeTrips, 0),
+			missedTrips: rows.reduce((total, row) => total + row.missedTrips, 0),
+			unnumberedTrips: rows.reduce((total, row) => total + row.unnumberedTrips, 0),
+			madeFreeThrowCharges: rows.reduce((total, row) => total + Number(row.charges['made-free-throw'] || 0), 0),
 			rowsWithOrdinal: freeThrowRowsWithOrdinalTotal,
 		},
-		counterfactual: withOrdinals,
 		components: {
 			eventFga: mean(rows.map((row) => row.components.fga)),
 			declaredFga: mean(rows.map((row) => row.declaredComponents.fga)),
@@ -286,7 +224,6 @@ export async function diagnoseBleagueGap({ databaseRoot = DEFAULT_DATABASE_ROOT 
 		})),
 	};
 }
-
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) {
 	const args = process.argv.slice(2);

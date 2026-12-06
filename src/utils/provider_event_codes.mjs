@@ -230,6 +230,85 @@ export function normaliseProviderDescription(description, code) {
 }
 
 /**
+ * @description Stored event types that end a free-throw trip: a shot, a rebound,
+ * a turnover or a period boundary. A substitution, foul, timeout or bookkeeping
+ * row between attempts does not end it, because none of them changes which team
+ * controls the ball.
+ * @type {ReadonlySet<string>}
+ */
+const FREE_THROW_TRIP_BREAKS = Object.freeze(new Set([
+	'2FGM', '3FGM', '2FGA', '3FGA',
+	'ORB', 'DRB', 'TEAM_OREB', 'TEAM_DREB',
+	'TOV', 'TEAM_TURNOVER',
+	'PERIOD_START', 'PERIOD_END', 'GAME_START', 'GAME_END',
+]));
+
+/**
+ * @description Groups a game's stored events into free-throw trips. A trip is a
+ * run of free throws by one team in one period with no possession-ending event
+ * between them, which is the only attempt structure the feed itself states.
+ * @param {Array<Record<string, unknown>>} events - Stored events in provider order.
+ * @returns {Array<{teamId: string, period: number, rows: Array<Record<string, unknown>>}>}
+ */
+export function freeThrowTrips(events) {
+	/** @type {Array<{teamId: string, period: number, rows: Array<Record<string, unknown>>}>} */
+	const trips = [];
+	/** @type {{teamId: string, period: number, rows: Array<Record<string, unknown>>} | null} */
+	let current = null;
+	for (const event of events) {
+		const type = String(event.event_type == null ? '' : event.event_type).trim();
+		const teamId = event.team_id == null ? null : String(event.team_id);
+		if ((type === 'FTM' || type === 'FTA') && teamId) {
+			const period = Number(event.period);
+			if (!current || current.teamId !== teamId || current.period !== period) {
+				current = { teamId, period, rows: [] };
+				trips.push(current);
+			}
+			current.rows.push(event);
+			continue;
+		}
+		if (FREE_THROW_TRIP_BREAKS.has(type)) current = null;
+	}
+	return trips;
+}
+
+/**
+ * @description Derives the free-throw attempt ordinal from each trip's own
+ * consecutive attempts, for a feed that states none. B.League writes every free
+ * throw as `#8 クック フリースロー○ (5点)` with no `N of M` and no ordinal column,
+ * so the trip is the only evidence and it is read, not guessed from a score or a
+ * clock. A trip of one attempt is left unnumbered: the feed states no cause, so
+ * it can be an and-one (whose made shot already closed the possession) or a
+ * technical free throw (which never changes hands), and charging it would count a
+ * possession twice or count one that did not end.
+ * @param {Array<Record<string, unknown>>} events - Stored events in provider order.
+ * @returns {Array<Record<string, unknown>>} Copies with an `(N of M)` ordinal.
+ */
+export function withDerivedFreeThrowOrdinals(events) {
+	/** @type {Map<Record<string, unknown>, string>} */
+	const annotated = new Map();
+	for (const trip of freeThrowTrips(events)) {
+		if (trip.rows.length < 2) continue;
+		trip.rows.forEach((row, index) => {
+			const text = String(row.description == null ? '' : row.description);
+			// A provider that states its own ordinal keeps it; the derived one is
+			// only for a feed that states none.
+			if (/(\d+)\s+of\s+(\d+)/i.test(text)) return;
+			annotated.set(row, `${text} (${index + 1} of ${trip.rows.length})`);
+		});
+	}
+	if (annotated.size === 0) return events;
+	return events.map((event) => (annotated.has(event) ? { ...event, description: annotated.get(event) } : event));
+}
+
+/**
+ * @description Leagues whose free-throw trips state no attempt ordinal and
+ * therefore need the trip's own structure to be read.
+ * @type {ReadonlySet<string>}
+ */
+const FREE_THROW_ORDINAL_DERIVATION_LEAGUES = Object.freeze(new Set(['bleague']));
+
+/**
  * @description Resolves a rebound subtype from the provider's description when
  * the league writes it there instead of in a `sub_type` column.
  * @param {string} description - Provider description.
@@ -301,7 +380,11 @@ export function crosswalkProviderEvents(events, league) {
 	/** @type {Array<{eventType: string, reason: string}>} */
 	const ignored = [];
 	let ignoredCount = 0;
-	for (const event of events) {
+	const leagueKey = EUROPE_SHARED_LEAGUES[league] || league;
+	const prepared = FREE_THROW_ORDINAL_DERIVATION_LEAGUES.has(leagueKey)
+		? withDerivedFreeThrowOrdinals(events)
+		: events;
+	for (const event of prepared) {
 		const result = crosswalkProviderEvent(event, league);
 		if ('ignored' in result) {
 			ignoredCount += 1;

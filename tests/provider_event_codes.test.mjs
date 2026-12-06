@@ -4,9 +4,11 @@ import {
 	NUMERIC_EVENT_CODES,
 	crosswalkProviderEvent,
 	crosswalkProviderEvents,
+	freeThrowTrips,
 	normaliseProviderDescription,
 	providerReboundSubType,
 	unmappedProviderEventTypes,
+	withDerivedFreeThrowOrdinals,
 } from '../src/utils/provider_event_codes.mjs';
 
 test('the numeric codes match the candidate rules', () => {
@@ -65,6 +67,65 @@ test('the EuroLeague ordinal is normalised into the form the rules read', () => 
 		description: 'Missed Free Throw (2/2 -  4 pt)',
 	}, 'euroleague');
 	assert.match(String(euroleague.event.description), /\(2 of 2\)/);
+});
+
+test('a B.League free-throw trip is consecutive attempts by one team, not broken by a substitution', () => {
+	const trips = freeThrowTrips([
+		{ event_type: 'FTM', team_id: 'sendai-89ers', period: 1 },
+		{ event_type: 'SUB_IN', team_id: 'ibaraki-robots', period: 1 },
+		{ event_type: 'FTA', team_id: 'sendai-89ers', period: 1 },
+		{ event_type: 'FTM', team_id: 'sendai-89ers', period: 1 },
+		{ event_type: '2FGM', team_id: 'sendai-89ers', period: 1 },
+		{ event_type: 'FTM', team_id: 'sendai-89ers', period: 1 },
+	]);
+	assert.deepEqual(trips.map((trip) => trip.rows.length), [3, 1]);
+	assert.equal(trips[0].teamId, 'sendai-89ers');
+	// A rebound or a period boundary also ends a trip.
+	assert.equal(freeThrowTrips([
+		{ event_type: 'FTM', team_id: 'A', period: 1 },
+		{ event_type: 'DRB', team_id: 'B', period: 1 },
+		{ event_type: 'FTM', team_id: 'A', period: 1 },
+	]).length, 2);
+});
+
+test('the derived ordinal numbers each trip and leaves a single attempt unnumbered', () => {
+	const events = [
+		{ event_type: 'FTM', team_id: 'A', period: 1, description: 'first' },
+		{ event_type: 'FTA', team_id: 'A', period: 1, description: 'second' },
+		{ event_type: 'FTM', team_id: 'A', period: 1, description: 'third' },
+		{ event_type: '2FGM', team_id: 'A', period: 1, description: 'a made shot ends the trip' },
+		{ event_type: 'FTM', team_id: 'A', period: 1, description: 'and-one' },
+	];
+	const derived = withDerivedFreeThrowOrdinals(events);
+	assert.equal(derived[0].description, 'first (1 of 3)');
+	assert.equal(derived[1].description, 'second (2 of 3)');
+	assert.equal(derived[2].description, 'third (3 of 3)');
+	// A single attempt is not numbered: the feed states no cause, so it can be
+	// an and-one (already counted) or a technical free throw (no possession end).
+	assert.equal(derived[4].description, 'and-one');
+	assert.equal(events[0].description, 'first');
+	// A provider that states its own ordinal keeps it.
+	const stated = withDerivedFreeThrowOrdinals([
+		{ event_type: 'FTA', team_id: 'A', period: 1, description: 'free throw (1 of 2)' },
+		{ event_type: 'FTM', team_id: 'A', period: 1, description: 'free throw (2 of 2)' },
+	]);
+	assert.equal(stated[0].description, 'free throw (1 of 2)');
+});
+
+test('the B.League crosswalk carries the derived ordinal and other leagues are untouched', () => {
+	const events = [
+		{ event_type: 'FTA', team_id: 'A', period: 1, description: '#9 エル フリースロー×' },
+		{ event_type: 'FTM', team_id: 'A', period: 1, description: '#9 エル フリースロー○' },
+	];
+	const bleague = crosswalkProviderEvents(events, 'bleague');
+	assert.deepEqual(bleague.events.map((event) => event.description), ['#9 エル フリースロー× (1 of 2)', '#9 エル フリースロー○ (2 of 2)']);
+	assert.deepEqual(bleague.events.map((event) => event.event_type), ['3', '3']);
+	// A league whose feed is not derived keeps its own text.
+	const nbl = crosswalkProviderEvents([
+		{ event_type: 'FTA', team_id: 'A', period: 1, description: 'Free Throw' },
+		{ event_type: 'FTM', team_id: 'A', period: 1, description: 'Free Throw' },
+	], 'nbl');
+	assert.deepEqual(nbl.events.map((event) => event.description), ['Free Throw', 'Free Throw']);
 });
 
 test('period rows need their clock to say start or end', () => {

@@ -78,21 +78,31 @@ export function parseMinutes(minutes) {
 }
 
 /**
- * @description Reads one fixture's team totals from its latest cumulative row.
- * The fixture rows are cumulative per period (the period-4 row already carries
- * the whole game's minutes), so summing them would double count; the row with
- * the most minutes is each team's final state.
+ * @description Reads one fixture's team totals from its whole-game row. The
+ * provider's `period: "0"` row is the whole game, so it is taken even when its
+ * minutes are missing; a payload whose rows are cumulative per period has the
+ * whole game in its last row, so the row with the most minutes is taken when no
+ * period row is marked. An earlier build took only the most minutes, and in the
+ * 2021 payloads whose period-0 row carries `minutes: 0` it took a single period
+ * as the game, which made the feed look 50 possessions short.
  * @param {Array<Record<string, unknown>>} rows - The fixture's period rows.
  * @returns {Map<string, Record<string, number>>} Totals by team code.
  */
 export function sumFixtureBox(rows) {
+	/** @type {Map<string, {row: Record<string, unknown>, minutes: number, wholeGame: boolean}>} */
 	const latest = new Map();
 	for (const row of rows) {
 		const team = row.team || {};
 		const code = String(team.team_code || team.team_nickname || team.id || '').trim();
 		if (!code) continue;
 		const minutes = parseMinutes(row.minutes);
-		if (!latest.has(code) || minutes >= latest.get(code).minutes) latest.set(code, { row, minutes });
+		const wholeGame = String(row.period == null ? '' : row.period).trim() === '0';
+		const previous = latest.get(code);
+		if (!previous
+			|| (wholeGame && !previous.wholeGame)
+			|| (wholeGame === previous.wholeGame && minutes >= previous.minutes)) {
+			latest.set(code, { row, minutes, wholeGame });
+		}
 	}
 	const byTeam = new Map();
 	for (const [code, entry] of latest) {

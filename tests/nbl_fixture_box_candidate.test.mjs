@@ -26,6 +26,22 @@ test('the fixture box takes each team\'s latest cumulative row, not a sum of per
 	assert.equal(totals.get('PER').possessions, 79.04);
 });
 
+test('the fixture box takes the whole-game row even when its minutes are missing', () => {
+	// A 2021 payload states `period: "0"` with `minutes: 0`; taking the most
+	// minutes there selected a single period and made the feed look ~50
+	// possessions short.
+	const totals = sumFixtureBox([
+		{ period: '3', team: { team_code: 'SEM' }, minutes: 0, field_goals_attempted: 14, free_throws_attempted: 10, offensive_rebounds: 1, turnovers: 2 },
+		{ period: '0', team: { team_code: 'SEM' }, minutes: 0, field_goals_attempted: 67, free_throws_attempted: 21, offensive_rebounds: 4, turnovers: 6 },
+		{ period: '4', team: { team_code: 'SEM' }, minutes: 0, field_goals_attempted: 17, free_throws_attempted: 3, offensive_rebounds: 2, turnovers: 1 },
+		{ period: '1', team: { team_code: 'NZL' }, minutes: 0, field_goals_attempted: 18, free_throws_attempted: 7, offensive_rebounds: 4, turnovers: 3 },
+		{ period: '0', team: { team_code: 'NZL' }, minutes: 0, field_goals_attempted: 67, free_throws_attempted: 16, offensive_rebounds: 8, turnovers: 13 },
+	]);
+	assert.equal(totals.get('SEM').fga, 67);
+	assert.equal(totals.get('SEM').possessions, 78.24);
+	assert.equal(totals.get('NZL').possessions, 79.04);
+});
+
 test('minutes parse from a number or a MM:SS string', () => {
 	assert.equal(parseMinutes(200), 200);
 	assert.equal(parseMinutes('03:18'), 3.3);

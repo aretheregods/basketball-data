@@ -144,6 +144,8 @@ export async function auditTightenedRule({ databaseRoot = DEFAULT_DATABASE_ROOT,
 					shipped: index === 0 ? shipped.home : shipped.away,
 					eventFormula: formulaPossessions(components),
 					fixtureFormula: total.possessions,
+					components,
+					fixtureComponents: { fga: total.fga, fta: total.fta, oreb: total.oreb, tov: total.tov },
 				});
 			}
 		}
@@ -151,6 +153,58 @@ export async function auditTightenedRule({ databaseRoot = DEFAULT_DATABASE_ROOT,
 		database.close();
 	}
 	const mean = (values) => (values.length === 0 ? 0 : Number((values.reduce((total, value) => total + value, 0) / values.length).toFixed(3)));
+	const meanAbsolute = (values) => mean(values.map((value) => Math.abs(value)));
+	const withinOne = (values) => Number((values.filter((value) => Math.abs(value) <= 1).length / Math.max(1, values.length)).toFixed(4));
+	/** @type {Array<{key: 'fga'|'fta'|'oreb'|'tov', weight: number, label: string}>} */
+	const componentTerms = [
+		{ key: 'fga', weight: 1, label: 'fieldGoalAttempts' },
+		{ key: 'fta', weight: 0.44, label: 'freeThrowAttempts' },
+		{ key: 'oreb', weight: -1, label: 'offensiveRebounds' },
+		{ key: 'tov', weight: 1, label: 'turnovers' },
+	];
+	/**
+	 * @description Attributes the tightened residual to the stream's own components.
+	 * The tightened count lands within ~0.2 possessions of the box formula on the
+	 * same stream, so `withinOneWithoutIt` shows how many team-games would be
+	 * inside one possession if that component agreed with the fixture box.
+	 * @param {Array<{tightened: number, fixtureFormula: number, components: Record<string, number>, fixtureComponents: Record<string, number>}>} subset
+	 * @returns {Record<string, unknown>}
+	 */
+	const residualProfile = (subset) => {
+		const residual = subset.map((row) => row.tightened - row.fixtureFormula);
+		// `tightened - eventFormula` is what the tightened weights still charge
+		// beyond the box formula on the same stream; `eventFormula - fixture` is
+		// what the stream's own components differ from the fixture box.
+		const ruleOffset = subset.map((row) => row.tightened - row.eventFormula);
+		const componentOffset = subset.map((row) => row.eventFormula - row.fixtureFormula);
+		/** @type {Record<string, unknown>} */
+		const components = {};
+		for (const { key, weight, label } of componentTerms) {
+			const differences = subset.map((row) => row.components[key] - row.fixtureComponents[key]);
+			components[label] = {
+				meanDifference: mean(differences),
+				meanAbsoluteDifference: meanAbsolute(differences),
+				withinOneWithoutIt: withinOne(residual.map((value, index) => value - weight * differences[index])),
+			};
+		}
+		return {
+			teamGames: subset.length,
+			withinOne: withinOne(residual),
+			mae: meanAbsolute(residual),
+			bias: mean(residual),
+			ruleOffset: {
+				bias: mean(ruleOffset),
+				mae: meanAbsolute(ruleOffset),
+				withinOne: withinOne(ruleOffset),
+			},
+			componentOffset: {
+				bias: mean(componentOffset),
+				mae: meanAbsolute(componentOffset),
+				withinOne: withinOne(componentOffset),
+			},
+			components,
+		};
+	};
 	const pairs = rows.map((row) => ({ left: row.tightened, right: row.fixtureFormula }));
 	const measured = summarise(pairs);
 	const seasonReports = [...new Set(rows.map((row) => row.season))].sort().map((season) => {
@@ -167,7 +221,11 @@ export async function auditTightenedRule({ databaseRoot = DEFAULT_DATABASE_ROOT,
 		shippedBias: mean(rows.map((row) => row.shipped - row.fixtureFormula)),
 		tightenedMinusShipped: mean(rows.map((row) => row.tightened - row.shipped)),
 		tightenedMinusEventFormula: mean(rows.map((row) => row.tightened - row.eventFormula)),
-		seasons: seasonReports,
+		residualProfile: residualProfile(rows),
+		seasons: seasonReports.map((season) => ({
+			...season,
+			residual: residualProfile(rows.filter((row) => row.season === season.season)),
+		})),
 	};
 }
 
