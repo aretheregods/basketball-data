@@ -44,7 +44,8 @@
     "audit:nbl-fixture-box-candidate": "node scripts/audit_nbl_fixture_box_candidate.mjs",
     "audit:nbl-tightened-rule": "node scripts/audit_nbl_tightened_rule.mjs",
     "audit:bleague-possession-gap": "node scripts/diagnose_bleague_possession_gap.mjs",
-    "audit:bleague-poss-estimate": "node scripts/audit_bleague_poss_estimate.mjs"
+    "audit:bleague-poss-estimate": "node scripts/audit_bleague_poss_estimate.mjs",
+    "audit:possession-box-reference": "node scripts/audit_possession_box_reference.mjs"
   },
   "keywords": [],
   "author": "",
