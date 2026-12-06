@@ -232,6 +232,33 @@ export function normaliseProviderDescription(description, code) {
 }
 
 /**
+ * @description Reads a stored numeric row (the NBA and WNBA) into the vocabulary
+ * the counting rules read. Those feeds state the free-throw result in the
+ * description (`MISS …` for a miss) rather than in `shot_result`, so a made free
+ * throw is invisible until the text is read; the ordinal (`Free Throw 1 of 2`) is
+ * already a count. A rebound's kind is read only when the text states one — the
+ * NBA's rows say `X Rebound` with no kind, so it stays unclassified rather than
+ * receiving a guessed side.
+ * @param {Record<string, unknown>} event - Stored row.
+ * @returns {Record<string, unknown>} Row with the rule's vocabulary.
+ */
+export function normaliseNumericEvent(event) {
+	const code = Number(event.event_type);
+	if (!Number.isFinite(code)) return event;
+	const description = String(event.description || '');
+	const normalised = { ...event, event_type: String(Math.trunc(code)) };
+	if (code === NUMERIC_EVENT_CODES.FREE_THROW) {
+		normalised.shot_result = /^\s*MISS\b/i.test(description) ? 'missed' : 'made';
+	}
+	if (code === NUMERIC_EVENT_CODES.REBOUND && normalised.sub_type == null) {
+		normalised.sub_type = /offensive rebound/i.test(description)
+			? 'offensive'
+			: /defensive rebound/i.test(description) ? 'defensive' : null;
+	}
+	return normalised;
+}
+
+/**
  * @description Stored event types that end a free-throw trip: a shot, a rebound,
  * a turnover or a period boundary. A substitution, foul, timeout or bookkeeping
  * row between attempts does not end it, because none of them changes which team

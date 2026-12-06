@@ -25,7 +25,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { countNbaPossessions } from '../src/utils/possession_reconciliation.mjs';
-import { crosswalkProviderEvents } from '../src/utils/provider_event_codes.mjs';
+import { crosswalkProviderEvents, normaliseNumericEvent } from '../src/utils/provider_event_codes.mjs';
 import { countComponents, formulaPossessions } from './diagnose_nbl_fixture_box_gap.mjs';
 import { tightenedChargeWeight } from './audit_nbl_tightened_rule.mjs';
 import { deriveSharedPossession } from './diagnose_bleague_possession_gap.mjs';
@@ -135,18 +135,10 @@ export async function auditLeague({ databaseRoot = DEFAULT_DATABASE_ROOT, league
 			// A stream that is already numeric is read directly instead of
 			// reporting the league as uncrosswalked.
 			const isNumeric = (event) => /^\d+(?:\.0+)?$/.test(String(event.event_type == null ? '' : event.event_type).trim());
-			// The NBA and WNBA also write their sub_type numerically (`1.0`),
-			// which the OREB reader does not recognise as `1`.
-			const numericSubType = (value) => (value == null || !/^\d+(?:\.0+)?$/.test(String(value).trim())
-				? value
-				: String(Math.trunc(Number(value))));
-			const stored = events.every(isNumeric)
-				? events.map((event) => ({
-					...event,
-					event_type: String(Math.trunc(Number(event.event_type))),
-					sub_type: numericSubType(event.sub_type),
-				}))
-				: crosswalked.events;
+			// The NBA and WNBA write their rows numerically (`4.0`) and keep the
+			// free-throw result and a rebound's kind in the free text, so the rule
+			// needs the numeric vocabulary read before it is scored.
+			const stored = events.every(isNumeric) ? events.map(normaliseNumericEvent) : crosswalked.events;
 			if (stored.length !== crosswalked.events.length) ignoredByType.storedNumeric = (ignoredByType.storedNumeric || 0) + 1;
 			// A league whose event rows carry a different team id space cannot be
 			// compared component by component with its box; resolving them is the

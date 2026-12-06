@@ -5,6 +5,7 @@ import {
 	crosswalkProviderEvent,
 	crosswalkProviderEvents,
 	freeThrowTrips,
+	normaliseNumericEvent,
 	normaliseProviderDescription,
 	providerReboundSubType,
 	unmappedProviderEventTypes,
@@ -126,6 +127,37 @@ test('the B.League crosswalk carries the derived ordinal and other leagues are u
 		{ event_type: 'FTM', team_id: 'A', period: 1, description: 'Free Throw' },
 	], 'nbl');
 	assert.deepEqual(nbl.events.map((event) => event.description), ['Free Throw', 'Free Throw']);
+});
+
+test('a numeric free throw states its result in the description', () => {
+	const missed = normaliseNumericEvent({
+		event_type: '3.0',
+		description: 'MISS Johnson Free Throw 1 of 2',
+	});
+	assert.equal(missed.event_type, '3');
+	assert.equal(missed.shot_result, 'missed');
+	const made = normaliseNumericEvent({
+		event_type: '3.0',
+		description: 'Johnson Free Throw 2 of 2 (4 PTS)',
+	});
+	assert.equal(made.shot_result, 'made');
+	// The ordinal is already the `n of total` form the rule reads.
+	assert.match(String(made.description), /(\d+)\s+of\s+(\d+)/);
+});
+
+test('a numeric rebound keeps an unstated kind unclassified', () => {
+	const plain = normaliseNumericEvent({
+		event_type: '4.0',
+		description: 'TRAIL BLAZERS Rebound',
+	});
+	assert.equal(plain.event_type, '4');
+	assert.equal(plain.sub_type, null);
+	const stated = normaliseNumericEvent({
+		event_type: '4.0',
+		description: 'Johnson Offensive Rebound',
+	});
+	assert.equal(stated.sub_type, 'offensive');
+	assert.equal(normaliseNumericEvent({ event_type: '4.0', description: 'Johnson Defensive Rebound' }).sub_type, 'defensive');
 });
 
 test('a CBA offensive foul ends a possession like a turnover', () => {
