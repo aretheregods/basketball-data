@@ -461,12 +461,21 @@ export async function transformStage(league, year, options = {}) {
 				const awayStarters = starters(awayPlayers).map((player) => String(player.player_id));
 				if (homeStarters.length !== 5 || awayStarters.length !== 5
 					|| new Set(homeStarters).size !== 5 || new Set(awayStarters).size !== 5) continue;
+				// The box minutes are the measured target the 2025 period-start fives
+				// are solved against. A missing minute is a player who did not play.
+				const statsByPlayer = new Map();
+				for (const player of [...homePlayers, ...awayPlayers]) {
+					const minutes = Number(player.min);
+					if (!Number.isFinite(minutes)) continue;
+					statsByPlayer.set(String(player.player_id), { upTime: minutes * 60 });
+				}
 				wnbaStartingLineupsByGame.set(gameId, {
 					homeTeamId, awayTeamId, home: homeStarters, away: awayStarters,
 					rosterByTeam: {
 						[homeTeamId]: homePlayers.map((player) => ({ id: String(player.player_id), name: String(player.player_name || '') })),
 						[awayTeamId]: awayPlayers.map((player) => ({ id: String(player.player_id), name: String(player.player_name || '') })),
 					},
+					statsByPlayer,
 				});
 			}
 		}
