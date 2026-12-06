@@ -125,6 +125,45 @@ export function sumFixtureBox(rows) {
 }
 
 /**
+ * @description Reads the fixture's player rows as the player-only box. The team
+ * row counts team rebounds the play-by-play does not state consistently (it is
+ * absent in 2021-2022, unattributed in 2021, duplicated in 2024 and short in
+ * 2025-2026), so the player rows are the only components both products share.
+ * Only whole-game (`period: "0"`) rows are summed; a team with no such row is
+ * left out rather than mixed with its cumulative period rows.
+ * @param {Array<Record<string, unknown>>} rows - The fixture's player rows.
+ * @returns {Map<string, Record<string, number>>} Totals by lowercased team name.
+ */
+export function sumPlayerFixtureBox(rows) {
+	/** @type {Map<string, {fga: number, fta: number, oreb: number, tov: number, minutes: number}>} */
+	const byTeam = new Map();
+	for (const row of rows) {
+		const team = row.team || {};
+		const key = String(team.name || team.team_code || team.id || '').trim().toLowerCase();
+		if (!key) continue;
+		if (String(row.period == null ? '' : row.period).trim() !== '0') continue;
+		const value = (name) => Number(row[name] || 0);
+		const totals = byTeam.get(key) || { fga: 0, fta: 0, oreb: 0, tov: 0, minutes: 0 };
+		totals.fga += value('field_goals_attempted');
+		totals.fta += value('free_throws_attempted');
+		totals.oreb += value('offensive_rebounds');
+		totals.tov += value('turnovers');
+		byTeam.set(key, totals);
+	}
+	const result = new Map();
+	for (const [key, totals] of byTeam) {
+		result.set(key, {
+			fga: totals.fga,
+			fta: totals.fta,
+			oreb: totals.oreb,
+			tov: totals.tov,
+			possessions: Number((totals.fga + (0.44 * totals.fta) - totals.oreb + totals.tov).toFixed(2)),
+		});
+	}
+	return result;
+}
+
+/**
  * @description Summarises paired differences.
  * @param {Array<{left: number, right: number}>} pairs
  * @returns {{count: number, mae: number, bias: number, withinOne: number, withinOneShare: number, maxAbsolute: number}}

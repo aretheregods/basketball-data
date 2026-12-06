@@ -369,6 +369,40 @@ export function crosswalkProviderEvent(event, league) {
 }
 
 /**
+ * @description Drops a rebound the provider states twice at one team, period
+ * and clock. The NBL live feed re-emits a rebound with an id-only player and
+ * the final payload states it again with the resolved player, so charging both
+ * puts two offensive rebounds on one possession-ending miss. The last copy is
+ * kept: it is the final payload's row with the resolved player, and the charge
+ * itself does not move (a rebound does not end a possession).
+ * @param {Array<Record<string, unknown>>} events - Crosswalked numeric events.
+ * @returns {Array<Record<string, unknown>>} The same stream without repeats.
+ */
+export function dedupeRepeatedRebounds(events) {
+	/** @type {Map<string, number>} */
+	const position = new Map();
+	/** @type {Array<Record<string, unknown>>} */
+	const kept = [];
+	for (const event of events) {
+		if (Number(event.event_type) !== NUMERIC_EVENT_CODES.REBOUND) {
+			kept.push(event);
+			continue;
+		}
+		const key = [event.team_id, event.period, event.clock, event.sub_type]
+			.map((value) => (value == null ? '' : String(value)))
+			.join('|');
+		const existing = position.get(key);
+		if (existing !== undefined) {
+			kept[existing] = event;
+			continue;
+		}
+		position.set(key, kept.length);
+		kept.push(event);
+	}
+	return kept;
+}
+
+/**
  * @description Crosswalks a whole game's events, keeping provider order.
  * @param {Array<Record<string, unknown>>} events - Stored events in provider order.
  * @param {string} league - Catalog key.
@@ -393,7 +427,9 @@ export function crosswalkProviderEvents(events, league) {
 		}
 		stream.push(result.event);
 	}
-	return { events: stream, ignored, ignoredCount };
+	// Only the NBL feed states a rebound twice; the other catalogs keep every row.
+	const deduped = leagueKey === 'nbl' ? dedupeRepeatedRebounds(stream) : stream;
+	return { events: deduped, ignored, ignoredCount };
 }
 
 /**

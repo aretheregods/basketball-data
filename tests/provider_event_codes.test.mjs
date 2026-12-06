@@ -128,6 +128,22 @@ test('the B.League crosswalk carries the derived ordinal and other leagues are u
 	assert.deepEqual(nbl.events.map((event) => event.description), ['Free Throw', 'Free Throw']);
 });
 
+test('a rebound the NBL feed states twice at one clock is charged once', () => {
+	const repeated = [
+		{ event_type: 'ORB', sub_type: 'Offensive', team_id: 'tas', player_id: 'placeholder', period: 3, clock: '07:59' },
+		{ event_type: 'ORB', sub_type: 'Offensive', team_id: 'tas', player_id: 'reuben', period: 3, clock: '07:59' },
+		{ event_type: 'DRB', sub_type: 'Defensive', team_id: 'mel', player_id: 'milton', period: 3, clock: '07:59' },
+	];
+	const crosswalked = crosswalkProviderEvents(repeated, 'nbl');
+	assert.equal(crosswalked.events.length, 2);
+	// The final copy is kept: it carries the resolved player, not the placeholder.
+	assert.equal(crosswalked.events[0].player_id, 'reuben');
+	// A defensive rebound at the same clock is a different rebound and stays.
+	assert.equal(crosswalked.events[1].event_type, '4');
+	// The other catalogs keep every row.
+	assert.equal(crosswalkProviderEvents(repeated, 'cba').events.length, 3);
+});
+
 test('period rows need their clock to say start or end', () => {
 	const start = crosswalkProviderEvent({ event_type: 'period', clock: '10:00', description: '' }, 'nbl');
 	const end = crosswalkProviderEvent({ event_type: 'period', clock: '00:00', description: '' }, 'nbl');

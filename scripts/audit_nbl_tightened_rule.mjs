@@ -15,6 +15,13 @@
  * free-throw or period-end weighting any more, and the remaining difference is
  * the crosswalked stream's own components.
  *
+ * The box's `offensive_rebounds` also counts team rebounds the play-by-play does
+ * not state consistently: the player rows match the provider's own player totals
+ * to within 0.1 every season, while the team rows are unattributed in 2021,
+ * absent from the box in 2022, duplicated in 2024 and 1.5-3.0 short or over in
+ * 2025-2026. A second score (`resolved`) therefore compares player rebounds on
+ * both sides, so the OREB term is the concept both products share.
+ *
  * Read-only. Usage:
  *   node scripts/audit_nbl_tightened_rule.mjs \
  *     [--database-root=data/SQL] [--raw-root=data/raw/nbl/pbp] \
@@ -30,6 +37,7 @@ import {
 	NBL_FIXTURE_BOX_ACCEPTANCE,
 	evaluateFixtureBoxAcceptance,
 	sumFixtureBox,
+	sumPlayerFixtureBox,
 	summarise,
 } from './audit_nbl_fixture_box_candidate.mjs';
 import { countComponents, formulaPossessions } from './diagnose_nbl_fixture_box_gap.mjs';
@@ -79,9 +87,10 @@ export function tightenedChargeWeight(kind, detail) {
  * @returns {Promise<Record<string, unknown>>} Report.
  */
 export async function auditTightenedRule({ databaseRoot = DEFAULT_DATABASE_ROOT, rawRoot = DEFAULT_RAW_ROOT } = {}) {
-	const database = new DatabaseSync(path.join(databaseRoot, 'NBL.sqlite'), { readOnly: true });
-	const rows = [];
-	try {
+			const database = new DatabaseSync(path.join(databaseRoot, 'NBL.sqlite'), { readOnly: true });
+		const rows = [];
+		let playerMissing = 0;
+		try {
 		const games = database.prepare(`
 			SELECT g.id, g.season_id, g.home_team_id, g.away_team_id,
 				h.team_name AS home_name, a.team_name AS away_name
@@ -116,6 +125,7 @@ export async function auditTightenedRule({ databaseRoot = DEFAULT_DATABASE_ROOT,
 			if (!Array.isArray(fixtureRows) || fixtureRows.length === 0) continue;
 			const totals = sumFixtureBox(fixtureRows);
 			if (totals.size !== 2) continue;
+			const playerTotals = sumPlayerFixtureBox(fixture?.data?.player_match_statistics || []);
 			const crosswalked = crosswalkProviderEvents(events, 'nbl');
 			const teams = [
 				{ teamId: String(game.home_team_id), name: String(game.home_name || '') },
@@ -137,7 +147,20 @@ export async function auditTightenedRule({ databaseRoot = DEFAULT_DATABASE_ROOT,
 				if (!row) continue;
 				const total = totals.get(String(row.team?.team_code || '').trim());
 				if (!total) continue;
+				const player = playerTotals.get(team.name.trim().toLowerCase());
+				if (!player) {
+					playerMissing += 1;
+					continue;
+				}
 				const components = countComponents(crosswalked.events, team.teamId);
+				// Player rebounds are the only OREB the provider's box and its
+				// play-by-play both state. Team rows are kept out of this score so
+				// the term measures the same concept on both sides.
+				const playerOreb = crosswalked.events.filter((event) => String(event.team_id) === team.teamId
+					&& Number(event.event_type) === 4
+					&& ['1', 'offensive', 'offensive rebound'].includes(String(event.sub_type || '').toLowerCase())
+					&& event.player_id != null).length;
+				const resolvedComponents = { ...components, oreb: playerOreb };
 				rows.push({
 					season: String(game.season_id),
 					tightened: Number(tightened[team.teamId].toFixed(3)),
@@ -146,6 +169,20 @@ export async function auditTightenedRule({ databaseRoot = DEFAULT_DATABASE_ROOT,
 					fixtureFormula: total.possessions,
 					components,
 					fixtureComponents: { fga: total.fga, fta: total.fta, oreb: total.oreb, tov: total.tov },
+					playerComponents: player,
+					resolvedComponents,
+					resolvedEventFormula: formulaPossessions(resolvedComponents),
+					resolvedFixtureFormula: player.possessions,
+					teamRebounds: {
+						fixture: Number((total.oreb - player.oreb).toFixed(2)),
+						stream: Number((components.oreb - playerOreb).toFixed(2)),
+					},
+					// The tightened rule charges a made trip 0.44 per attempt and a
+					// missed attempt nothing, while the box formula charges 0.44 per
+					// attempt whether it is made or missed.
+					missedFreeThrowAttempts: crosswalked.events.filter((event) => String(event.team_id) === team.teamId
+						&& Number(event.event_type) === 3
+						&& String(event.shot_result || '') === 'missed').length,
 				});
 			}
 		}
@@ -170,17 +207,22 @@ export async function auditTightenedRule({ databaseRoot = DEFAULT_DATABASE_ROOT,
 	 * @param {Array<{tightened: number, fixtureFormula: number, components: Record<string, number>, fixtureComponents: Record<string, number>}>} subset
 	 * @returns {Record<string, unknown>}
 	 */
-	const residualProfile = (subset) => {
-		const residual = subset.map((row) => row.tightened - row.fixtureFormula);
+	const residualProfile = (subset, {
+		formula = 'fixtureFormula',
+		fixtureComponents = 'fixtureComponents',
+		eventFormula = 'eventFormula',
+		streamComponents = 'components',
+	} = {}) => {
+		const residual = subset.map((row) => row.tightened - row[formula]);
 		// `tightened - eventFormula` is what the tightened weights still charge
 		// beyond the box formula on the same stream; `eventFormula - fixture` is
 		// what the stream's own components differ from the fixture box.
-		const ruleOffset = subset.map((row) => row.tightened - row.eventFormula);
-		const componentOffset = subset.map((row) => row.eventFormula - row.fixtureFormula);
+		const ruleOffset = subset.map((row) => row.tightened - row[eventFormula]);
+		const componentOffset = subset.map((row) => row[eventFormula] - row[formula]);
 		/** @type {Record<string, unknown>} */
 		const components = {};
 		for (const { key, weight, label } of componentTerms) {
-			const differences = subset.map((row) => row.components[key] - row.fixtureComponents[key]);
+			const differences = subset.map((row) => row[streamComponents][key] - row[fixtureComponents][key]);
 			components[label] = {
 				meanDifference: mean(differences),
 				meanAbsoluteDifference: meanAbsolute(differences),
@@ -211,6 +253,26 @@ export async function auditTightenedRule({ databaseRoot = DEFAULT_DATABASE_ROOT,
 		const subset = rows.filter((row) => row.season === season);
 		return { season, ...summarise(subset.map((row) => ({ left: row.tightened, right: row.fixtureFormula }))) };
 	});
+	const resolvedMeasured = summarise(rows.map((row) => ({ left: row.tightened, right: row.resolvedFixtureFormula })));
+	const resolvedSeasonReports = [...new Set(rows.map((row) => row.season))].sort().map((season) => {
+		const subset = rows.filter((row) => row.season === season);
+		return {
+			season,
+			...summarise(subset.map((row) => ({ left: row.tightened, right: row.resolvedFixtureFormula }))),
+			residual: residualProfile(subset, {
+				formula: 'resolvedFixtureFormula',
+				fixtureComponents: 'playerComponents',
+				eventFormula: 'resolvedEventFormula',
+				streamComponents: 'resolvedComponents',
+			}),
+			missedFreeThrow: {
+				attemptsPerTeamGame: mean(subset.map((row) => row.missedFreeThrowAttempts)),
+				unweightedFormulaCharge: Number((0.44 * mean(subset.map((row) => row.missedFreeThrowAttempts))).toFixed(3)),
+				tightenedMinusPlayerFormula: mean(subset.map((row) => row.tightened - row.resolvedFixtureFormula)),
+			},
+		};
+	});
+	const teamReboundDifference = rows.map((row) => row.teamRebounds.fixture - row.teamRebounds.stream);
 	return {
 		generatedAt: new Date().toISOString(),
 		rule: NBL_TIGHTENED_RULE,
@@ -222,6 +284,26 @@ export async function auditTightenedRule({ databaseRoot = DEFAULT_DATABASE_ROOT,
 		tightenedMinusShipped: mean(rows.map((row) => row.tightened - row.shipped)),
 		tightenedMinusEventFormula: mean(rows.map((row) => row.tightened - row.eventFormula)),
 		residualProfile: residualProfile(rows),
+		resolved: {
+			reference: 'fixture payload data.player_match_statistics (provider player rows), whole-game sums',
+			tightenedBox: resolvedMeasured,
+			acceptance: evaluateFixtureBoxAcceptance(resolvedMeasured),
+			residualProfile: residualProfile(rows, {
+				formula: 'resolvedFixtureFormula',
+				fixtureComponents: 'playerComponents',
+				eventFormula: 'resolvedEventFormula',
+				streamComponents: 'resolvedComponents',
+			}),
+			seasons: resolvedSeasonReports,
+			teamReboundDisagreement: {
+				teamGames: rows.length,
+				fixtureMean: mean(rows.map((row) => row.teamRebounds.fixture)),
+				streamMean: mean(rows.map((row) => row.teamRebounds.stream)),
+				meanAbsolute: meanAbsolute(teamReboundDifference),
+				withinOne: withinOne(teamReboundDifference),
+			},
+		},
+		playerRowsMissing: playerMissing,
 		seasons: seasonReports.map((season) => ({
 			...season,
 			residual: residualProfile(rows.filter((row) => row.season === season.season)),
