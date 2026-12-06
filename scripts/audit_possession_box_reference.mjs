@@ -16,6 +16,13 @@
  * same rule the tightened NBL audit replaces, so a league's failure here is a
  * rule/feed boundary, not a derived reference.
  *
+ * The same endings are also scored on a count basis (`countBasis`), because the
+ * formula credits a rate — 0.44 per free-throw attempt — while the rule charges a
+ * count: one per made final trip. The count reference is `FGA + made final trips
+ * - OREB + TOV`, with the trips read from the crosswalked stream's own free
+ * throws, so a league whose formula and count agree cannot be failing on the
+ * free-throw coefficient.
+ *
  * Read-only. Usage:
  *   node scripts/audit_possession_box_reference.mjs \
  *     [--database-root=data/SQL] [--out=../docs/analysis-audits/possession-box-reference-2026-12-06.json]
@@ -25,7 +32,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { countNbaPossessions } from '../src/utils/possession_reconciliation.mjs';
-import { crosswalkProviderEvents, normaliseNumericEvent } from '../src/utils/provider_event_codes.mjs';
+import { NUMERIC_EVENT_CODES, crosswalkProviderEvents, normaliseNumericEvent } from '../src/utils/provider_event_codes.mjs';
 import { countComponents, formulaPossessions } from './diagnose_nbl_fixture_box_gap.mjs';
 import { tightenedChargeWeight } from './audit_nbl_tightened_rule.mjs';
 import { deriveSharedPossession } from './diagnose_bleague_possession_gap.mjs';
@@ -67,12 +74,14 @@ function arg(args, name) {
  * @returns {Promise<Record<string, unknown>>} Report.
  */
 export async function auditLeague({ databaseRoot = DEFAULT_DATABASE_ROOT, league = POSSESSION_LEAGUES[0] } = {}) {
-	/** @type {Array<{season: string, candidate: number, eventFormula: number, boxFormula: number, derived: number, components: Record<string, number>, boxComponents: Record<string, number>}>} */
+	/** @type {Array<{season: string, candidate: number, eventFormula: number, boxFormula: number, derived: number, countReference: number, countDerived: number | null, components: Record<string, number>, boxComponents: Record<string, number>}>} */
 	const rows = [];
 	let skippedNoRows = 0;
 	let totalEvents = 0;
 	let joinedEvents = 0;
 	let offensiveFoulTotal = 0;
+	let madeTripTotal = 0;
+	let madeTripSides = 0;
 	/** @type {Record<string, number>} */
 	const ignoredByType = {};
 	const database = new DatabaseSync(path.join(databaseRoot, `${league.database}.sqlite`), { readOnly: true });
@@ -149,6 +158,48 @@ export async function auditLeague({ databaseRoot = DEFAULT_DATABASE_ROOT, league
 			joinedEvents += joined;
 			const components = teams.map((team) => countComponents(stored, team.teamId));
 			const derived = deriveSharedPossession(boxComponents.map((counts) => formulaPossessions(counts)));
+			// The formula credits a rate (0.44 per free-throw attempt) where the rule
+			// charges a count (one per made final attempt), so the same endings are
+			// also scored against a count the feed itself states: each trip whose
+			// final attempt is made. The other three terms are the box's counts.
+			// The shared count is read on the crosswalked stream, whose event types
+			// are numeric, so the trip boundary is the rule's own: a shot, rebound,
+			// turnover or period boundary ends the trip, while a substitution or
+			// foul between attempts does not.
+			const madeTripsByTeam = new Map();
+			/** @type {{teamId: string, period: number, last: Record<string, unknown>} | null} */
+			let trip = null;
+			const tripBreaks = new Set([1, 2, 4, 5]);
+			const closeTrip = () => {
+				if (trip && String(trip.last.shot_result) === 'made') {
+					madeTripsByTeam.set(trip.teamId, (madeTripsByTeam.get(trip.teamId) || 0) + 1);
+				}
+				trip = null;
+			};
+			for (const event of stored) {
+				const code = Number(event.event_type);
+				const teamId = event.team_id == null ? null : String(event.team_id);
+				const period = Number(event.period);
+				if (code === NUMERIC_EVENT_CODES.FREE_THROW && teamId) {
+					if (!trip || trip.teamId !== teamId || trip.period !== period) {
+						closeTrip();
+						trip = { teamId, period, last: event };
+					} else {
+						trip.last = event;
+					}
+				} else if (trip && (tripBreaks.has(code) || period !== trip.period || teamId !== trip.teamId)) {
+					closeTrip();
+				}
+			}
+			closeTrip();
+			const countReference = teams.map((team, index) => boxComponents[index].fga
+				+ Number(madeTripsByTeam.get(team.teamId) || 0)
+				- boxComponents[index].oreb + boxComponents[index].tov);
+			const countDerived = deriveSharedPossession(countReference);
+			if (countDerived !== null) {
+				for (const value of madeTripsByTeam.values()) madeTripTotal += value;
+				madeTripSides += 1;
+			}
 			if (derived === null) {
 				skippedNoRows += 1;
 				continue;
@@ -180,6 +231,8 @@ export async function auditLeague({ databaseRoot = DEFAULT_DATABASE_ROOT, league
 					eventFormula: formulaPossessions(components[index]),
 					boxFormula: formulaPossessions(boxComponents[index]),
 					derived,
+					countReference: countReference[index],
+					countDerived,
 					components: components[index],
 					boxComponents: boxComponents[index],
 				});
@@ -193,6 +246,7 @@ export async function auditLeague({ databaseRoot = DEFAULT_DATABASE_ROOT, league
 	const withinOne = (values) => (values.length === 0 ? 0 : Number((values.filter((value) => Math.abs(value) <= 1).length / values.length).toFixed(4)));
 	const pairs = rows.map((row) => ({ left: row.candidate, right: row.derived }));
 	const measured = summarise(pairs);
+	const countBasis = summarise(rows.map((row) => ({ left: row.candidate, right: row.countDerived })));
 	const tightenedMeasured = summarise(rows.map((row) => ({ left: row.tightened, right: row.derived })));
 	const componentTerms = [
 		{ key: 'fga', label: 'fieldGoalAttempts' },
@@ -236,8 +290,14 @@ export async function auditLeague({ databaseRoot = DEFAULT_DATABASE_ROOT, league
 			...tightenedMeasured,
 			acceptance: evaluateFixtureBoxAcceptance(tightenedMeasured),
 		},
+		countBasis: {
+			...countBasis,
+			reference: 'each side own box: FGA + made final free-throw trips - OREB + TOV',
+			acceptance: evaluateFixtureBoxAcceptance(countBasis),
+		},
 		endings: {
 			offensiveFoulsPerTeamGame: rows.length === 0 ? 0 : Number((offensiveFoulTotal / rows.length).toFixed(3)),
+			madeFreeThrowTripsPerTeamGame: madeTripSides === 0 ? 0 : Number((madeTripTotal / (madeTripSides * 2)).toFixed(3)),
 		},
 		componentAgreement,
 		seasons,
@@ -267,11 +327,16 @@ export async function auditBoxReference({ databaseRoot = DEFAULT_DATABASE_ROOT }
 			tightenedBias: report.tightened.bias,
 			tightenedWithinOne: report.tightened.withinOneShare,
 			accepted: report.tightened.acceptance.accepted,
+			countMae: report.countBasis.mae,
+			countBias: report.countBasis.bias,
+			countWithinOne: report.countBasis.withinOneShare,
+			countAccepted: report.countBasis.acceptance.accepted,
+			madeFreeThrowTrips: report.endings.madeFreeThrowTripsPerTeamGame,
 		}));
 	}
 	return {
 		generatedAt: new Date().toISOString(),
-		reference: 'each game own box: the average of both sides` formulas (FGA + 0.44 FTA - OREB + TOV)',
+		reference: 'each game own box: the average of both sides` formulas (FGA + 0.44 FTA - OREB + TOV); the same endings are also scored on a count basis (FGA + made final free-throw trips - OREB + TOV)',
 		acceptanceBar: NBL_FIXTURE_BOX_ACCEPTANCE,
 		leagues,
 	};
