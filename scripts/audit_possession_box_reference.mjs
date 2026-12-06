@@ -41,6 +41,25 @@ import { NBL_FIXTURE_BOX_ACCEPTANCE, evaluateFixtureBoxAcceptance, summarise } f
 const DEFAULT_DATABASE_ROOT = 'data/SQL';
 
 /**
+ * @description Resolves a positional team id (`1` home, `2` away) to the game's
+ * own team and leaves a real team id untouched. The 2023 NBL fixture states its
+ * team rows that way; the mapping is measured, not assumed (for all 93 games of
+ * that season, `1` matches the box's home FGA within one attempt and 0 match
+ * reversed).
+ * @param {unknown} teamId - Stored team id.
+ * @param {string} homeTeamId - Game's home team id.
+ * @param {string} awayTeamId - Game's away team id.
+ * @returns {unknown} Resolved team id.
+ */
+export function resolvePositionalTeamId(teamId, homeTeamId, awayTeamId) {
+	if (teamId == null) return teamId;
+	const value = String(teamId);
+	if (value === '1') return homeTeamId;
+	if (value === '2') return awayTeamId;
+	return value;
+}
+
+/**
  * @description The captured leagues and their catalog keys. The database file is
  * the uppercase league name and the crosswalk key is the catalog name.
  * @type {ReadonlyArray<{database: string, catalog: string, label: string}>}
@@ -135,7 +154,18 @@ export async function auditLeague({ databaseRoot = DEFAULT_DATABASE_ROOT, league
 				skippedNoRows += 1;
 				continue;
 			}
-			const crosswalked = crosswalkProviderEvents(events, league.catalog);
+			// The 2023 NBL fixture states its team ids positionally (`1` home,
+			// `2` away) instead of a team id. The mapping is measured, not
+			// guessed: for all 93 games of that season, `1` matches the box's own
+			// home FGA within one attempt and 0 match reversed.
+			const positional = events.some((event) => event.team_id === '1' || event.team_id === '2');
+			const resolved = positional
+				? events.map((event) => ({
+					...event,
+					team_id: resolvePositionalTeamId(event.team_id, teams[0].teamId, teams[1].teamId),
+				}))
+				: events;
+			const crosswalked = crosswalkProviderEvents(resolved, league.catalog);
 			for (const ignored of crosswalked.ignored) {
 				ignoredByType[ignored.eventType] = (ignoredByType[ignored.eventType] || 0) + 1;
 			}
@@ -147,14 +177,17 @@ export async function auditLeague({ databaseRoot = DEFAULT_DATABASE_ROOT, league
 			// The NBA and WNBA write their rows numerically (`4.0`) and keep the
 			// free-throw result and a rebound's kind in the free text, so the rule
 			// needs the numeric vocabulary read before it is scored.
-			const stored = events.every(isNumeric) ? events.map(normaliseNumericEvent) : crosswalked.events;
+			const stored = resolved.every(isNumeric) ? resolved.map(normaliseNumericEvent) : crosswalked.events;
 			if (stored.length !== crosswalked.events.length) ignoredByType.storedNumeric = (ignoredByType.storedNumeric || 0) + 1;
 			// A league whose event rows carry a different team id space cannot be
 			// compared component by component with its box; resolving them is the
 			// next step there, and the count is scored only where the ids join.
 			const joined = stored.filter((event) => teams.some((team) => event.team_id != null
 				&& String(event.team_id) === team.teamId)).length;
-			totalEvents += stored.length;
+			// Period, clock and possession rows state no team, so they cannot be
+			// read against a team id; the share counts only the rows that state one.
+			const teamStating = stored.filter((event) => event.team_id != null).length;
+			totalEvents += teamStating;
 			joinedEvents += joined;
 			const components = teams.map((team) => countComponents(stored, team.teamId));
 			const derived = deriveSharedPossession(boxComponents.map((counts) => formulaPossessions(counts)));

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { POSSESSION_LEAGUES } from '../scripts/audit_possession_box_reference.mjs';
+import { POSSESSION_LEAGUES, resolvePositionalTeamId } from '../scripts/audit_possession_box_reference.mjs';
 import { NBL_FIXTURE_BOX_ACCEPTANCE } from '../scripts/audit_nbl_fixture_box_candidate.mjs';
 
 test('the box-reference audit covers every captured league', () => {
@@ -13,6 +13,13 @@ test('the box-reference audit covers every captured league', () => {
 		POSSESSION_LEAGUES.map((league) => league.catalog),
 		['nba', 'wnba', 'bleague', 'nbl', 'euroleague', 'eurocup', 'bnxt', 'korisliiga', 'cba'],
 	);
+});
+
+test('a positional team id resolves to its game side', () => {
+	assert.equal(resolvePositionalTeamId('1', 'brisbane-bullets', 'illawarra-hawks'), 'brisbane-bullets');
+	assert.equal(resolvePositionalTeamId('2', 'brisbane-bullets', 'illawarra-hawks'), 'illawarra-hawks');
+	assert.equal(resolvePositionalTeamId('sydney-kings', 'brisbane-bullets', 'illawarra-hawks'), 'sydney-kings');
+	assert.equal(resolvePositionalTeamId(null, 'brisbane-bullets', 'illawarra-hawks'), null);
 });
 
 test('the audit reuses the shipped bar instead of lowering it', () => {
