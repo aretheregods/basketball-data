@@ -201,6 +201,9 @@ async function main() {
 	const databaseName = flags.database || process.env.D1_DATABASE_NAME;
 	const remoteSync = flags.remote === 'true';
 	const localSync = flags.local === 'true';
+	// Refresh runs opt into strict mode: a stage error must stop the run instead of
+	// silently transforming and loading the previous capture as if it were new data.
+	const strict = flags.strict === 'true';
 	const workerConfig = flags.config;
 	if (remoteSync && localSync) throw new Error('Choose only one Stage 4 target: --local=true or --remote=true.');
 	const boxscoreType = flags['boxscore-type'] || flags.type || 'traditional';
@@ -285,7 +288,7 @@ async function main() {
 					await extractStage(scraper, lowerLeague, year, { boxscoreType, competitions, refresh: flags.refresh === 'true' });
 				} catch (err) {
 					console.error(`❌ Stage 1 [EXTRACT] failed for ${lowerLeague.toUpperCase()} - ${year}:`, err.message);
-					if (activeSteps.length === 1) throw err; // rethrow if executing only this step
+					if (activeSteps.length === 1 || strict) throw err;
 				}
 			}
 
@@ -302,7 +305,7 @@ async function main() {
 					});
 				} catch (err) {
 					console.error(`❌ Stage 2 [TRANSFORM] failed for ${lowerLeague.toUpperCase()} - ${year}:`, err.message);
-					if (activeSteps.length === 1) throw err;
+					if (activeSteps.length === 1 || strict) throw err;
 				}
 			}
 
@@ -314,7 +317,7 @@ async function main() {
 					await loadStage(lowerLeague, year, cleanedGamesArray, { boxscoreType, competitions });
 				} catch (err) {
 					console.error(`❌ Stage 3 [LOAD] failed for ${lowerLeague.toUpperCase()} - ${year}:`, err.message);
-					if (activeSteps.length === 1) throw err;
+					if (activeSteps.length === 1 || strict) throw err;
 				}
 			}
 
@@ -331,7 +334,7 @@ async function main() {
 					});
 				} catch (err) {
 					console.error(`❌ Stage 4 [SYNC] failed for ${lowerLeague.toUpperCase()} - ${year}:`, err.message);
-					if (activeSteps.length === 1) throw err;
+					if (activeSteps.length === 1 || strict) throw err;
 				}
 			}
 		}

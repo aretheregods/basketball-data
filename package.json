@@ -39,6 +39,7 @@
     "verify:nbl-missing-pbp": "node scripts/verify_nbl_missing_pbp_candidate.mjs",
     "audit:league-capabilities": "node scripts/audit_league_capabilities.mjs",
     "refresh:league": "node scripts/refresh_league.mjs",
+    "refresh:all": "node scripts/refresh_all_leagues.mjs",
     "audit:nbl-marker-crosswalk": "node scripts/audit_nbl_marker_crosswalk.mjs",
     "export:nba-candidate-possessions": "node scripts/export_nba_candidate_possessions.mjs",
     "audit:nbl-fixture-box-candidate": "node scripts/audit_nbl_fixture_box_candidate.mjs",

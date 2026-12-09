@@ -97,6 +97,7 @@ export function buildRefreshPlan({ league, season, competitions }) {
 				`--league=${key}`,
 				...competitionArgs,
 				`--years=${target}`,
+				'--strict=true',
 				'--step=extract,transform,load',
 			]],
 			reason: 'Box first: it rewrites the team rows every later step depends on.',
@@ -114,6 +115,7 @@ export function buildRefreshPlan({ league, season, competitions }) {
 					`--league=${key}`,
 					...competitionArgs,
 					`--years=${target}`,
+					'--strict=true',
 					'--type=pbp',
 					'--step=extract,transform,load',
 				]]

@@ -28,13 +28,22 @@ const league = arg('league');
 const season = arg('season') ?? arg('years');
 const competitions = arg('competitions') ?? arg('competition');
 const dryRun = args.includes('--dry-run');
+const skipPbp = args.includes('--skip-pbp');
 
 if (!league || !season) {
-	console.error('Usage: node scripts/refresh_league.mjs --league=<code> --season=<year> [--competitions=<list>] [--dry-run]');
+	console.error('Usage: node scripts/refresh_league.mjs --league=<code> --season=<year> [--competitions=<list>] [--skip-pbp] [--dry-run]');
 	process.exit(2);
 }
 
 const plan = buildRefreshPlan({ league, season, competitions });
+if (skipPbp) {
+	const pbp = plan.steps.find((step) => step.id === 'pbp');
+	if (pbp) {
+		pbp.skipped = true;
+		pbp.reason = 'Skipped by --skip-pbp for the box/provider refresh cadence.';
+		pbp.commands = [];
+	}
+}
 const executed = assertPlanOrder(plan);
 
 console.log(`\n🔁 Refresh plan for ${plan.league.toUpperCase()} ${plan.season}`);

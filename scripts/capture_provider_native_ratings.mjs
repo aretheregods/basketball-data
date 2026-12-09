@@ -52,6 +52,25 @@ function latestFinalSeason(db) {
 }
 
 /**
+ * @description Resolves a requested year to the catalog's own season label. Some leagues
+ * prefix the label (the WNBA writes `WNBA2026`), so an exact match on `2026` finds no
+ * completed game and a provider recapture would otherwise remove the series it was meant
+ * to restore.
+ * @param {DatabaseSync} db - League database.
+ * @param {string | undefined} requested - Season argument from the command line.
+ * @returns {string | null} Canonical season identifier.
+ */
+function resolveSeason(db, requested) {
+	if (!requested) return latestFinalSeason(db);
+	const exact = db.prepare('SELECT 1 FROM games WHERE season_id = ? LIMIT 1').get(requested);
+	if (exact) return String(requested);
+	const matches = db.prepare("SELECT DISTINCT season_id FROM games WHERE season_id LIKE '%' || ? || '%'")
+		.all(String(requested))
+		.map((row) => String(row.season_id));
+	return matches.length === 1 ? matches[0] : String(requested);
+}
+
+/**
  * @description Lists completed game IDs for a season, newest first.
  * @param {DatabaseSync} db - League database.
  * @param {string} season - Canonical season identifier.
@@ -232,7 +251,7 @@ for (const code of leagueArg) {
 	}
 	const db = new DatabaseSync(league.databasePath);
 	try {
-		const season = seasonArg || latestFinalSeason(db);
+		const season = resolveSeason(db, seasonArg);
 		if (season === null) {
 			reports.push({ league: code, error: 'no completed game in the local catalog' });
 			continue;

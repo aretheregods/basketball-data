@@ -75,21 +75,78 @@ export class WNBAScraper extends HTTPClient {
 	async getSeasonGameSlugs(year) {
 		const historicalUrl = `https://data.wnba.com/data/10s/v2015/json/mobile_teams/wnba/${year}/league/10_full_schedule.json`;
 		const currentSeasonUrl = `https://cdn.wnba.com/static/json/staticData/scheduleLeagueV2.json`;
+		const scheduleCacheDir = path.resolve('data/raw', 'wnba');
+		const cachePath = path.join(scheduleCacheDir, `schedule_${year}.json`);
+		const sources = [
+			{ name: 'historical data.wnba.com', url: historicalUrl, retries: 2, delay: 2000 },
+			{ name: 'current cdn.wnba.com', url: currentSeasonUrl, retries: 3, delay: 4000 },
+		];
+		const isSchedulePayload = (payload) => Boolean(payload && typeof payload === 'object'
+			&& (Array.isArray(payload.lscd) || Array.isArray(payload.leagueSchedule?.gameDates)));
+		const hasUnfinishedGames = (payload) => {
+			const games = Array.isArray(payload.lscd)
+				? payload.lscd.flatMap((month) => month?.mscd?.g ?? [])
+				: payload.leagueSchedule.gameDates.flatMap((date) => date?.games ?? []);
+			return games.some((game) => ('gameStatus' in game
+				? Number(game.gameStatus) !== 3 && !/^final/i.test(String(game.gameStatusText ?? ''))
+				: Number(game.st) === 1 || Number(game.st) === 2));
+		};
 
-		let data;
-		try {
-			// Try historical URL first with low retries and delay to fail-fast
-			data = await this.request(historicalUrl, {}, 1, 1000);
-		} catch (err) {
-			console.log(`⚠️ Historical schedule not found or forbidden for ${year}. Falling back to current season schedule...`);
-			data = await this.request(currentSeasonUrl, {}, 3, 5000);
+		/** @type {any} */
+		let data = null;
+		let loadedFromLive = false;
+		/** @type {string[]} */
+		const failures = [];
+		for (const source of sources) {
+			try {
+				const payload = await this.request(source.url, {
+					headers: {
+						'accept': 'application/json, text/plain, */*',
+						'accept-language': 'en-US,en;q=0.9',
+						'referer': 'https://www.wnba.com/',
+					},
+				}, source.retries, source.delay);
+				// The CDN answers a blocked or missing object with an HTML error page and a 200.
+				if (!isSchedulePayload(payload)) throw new Error('response is not a schedule payload (HTML challenge or missing object)');
+				validateSchema('wnba/leaguegamelog.json', payload);
+				data = payload;
+				loadedFromLive = true;
+				console.log(`✅ WNBA ${year} schedule loaded from ${source.name}`);
+				break;
+			} catch (err) {
+				failures.push(`${source.name}: ${err instanceof Error ? err.message : String(err)}`);
+				console.warn(`⚠️ WNBA ${year} schedule unavailable from ${source.name}; trying next source...`);
+			}
 		}
 
-		// Validate against JSON schema
-		validateSchema('wnba/leaguegamelog.json', data);
-		const scheduleCacheDir = path.resolve('data/raw', 'wnba');
-		await fs.mkdir(scheduleCacheDir, { recursive: true });
-		await fs.writeFile(path.join(scheduleCacheDir, `schedule_${year}.json`), JSON.stringify(data, null, 2), 'utf8');
+		if (!data) {
+			// The schedule is an immutable fixture list once a season is complete, and the
+			// box scores/results below are still fetched live. Reusing the last validated
+			// schedule lets a provider outage stop new acquisition instead of blocking every
+			// already-known game; the cache's age is printed so staleness is visible.
+			try {
+				const cached = JSON.parse(await fs.readFile(cachePath, 'utf8'));
+				if (!isSchedulePayload(cached)) throw new Error('no schedule fixture list in the cached file');
+				// A cached list from an unfinished season cannot contain games it has not seen;
+				// only a live source may be used to discover them.
+				if (hasUnfinishedGames(cached)) throw new Error('cached schedule still lists unplayed games; a live source is required');
+				validateSchema('wnba/leaguegamelog.json', cached);
+				const cachedAt = (await fs.stat(cachePath)).mtime.toISOString();
+				console.warn(`⚠️ WNBA ${year} live schedule unavailable; using last-known-good ${cachePath} (written ${cachedAt}). Box scores are still fetched live.`);
+				data = cached;
+			} catch (err) {
+				failures.push(`last-known-good cache: ${err instanceof Error ? err.message : String(err)}`);
+			}
+		}
+
+		if (!data) {
+			throw new Error(`WNBA ${year} schedule unavailable from every source:\n - ${failures.join('\n - ')}`);
+		}
+
+		if (loadedFromLive) {
+			await fs.mkdir(scheduleCacheDir, { recursive: true });
+			await fs.writeFile(cachePath, JSON.stringify(data, null, 2), 'utf8');
+		}
 
 		/** @type {string[]} */
 		const slugs = [];
