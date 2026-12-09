@@ -693,7 +693,7 @@ test('Stage 4 dry run exports a season catalog for its mapped service without to
 		const conflictUpdate = gameStatement.split('ON CONFLICT(id) DO UPDATE SET')[1];
 		assert.ok(conflictUpdate);
 		assert.doesNotMatch(conflictUpdate, /home_score|away_score|game_period|game_clock/);
-		assert.match(conflictUpdate, /CASE WHEN excluded\.game_state='final' THEN 'final' ELSE games\.game_state END/);
+		assert.match(conflictUpdate, /CASE WHEN excluded\.game_state IN \('final','forfeit'\) THEN excluded\.game_state ELSE games\.game_state END/);
 		const d1 = new DatabaseSync(':memory:');
 		try {
 			d1.exec(`
@@ -715,5 +715,42 @@ test('Stage 4 dry run exports a season catalog for its mapped service without to
 		}
 	} finally {
 		await fs.rm(root, { recursive: true, force: true });
+	}
+});
+
+test('a forfeit result survives a later scheduled catalog refresh', () => {
+	const db = new DatabaseSync(':memory:');
+	try {
+		db.exec(`
+			CREATE TABLE competitions(id TEXT PRIMARY KEY,name TEXT NOT NULL,type TEXT NOT NULL);
+			CREATE TABLE teams(id TEXT PRIMARY KEY,canonical_name TEXT NOT NULL,country_code TEXT NOT NULL,primary_domestic_league_id TEXT,abbreviation TEXT);
+			CREATE TABLE games(id TEXT PRIMARY KEY,competition_id TEXT NOT NULL,season_id TEXT NOT NULL,game_date TEXT NOT NULL,
+				home_team_id TEXT NOT NULL,away_team_id TEXT NOT NULL,home_score INTEGER,away_score INTEGER,
+				event_type TEXT NOT NULL,event_name TEXT,is_special_event INTEGER NOT NULL DEFAULT 0,
+				scheduled_start TEXT,game_state TEXT);
+		`);
+		const catalog = {
+			competitions: [{ id: 'bleague', name: 'B.League', type: 'league' }],
+			teams: [
+				{ id: 'shinshu-brave-warriors', canonical_name: 'Shinshu Brave Warriors', country_code: 'JP', primary_domestic_league_id: 'bleague' },
+				{ id: 'ibaraki-robots', canonical_name: 'Ibaraki Robots', country_code: 'JP', primary_domestic_league_id: 'bleague' },
+			],
+			games: [{
+				id: 'BLEAGUE2026_506592', competition_id: 'bleague', season_id: '2026', game_date: '2026-11-15',
+				home_team_id: 'shinshu-brave-warriors', away_team_id: 'ibaraki-robots', home_score: 20, away_score: 0,
+				event_type: 'league_game', event_name: null, is_special_event: 0, game_state: 'forfeit',
+				scheduled_start: '2026-11-15T05:05:00.000Z',
+			}],
+		};
+		db.exec(buildScheduleCatalogSync(catalog).sql);
+		const refresh = buildScheduleCatalogSync({
+			...catalog,
+			games: [{ ...catalog.games[0], home_score: null, away_score: null, game_state: 'scheduled' }],
+		});
+		db.exec(refresh.sql);
+		const game = db.prepare('SELECT game_state,home_score,away_score FROM games WHERE id=?').get('BLEAGUE2026_506592');
+		assert.deepEqual({ ...game }, { game_state: 'forfeit', home_score: 20, away_score: 0 });
+	} finally {
+		db.close();
 	}
 });

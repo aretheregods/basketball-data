@@ -53,7 +53,7 @@ export function buildScheduleCatalogSync(catalog) {
 			home_score: scoreValue(row.home_score), away_score: scoreValue(row.away_score),
 			event_type: String(row.event_type || 'league_game'), event_name: row.event_name ? String(row.event_name) : null,
 			is_special_event: Number(row.is_special_event) ? 1 : 0,
-			game_state: ['scheduled', 'live', 'final', 'postponed', 'cancelled'].includes(String(row.game_state)) ? String(row.game_state) : 'scheduled',
+			game_state: ['scheduled', 'live', 'final', 'forfeit', 'postponed', 'cancelled'].includes(String(row.game_state)) ? String(row.game_state) : 'scheduled',
 			scheduled_start: row.scheduled_start ? String(row.scheduled_start) : null,
 		};
 		if (!game.id || !game.competition_id || !game.season_id ||
@@ -104,12 +104,13 @@ export function buildScheduleCatalogSync(catalog) {
 		`ON CONFLICT(id) DO UPDATE SET competition_id=excluded.competition_id,season_id=excluded.season_id,` +
 		`game_date=excluded.game_date,home_team_id=excluded.home_team_id,away_team_id=excluded.away_team_id,` +
 		`event_type=excluded.event_type,event_name=excluded.event_name,is_special_event=excluded.is_special_event,` +
-		`game_state=CASE WHEN excluded.game_state='final' THEN 'final' ELSE games.game_state END,scheduled_start=COALESCE(excluded.scheduled_start,games.scheduled_start) ` +
+		`game_state=CASE WHEN excluded.game_state IN ('final','forfeit') THEN excluded.game_state ELSE games.game_state END,scheduled_start=COALESCE(excluded.scheduled_start,games.scheduled_start) ` +
 		`WHERE games.competition_id IS NOT excluded.competition_id OR games.season_id IS NOT excluded.season_id ` +
 		`OR games.game_date IS NOT excluded.game_date OR games.home_team_id IS NOT excluded.home_team_id ` +
 		`OR games.away_team_id IS NOT excluded.away_team_id OR games.event_type IS NOT excluded.event_type ` +
 		`OR games.event_name IS NOT excluded.event_name OR games.is_special_event IS NOT excluded.is_special_event ` +
-		`OR (excluded.game_state='final' AND games.game_state IS NOT 'final') OR (excluded.scheduled_start IS NOT NULL AND games.scheduled_start IS NOT excluded.scheduled_start);`,
+		`OR (excluded.game_state IN ('final','forfeit') AND games.game_state IS NOT excluded.game_state) ` +
+		`OR (excluded.scheduled_start IS NOT NULL AND games.scheduled_start IS NOT excluded.scheduled_start);`,
 	);
 	const normalized = { competitions: orderedRequiredCompetitions, teams: orderedTeams, games: validGames };
 	return {
