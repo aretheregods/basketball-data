@@ -13,6 +13,7 @@
     "audit:native-field-inventory": "node scripts/audit_native_field_inventory.mjs",
     "audit:provider-native-window": "node scripts/audit_provider_native_window.mjs",
     "audit:league-readiness": "node scripts/audit_league_readiness.mjs",
+ "audit:freshness": "node scripts/audit_league_freshness.mjs",
     "capture:provider-native-ratings": "node scripts/capture_provider_native_ratings.mjs",
     "reconcile:completed-games": "node scripts/reconcile_completed_games.mjs",
     "audit:nbl-pbp-reconciliation": "node scripts/audit_nbl_pbp_reconciliation.mjs",
