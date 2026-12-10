@@ -108,7 +108,7 @@ async function syncSingleLeague(leagueId, year, options) {
 	if (remote && local) throw new Error('Stage 4 accepts only one target: choose local or remote.');
 	const workspaceRoot = options.workspaceRoot || path.resolve(process.cwd(), '..');
 
-	console.log(`🚀 Starting Stage 4 [SYNC] for ${leagueId.toUpperCase()} - ${year}`);
+	console.log(`🚀 Starting Stage 4 [SYNC] for ${leagueId.toUpperCase()} - ${year} → ${dbName}`);
 
 	const databasePath = path.resolve(options.databaseDirectory || 'data/SQL', `${leagueId.toUpperCase()}.sqlite`);
 	console.log(`💾 Querying local staging database [${databasePath}] for ${options.fullRefresh ? 'full season rows' : 'unsynced rows'}...`);
@@ -390,7 +390,11 @@ function hasExplicitD1Target(leagueId, options) {
 	try {
 		const targetsPath = path.resolve('config/d1_targets.json');
 		const config = JSON.parse(fsSync.readFileSync(targetsPath, 'utf8'));
-		return typeof config.targets?.[String(leagueId).toLowerCase()] === 'string';
+		// The registered map counts for whichever environment this run targets, so staging
+		// publishes are not rejected as unregistered and do not fall through to the legacy DB.
+		const environment = String(process.env.D1_TARGET_ENV ?? 'production').trim().toLowerCase();
+		const map = environment === 'staging' ? config.staging : config.targets;
+		return typeof map?.[String(leagueId).toLowerCase()] === 'string';
 	} catch {
 		return false;
 	}

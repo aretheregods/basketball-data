@@ -10,5 +10,16 @@
     "eurocup": "sports-data-eurocup",
     "bnxt": "sports-data-bnxt",
     "korisliiga": "sports-data-korisliiga"
+  },
+  "staging": {
+    "nba": "sports-data-nba-staging",
+    "wnba": "sports-data-wnba-staging",
+    "nbl": "sports-data-nbl-staging",
+    "bleague": "sports-data-bleague-staging",
+    "cba": "sports-data-cba-staging",
+    "euroleague": "sports-data-euroleague-staging",
+    "eurocup": "sports-data-eurocup-staging",
+    "bnxt": "sports-data-bnxt-staging",
+    "korisliiga": "sports-data-korisliiga-staging"
   }
 }

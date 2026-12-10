@@ -576,12 +576,32 @@ test('NBA schedule catalog keeps compatibility with the legacy lscd source shape
 test('league D1 target map supports per-service routing and explicit legacy overrides', () => {
 	const prior = process.env.D1_DATABASE_NAME;
 	delete process.env.D1_DATABASE_NAME;
+	const priorEnvironment = process.env.D1_TARGET_ENV;
+	delete process.env.D1_TARGET_ENV;
 	try {
 		assert.equal(resolveD1DatabaseName('nba', undefined), 'sports-data-nba');
 		assert.equal(resolveD1DatabaseName('korisliiga', undefined), 'sports-data-korisliiga');
 		assert.equal(resolveD1DatabaseName('korisliiga', undefined), 'sports-data-korisliiga');
 		assert.equal(resolveD1DatabaseName('nba', 'isolated-test-db'), 'isolated-test-db');
+
+		// A staging request resolves to the separate staging database, from either the
+		// explicit argument or D1_TARGET_ENV, and an explicit override still wins.
+		assert.equal(resolveD1DatabaseName('nba', undefined, undefined, 'staging'), 'sports-data-nba-staging');
+		process.env.D1_TARGET_ENV = 'staging';
+		assert.equal(resolveD1DatabaseName('bleague', undefined), 'sports-data-bleague-staging');
+		assert.equal(resolveD1DatabaseName('nba', 'isolated-test-db'), 'isolated-test-db');
+		delete process.env.D1_TARGET_ENV;
+
+		// A league with no staging entry must fail rather than publish over production.
+		assert.throws(
+			() => resolveD1DatabaseName('unknown-league', undefined, undefined, 'staging'),
+			/staging D1 target is registered/,
+		);
+		// An unrecognised environment is rejected instead of being guessed.
+		assert.throws(() => resolveD1DatabaseName('nba', undefined, undefined, 'prod'), /D1_TARGET_ENV must be one of/);
 	} finally {
+		if (priorEnvironment === undefined) delete process.env.D1_TARGET_ENV;
+		else process.env.D1_TARGET_ENV = priorEnvironment;
 		if (prior === undefined) delete process.env.D1_DATABASE_NAME;
 		else process.env.D1_DATABASE_NAME = prior;
 	}
@@ -590,7 +610,9 @@ test('league D1 target map supports per-service routing and explicit legacy over
 test('all supported ETL league IDs route to their dedicated D1 without legacy fallback', async () => {
 	const registryPath = new URL('../../cloudflare/packages/contracts/src/league-registry.json', import.meta.url);
 	const registry = JSON.parse(await fs.readFile(registryPath, 'utf8'));
-	const targets = JSON.parse(await fs.readFile(new URL('../config/d1_targets.json', import.meta.url), 'utf8')).targets;
+	const targetMap = JSON.parse(await fs.readFile(new URL('../config/d1_targets.json', import.meta.url), 'utf8'));
+	const targets = targetMap.targets;
+	const stagingTargets = targetMap.staging;
 	const runnerSource = await fs.readFile(new URL('../run.js', import.meta.url), 'utf8');
 	for (const league of registry) {
 		assert.ok(league.timezone && league.datePolicy && league.tipTimePolicy, `${league.code} must state its date/time policy`);
@@ -616,6 +638,15 @@ test('all supported ETL league IDs route to their dedicated D1 without legacy fa
 				resolveD1DatabaseName(etlLeagueId, undefined),
 				league.d1,
 				`${league.code}/${etlLeagueId} must route to its dedicated D1`,
+			);
+			// Every league must also have a staging target, so a scheduled publish has
+			// somewhere to land that is not production.
+			assert.ok(league.stagingD1, `${league.code} registry entry must name its staging D1`);
+			assert.equal(stagingTargets[etlLeagueId], league.stagingD1, `${etlLeagueId} staging target must match registry`);
+			assert.equal(
+				resolveD1DatabaseName(etlLeagueId, undefined, undefined, 'staging'),
+				league.stagingD1,
+				`${league.code}/${etlLeagueId} must route to its staging D1 when staging is selected`,
 			);
 		}
 	}

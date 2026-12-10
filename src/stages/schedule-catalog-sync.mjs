@@ -479,23 +479,47 @@ function nbaScheduleGameDate(game) {
 	return '';
 }
 
+/** D1 environments a sync may target. Anything else is rejected rather than guessed. */
+export const D1_ENVIRONMENTS = Object.freeze(['production', 'staging']);
+
 /**
  * @description Resolves the service D1 target using explicit override, environment, then league map.
+ *
+ * A staging request never falls back to a production database: a league with no `staging`
+ * entry throws, because publishing preview rows over live data is worse than failing.
  * @param {string} leagueId - ETL league or split-competition key.
  * @param {string|undefined} override - Explicit CLI target.
  * @param {string} [configPath] - Optional D1 target map path.
+ * @param {string} [environment] - `production` (default) or `staging`; `D1_TARGET_ENV` when omitted.
  * @returns {string} D1 database name.
  */
-export function resolveD1DatabaseName(leagueId, override, configPath = path.resolve('config/d1_targets.json')) {
+export function resolveD1DatabaseName(
+	leagueId,
+	override,
+	configPath = path.resolve('config/d1_targets.json'),
+	environment = process.env.D1_TARGET_ENV ?? 'production',
+) {
 	if (override) return override;
 	if (process.env.D1_DATABASE_NAME) return process.env.D1_DATABASE_NAME;
+	const selected = String(environment).trim().toLowerCase() || 'production';
+	if (!D1_ENVIRONMENTS.includes(selected)) {
+		throw new Error(`D1_TARGET_ENV must be one of ${D1_ENVIRONMENTS.join(', ')} (got "${environment}").`);
+	}
+	let config = null;
 	try {
-		const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-		const target = config.targets?.[String(leagueId).toLowerCase()];
-		if (typeof target === 'string' && target.trim()) return target.trim();
-		if (typeof config.fallback === 'string' && config.fallback.trim()) return config.fallback.trim();
+		config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 	} catch {
 		// Keep the legacy default for ETL repositories without service target configuration.
+	}
+	const key = String(leagueId).toLowerCase();
+	if (config) {
+		const map = selected === 'staging' ? config.staging : config.targets;
+		const target = map?.[key];
+		if (typeof target === 'string' && target.trim()) return target.trim();
+		if (selected === 'staging') {
+			throw new Error(`No staging D1 target is registered for "${leagueId}"; refusing to fall back to production.`);
+		}
+		if (typeof config.fallback === 'string' && config.fallback.trim()) return config.fallback.trim();
 	}
 	return 'likelyhigh_db';
 }
