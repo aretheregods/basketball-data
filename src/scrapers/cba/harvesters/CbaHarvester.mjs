@@ -14,6 +14,8 @@ import { CbaClubCupClient } from '../CbaClubCupClient.mjs';
  * @property {number|null} homeScore - Official home score (null before the game is final)
  * @property {number|null} visitingScore - Official visiting score (null before the game is final)
  * @property {string} gameDate - Scheduled calendar date in `YYYY-MM-DD`
+ * @property {string|null} scheduledStart - Tip-off instant in ISO 8601 UTC, or null when
+ *   the feed publishes no time for the fixture
  * @property {number} status - Game status (1 scheduled, 2 live, 4 final)
  * @property {number} matchTypeId - Official schedule match type
  * @property {string} matchTypeName - Official schedule type or tournament label
@@ -42,6 +44,30 @@ const FIRST_SUPPORTED_SEASON = 2015;
  * @type {Set<number>}
  */
 const COLLECTED_MATCH_TYPES = new Set([1, 2]);
+
+/** China Standard Time is a fixed UTC+8 offset; the feed states no zone of its own. */
+const CHINA_UTC_OFFSET_MINUTES = 8 * 60;
+
+/**
+ * @description Converts the day feed's local tip-off into the instant the catalog stores.
+ * The value is `YYYY-MM-DD HH:MM:SS` wall-clock time in Asia/Shanghai, which has no
+ * daylight saving, so the offset is constant. Anything shorter than a full date and time
+ * is refused instead of guessed.
+ * @param {unknown} value - Raw `scheduleTime` value
+ * @returns {string|null} ISO 8601 instant, or null when the feed publishes no usable time
+ */
+export function cbaScheduledStart(value) {
+	const text = String(value ?? '').trim();
+	const match = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(text);
+	if (!match) return null;
+	const [, year, month, day, hour, minute, second] = match;
+	const wallClock = Date.UTC(
+		Number(year), Number(month) - 1, Number(day),
+		Number(hour), Number(minute), Number(second ?? 0)
+	);
+	const instant = new Date(wallClock - CHINA_UTC_OFFSET_MINUTES * 60_000);
+	return Number.isNaN(instant.getTime()) ? null : instant.toISOString();
+}
 
 /**
  * @description Harvester that discovers CBA fixtures from the official `data-server.cbaleague.com`
@@ -129,6 +155,7 @@ export class CbaHarvester extends CbaEncryptedApiClient {
 			homeScore: raw.homeTeamScore ?? null,
 			visitingScore: raw.visitingTeamScore ?? null,
 			gameDate,
+			scheduledStart: cbaScheduledStart(raw.scheduleTime),
 			status: Number.isFinite(status) ? status : null,
 			matchTypeId: Number(raw.matchTypeId),
 			competitionId: isClubCup ? 'cba_club_cup' : 'cba',

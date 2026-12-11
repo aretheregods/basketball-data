@@ -248,6 +248,7 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 		assert.equal(finalGame.homeScore, 98);
 		assert.equal(finalGame.visitingScore, 95);
 		assert.equal(finalGame.gameDate, '2026-10-10');
+		assert.equal(finalGame.scheduledStart, '2026-10-10T11:35:00.000Z', 'The feed time is China Standard Time');
 		assert.equal(finalGame.status, 4);
 		assert.equal(finalGame.matchTypeId, 1);
 		assert.equal(finalGame.isFinal, true);
@@ -828,7 +829,7 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 				provider: 'cbaleague.com', seasonStart: 2024,
 				games: [
 					{ scheduleId: '90010', gameDate: '2024-12-05', homeTeamId: '29124', visitingTeamId: '29129', homeTeamName: '广东东阳光', visitingTeamName: '辽宁本钢', homeScore: 90, visitingScore: 80, competitionId: 'cba_club_cup', isSpecialEvent: true },
-					{ scheduleId: '90012', gameDate: '2024-12-07', homeTeamId: '29124', visitingTeamId: '29129', homeTeamName: '广东东阳光', visitingTeamName: '辽宁本钢', homeScore: null, visitingScore: null, competitionId: 'cba', isSpecialEvent: false, isFinal: false, status: 1 },
+					{ scheduleId: '90012', gameDate: '2024-12-07', homeTeamId: '29124', visitingTeamId: '29129', homeTeamName: '广东东阳光', visitingTeamName: '辽宁本钢', homeScore: null, visitingScore: null, competitionId: 'cba', isSpecialEvent: false, isFinal: false, status: 1, scheduledStart: '2024-12-07T11:35:00.000Z' },
 				],
 			}), 'utf8');
 			const repaired = await transformCBA(unitDir, year);
@@ -838,6 +839,16 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 			assert.equal(upcoming?.game_state, 'scheduled');
 			assert.equal(upcoming?.home_score, null);
 			assert.equal(upcoming?.away_score, null);
+			assert.equal(upcoming?.scheduled_start, '2024-12-07T11:35:00.000Z', 'The catalog keeps the official tip-off');
+
+			// The page is English, so the catalog label comes from the curated slug rather
+			// than the Chinese sponsor name; the numeric provider id is never the short code.
+			const guangdongTeam = repaired.teams.find(team => team.team_id === 'guangdong-tigers' && team.game_id === 'CBA2024_90011');
+			assert.ok(guangdongTeam);
+			assert.equal(guangdongTeam.team_name, 'Guangdong Tigers');
+			assert.equal(guangdongTeam.team_abbreviation, 'GUA');
+			assert.match(guangdongTeam.team_abbreviation, /^[A-Z]{3}$/);
+			assert.equal(repaired.catalog_teams.find(team => team.id === 'liaoning-leopards')?.canonical_name, 'Liaoning Leopards');
 			assert.equal(repaired.teams.some(team => team.game_id === 'CBA2024_90012'), false, 'A schedule-only fixture must not fabricate box-score rows');
 			assert.equal(repaired.quarantined_games.length, 0);
 			assert.equal(repaired.teams.filter(team => team.game_id === 'CBA2024_90011').length, 2);
@@ -926,7 +937,9 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 		assert.ok(guangdongTeam);
 		assert.equal(guangdongTeam.pts, 86);
 		assert.equal(guangdongTeam.plus_minus, 17); // 86 - 69
-		assert.equal(guangdongTeam.team_name, '广东东阳光');
+		// The catalog label is the curated English slug, not the Chinese sponsor name.
+		assert.equal(guangdongTeam.team_name, 'Guangdong Tigers');
+		assert.equal(guangdongTeam.team_abbreviation, 'GUA');
 		assert.equal(guangdongTeam.fgm, 30, 'Team totals aggregate player statistics');
 		assert.equal(guangdongTeam.league, 'cba');
 		assert.ok(transformed.teams.every(t => t.league === 'cba'));

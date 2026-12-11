@@ -1,6 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { BaseNormalizer, resolveTeamGameMinutes, formatTeamMinutes } from '#utils';
+import { buildCbaTeamLabels } from './cba_team_names.mjs';
 
 /**
  * @description Regulation team-minute total for a 40-minute CBA game. The provider payload
@@ -101,6 +102,18 @@ export async function transformCBA(rawDir, year, options = {}) {
 	} catch (error) {
 		console.warn('⚠️ Could not load CBA team mappings:', error.message);
 	}
+	// The catalog identifies these teams by slug, so the readable label and the short code
+	// are derived from the slugs the mapping file curates. A team it has never seen keeps
+	// the feed's own name and gets no code.
+	const teamLabels = buildCbaTeamLabels(Object.values(mappings));
+	/**
+	 * @description Readable catalog label for one canonical team slug.
+	 * @param {string} slug - Canonical team slug
+	 * @param {string} fallback - Name the feed published
+	 * @returns {{name: string, abbreviation: string|null}} Label pair
+	 */
+	const labelFor = (slug, fallback) => teamLabels.get(slug)
+		?? { name: BaseNormalizer.cleanString(fallback), abbreviation: null };
 
 	/** @type {Record<string, any>[]} */
 	const allPlayers = [];
@@ -213,7 +226,8 @@ export async function transformCBA(rawDir, year, options = {}) {
 			for (const [teamId, rawId, teamObj, resolvedName] of [[mappedHomeId, homeRawId, rawData.homeTeam, resolvedHomeName], [mappedAwayId, awayRawId, rawData.awayTeam, resolvedAwayName]]) {
 				const mappedName = resolvedName || teamObj?.teamName || '';
 				const canonicalName = BaseNormalizer.cleanString(mappedName);
-				catalogTeams.set(teamId, { id: teamId, canonical_name: canonicalName, country_code: 'CN', primary_domestic_league_id: 'cba' });
+				const label = labelFor(teamId, canonicalName);
+				catalogTeams.set(teamId, { id: teamId, canonical_name: label.name, abbreviation: label.abbreviation, country_code: 'CN', primary_domestic_league_id: 'cba' });
 				teamAliases.set(canonicalName.toUpperCase(), { alias: canonicalName, team_id: teamId });
 				if (resolvedName) teamAliases.set(String(resolvedName).trim().toUpperCase(), { alias: String(resolvedName).trim(), team_id: teamId });
 				if (rawId) teamAliases.set(rawId.toUpperCase(), { alias: rawId, team_id: teamId });
@@ -227,6 +241,7 @@ export async function transformCBA(rawDir, year, options = {}) {
 				home_team_id: mappedHomeId, away_team_id: mappedAwayId,
 				home_score: homeScore, away_score: awayScore,
 				game_state: scheduleGame?.isFinal || (homeScore !== null && awayScore !== null) ? 'final' : 'scheduled',
+				scheduled_start: scheduleGame?.scheduledStart ?? null,
 				event_type: scheduleGame?.isSpecialEvent || rawData.isSpecialEvent ? 'special_event' : 'league_game',
 				event_name: scheduleGame?.eventName || (rawData.isSpecialEvent ? (rawData.eventName || 'CBA Club Cup') : null),
 				is_special_event: scheduleGame?.isSpecialEvent || rawData.isSpecialEvent ? 1 : 0
@@ -235,6 +250,10 @@ export async function transformCBA(rawDir, year, options = {}) {
 			const processCbaTeam = (teamObj, otherScore, canonicalTeamId, resolvedName, rawTeamId, rawTeamKey) => {
 				if (!teamObj) return;
 				const rawTeamName = resolvedName;
+				const label = labelFor(canonicalTeamId, rawTeamName);
+				// The provider's numeric team id is an identifier, not a short code: the slate
+				// prints this column, so it carries the team's own code instead.
+				const teamAbbreviation = label.abbreviation ?? '';
 
 				const players = teamObj.players || [];
 				const teamStat = (field) => {
@@ -278,9 +297,9 @@ export async function transformCBA(rawDir, year, options = {}) {
 				allTeams.push({
 					game_id: gameId,
 					team_id: canonicalTeamId,
-					team_name: BaseNormalizer.cleanString(rawTeamName),
-					team_abbreviation: rawTeamId || canonicalTeamId.substring(0, 4).toUpperCase(),
-					team_city: BaseNormalizer.cleanString(rawTeamName).split(' ')[0] || '',
+					team_name: label.name,
+					team_abbreviation: teamAbbreviation,
+					team_city: label.name.split(' ')[0] || '',
 					min: formatTeamMinutes(gameMinutes.minutes),
 					fgm,
 					fga,
@@ -350,8 +369,8 @@ export async function transformCBA(rawDir, year, options = {}) {
 						player_name: BaseNormalizer.cleanString(rawPlayerName),
 						normalized_name: BaseNormalizer.normalizeName(rawPlayerName),
 						team_id: canonicalTeamId,
-						team_abbreviation: rawTeamId || canonicalTeamId.substring(0, 4).toUpperCase(),
-						team_city: BaseNormalizer.cleanString(rawTeamName).split(' ')[0] || '',
+						team_abbreviation: teamAbbreviation,
+						team_city: label.name.split(' ')[0] || '',
 						// The box score is the only per-game starter source for CBA; downstream PBP
 						// reconstruction seeds period-start lineups from this marker.
 						start_position: (p.isStarter ?? starterById.get(String(p.playerId))) ? 'STARTER' : '',
@@ -398,8 +417,8 @@ export async function transformCBA(rawDir, year, options = {}) {
 						player_name: 'Team/Bench',
 						normalized_name: 'Team/Bench',
 						team_id: canonicalTeamId,
-						team_abbreviation: rawTeamId || canonicalTeamId.substring(0, 4).toUpperCase(),
-						team_city: BaseNormalizer.cleanString(rawTeamName).split(' ')[0] || '',
+						team_abbreviation: teamAbbreviation,
+						team_city: label.name.split(' ')[0] || '',
 						start_position: '',
 						comment: 'Points Variance Reconciliation',
 						min: null,
@@ -469,7 +488,8 @@ export async function transformCBA(rawDir, year, options = {}) {
 			continue;
 		}
 		for (const [teamId, teamName, rawId] of [[homeId, homeName, homeRawId], [awayId, awayName, awayRawId]]) {
-			catalogTeams.set(teamId, { id: teamId, canonical_name: teamName, country_code: 'CN', primary_domestic_league_id: 'cba' });
+			const label = labelFor(teamId, teamName);
+			catalogTeams.set(teamId, { id: teamId, canonical_name: label.name, abbreviation: label.abbreviation, country_code: 'CN', primary_domestic_league_id: 'cba' });
 			teamAliases.set(teamName.toUpperCase(), { alias: teamName, team_id: teamId });
 			if (rawId) teamAliases.set(rawId.toUpperCase(), { alias: rawId, team_id: teamId });
 		}
@@ -486,6 +506,7 @@ export async function transformCBA(rawDir, year, options = {}) {
 			home_score: scoreValue(scheduleGame.homeScore),
 			away_score: scoreValue(scheduleGame.visitingScore),
 			game_state: scheduleGame.isFinal ? 'final' : Number(scheduleGame.status) === 2 ? 'live' : 'scheduled',
+			scheduled_start: scheduleGame.scheduledStart ?? null,
 			event_type: scheduleGame.isSpecialEvent ? 'special_event' : 'league_game',
 			event_name: scheduleGame.eventName || null,
 			is_special_event: scheduleGame.isSpecialEvent ? 1 : 0,
