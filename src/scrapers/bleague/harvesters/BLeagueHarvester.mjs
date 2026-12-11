@@ -68,6 +68,12 @@ export class BLeagueHarvester extends HTTPClient {
 		 * @type {() => number}
 		 */
 		this.nowMs = () => Date.now();
+		/**
+		 * @description Fixture dates read from each game's own page, keyed by schedule key, so
+		 * a duplicated schedule block costs one page read rather than one per day.
+		 * @type {Map<string, string|null>}
+		 */
+		this.officialDateCache = new Map();
 	}
 
 	/**
@@ -158,6 +164,25 @@ export class BLeagueHarvester extends HTTPClient {
 	 * @returns {Promise<string[]>} List of unified game slugs
 	 * @throws {Error} If the season year cannot be parsed as a finite number
 	 */
+	/**
+	 * @description Reads the fixture date the game's own page publishes.
+	 *
+	 * The day-scoped schedule feed can list one fixture under two days (a stale duplicate of
+	 * the round block), so the requested day is not evidence of the game's date. The page the
+	 * feed links to is: its title names the round's date, which is what the box score later
+	 * agrees with.
+	 * @param {string} scheduleKey - Official B.League schedule key
+	 * @returns {Promise<string|null>} `YYYY-MM-DD`, or null when the page cannot be read
+	 */
+	async resolveOfficialGameDate(scheduleKey) {
+		if (this.officialDateCache.has(scheduleKey)) return this.officialDateCache.get(scheduleKey);
+		if (!this.scraper || typeof this.scraper.fetchGameDetailHtml !== 'function') return null;
+		const html = await this.scraper.fetchGameDetailHtml(scheduleKey);
+		const date = parseDetailGameDate(html);
+		this.officialDateCache.set(scheduleKey, date);
+		return date;
+	}
+
 	async getSeasonGameSlugs(year) {
 		// Test mode: return mock slugs directly to avoid real network calls.
 		if (process.env.NODE_ENV === 'test' || (this.scraper && this.scraper.bypassNetwork) || String(year).includes('test') || Number(year) > 2090) {
@@ -217,7 +242,20 @@ export class BLeagueHarvester extends HTTPClient {
 					const topics = response && Array.isArray(response.topics) ? response.topics : [];
 					for (const fragment of topics) {
 						const game = this.parseFragment(fragment, gameDate, seasonStart);
-						if (!game || discovered.has(game.scheduleKey)) {
+						if (!game) continue;
+						const already = discovered.get(game.scheduleKey);
+						if (already) {
+							// The same fixture under a second day means the feed duplicated its block. Ask
+							// the game's page which day it belongs to instead of keeping whichever was seen
+							// first, and leave the row alone when the page cannot settle it.
+							if (already.gameDate === gameDate) continue;
+							const officialDate = await this.resolveOfficialGameDate(game.scheduleKey);
+							if (officialDate === gameDate) {
+								discovered.set(game.scheduleKey, game);
+								console.log(`📅 [BLeagueHarvester] Schedule key ${game.scheduleKey} was listed on ${already.gameDate}; its own page dates it ${gameDate}, so that date is kept.`);
+							} else if (officialDate !== already.gameDate) {
+								console.warn(`⚠️ [BLeagueHarvester] Schedule key ${game.scheduleKey} is listed on ${already.gameDate} and ${gameDate}, and its page dates it ${officialDate ?? 'unknown'}; keeping ${already.gameDate}.`);
+							}
 							continue;
 						}
 						const yearShift = findYearShiftedGame(game, priorSeasonEvidence.rows);
@@ -287,6 +325,17 @@ export class BLeagueHarvester extends HTTPClient {
 		console.log(`✅ [BLeagueHarvester] Harvested ${slugs.length} top-division game slugs for season ${seasonStart} (${this.unplayedGameIds.size} still unplayed, ${requestCount} schedule requests).`);
 		return slugs;
 	}
+}
+
+/**
+ * @description Extracts the fixture date from a B.League game detail page.
+ * @param {string|null} html - Raw `game_detail` HTML
+ * @returns {string|null} `YYYY-MM-DD`, or null when the title carries no date
+ */
+export function parseDetailGameDate(html) {
+	const title = /<title>([^<]*)<\/title>/i.exec(String(html ?? ''));
+	const match = /(\d{4})\/(\d{2})\/(\d{2})/.exec(title?.[1] ?? '');
+	return match ? `${match[1]}-${match[2]}-${match[3]}` : null;
 }
 
 export default BLeagueHarvester;

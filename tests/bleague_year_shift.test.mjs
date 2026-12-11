@@ -173,3 +173,50 @@ describe('findYearShiftedGame round drift', () => {
 		assert.equal(findYearShiftedGame({ scheduleKey: '506394', gameDate: '2026-10-15' }, rows), null);
 	});
 });
+
+describe('parseDetailGameDate', () => {
+	it('reads the round date the game page publishes', async () => {
+		const { parseDetailGameDate } = await import('../src/scrapers/bleague/harvesters/BLeagueHarvester.mjs');
+		assert.equal(
+			parseDetailGameDate(
+				'<title>りそなグループ B.LEAGUE 2026-27 リーグ戦 2026/12/11 A千葉 VS 仙台 | B.LEAGUE</title>'
+			),
+			'2026-12-11'
+		);
+	});
+
+	it('refuses to guess a date the page does not carry', async () => {
+		const { parseDetailGameDate } = await import('../src/scrapers/bleague/harvesters/BLeagueHarvester.mjs');
+		assert.equal(parseDetailGameDate('<title>B.LEAGUE</title>'), null);
+		assert.equal(parseDetailGameDate(null), null);
+	});
+});
+
+describe('BLeagueHarvester duplicated round block', () => {
+	it('dates a fixture from its own page when the feed lists it under two days', async () => {
+		// The day-scoped feed answers with the same round block for December 8 and 11; the game
+		// page dates the fixture December 11, which is the round the box score later agrees with.
+		const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bleague-harvest-duplicate-'));
+		const harvester = new BLeagueHarvester({
+			fetchGameDetailHtml: async () =>
+				'<title>りそなグループ B.LEAGUE 2026-27 リーグ戦 2026/12/11 A千葉 VS 仙台 | B.LEAGUE</title>',
+		});
+		harvester.schedulePath = path.join(directory, 'schedule_2026.json');
+		harvester.requestDelayMs = 0;
+		const round = [
+			'<li class="list-item" id="506633"><span class="team-name">A千葉</span>' +
+				'<span class="team-name">仙台</span></li>',
+		];
+		harvester.request = async (url) =>
+			/year=2026&mon=12&day=(08|11)/.test(url) ? { topics: round } : { topics: [] };
+
+		const slugs = await harvester.getSeasonGameSlugs(2026);
+		assert.deepEqual(slugs, ['A千葉-vs-仙台-BLEAGUE2026_506633']);
+
+		const payload = JSON.parse(await fs.readFile(harvester.schedulePath, 'utf8'));
+		assert.deepEqual(payload.data.map((row) => [row.scheduleKey, row.gameDate]), [
+			['506633', '2026-12-11'],
+		]);
+		assert.equal(harvester.officialDateCache.size, 1);
+	});
+});
