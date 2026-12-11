@@ -75,7 +75,14 @@ function runImportBatch(manifestPath, workspaceRoot, { remote = false, configPat
 			}
 			try {
 				const summary = JSON.parse(stdout.trim().split('\n').at(-1));
-				if (summary.status !== 'complete' || summary.rejectedRows !== 0 || summary.remainingChunks !== 0) {
+				// A quota stop leaves the import ledger at `partial` with committed chunks
+				// receipted. The bundle is preserved so the next sync resumes from those
+				// receipts instead of rebuilding (and half-applying) a new import.
+				if (summary.remainingChunks > 0) {
+					reject(new Error(`Import ${summary.importId ?? '(unknown)'} stopped with ${summary.remainingChunks} of ${summary.expectedChunks ?? '?'} chunk(s) unapplied; the publish bundle is preserved and the next sync resumes from committed receipts.`));
+					return;
+				}
+				if (summary.status !== 'complete' || summary.rejectedRows !== 0) {
 					reject(new Error(`Import is not complete: ${JSON.stringify(summary)}`));
 					return;
 				}
@@ -88,6 +95,72 @@ function runImportBatch(manifestPath, workspaceRoot, { remote = false, configPat
 		});
 		child.on('error', reject);
 	});
+}
+
+/**
+ * @description Resolves the stable, content-addressed publish bundle directory for one
+ * league/season/target/mode. Reusing the same path keeps the manifest id (a hash of the
+ * bundle content) and the chunk files stable across retries, so a publisher that stopped
+ * on a D1 write limit resumes from its committed receipts instead of starting over.
+ * @param {string} tempDirectory - Base temporary directory.
+ * @param {string} leagueId - ETL league identifier.
+ * @param {string|number} year - Season year.
+ * @param {string} databaseName - Target D1 database name.
+ * @param {'remote'|'local'|'artifact'} mode - Publish target mode.
+ * @returns {string} Absolute bundle directory.
+ */
+function resolvePublishDirectory(tempDirectory, leagueId, year, databaseName, mode) {
+	return path.resolve(tempDirectory, 'publish', leagueId, String(year), databaseName, mode);
+}
+
+/**
+ * @description Reads the recorded publish state for a bundle directory.
+ * @param {string} publishDirectory - Bundle directory.
+ * @returns {Promise<{importId?: string, status?: string, [key: string]: unknown}|null>} Recorded state or null.
+ */
+async function readPublishState(publishDirectory) {
+	try {
+		return JSON.parse(await fs.readFile(path.join(publishDirectory, 'publish-state.json'), 'utf8'));
+	} catch (error) {
+		if (error.code === 'ENOENT') return null;
+		throw error;
+	}
+}
+
+/**
+ * @description Persists the publish state so an interrupted apply is visible to the next run.
+ * @param {string} publishDirectory - Bundle directory.
+ * @param {Record<string, unknown>} state - State to record.
+ * @returns {Promise<void>}
+ */
+async function writePublishState(publishDirectory, state) {
+	await fs.mkdir(publishDirectory, { recursive: true });
+	await fs.writeFile(path.join(publishDirectory, 'publish-state.json'), `${JSON.stringify(state, null, 2)}\n`, 'utf8');
+}
+
+/**
+ * @description Confirms a preserved bundle is still intact (manifest plus every chunk
+ * byte and hash) before it is replayed against the target.
+ * @param {string} publishDirectory - Bundle directory.
+ * @param {string} manifestPath - Manifest inside the bundle.
+ * @returns {Promise<boolean>} Whether the bundle can be resumed safely.
+ */
+async function verifyPublishBundle(publishDirectory, manifestPath) {
+	try {
+		const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+		const batch = manifest.importBatch ?? manifest;
+		const bundleRoot = path.resolve(publishDirectory);
+		for (const descriptor of batch.chunks ?? []) {
+			const chunkPath = path.resolve(bundleRoot, descriptor.file);
+			if (!chunkPath.startsWith(`${bundleRoot}${path.sep}`)) return false;
+			const bytes = await fs.readFile(chunkPath);
+			if (bytes.byteLength !== descriptor.byteLength) return false;
+			if (createHash('sha256').update(bytes).digest('hex') !== descriptor.sha256) return false;
+		}
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 /**
@@ -108,7 +181,33 @@ async function syncSingleLeague(leagueId, year, options) {
 	if (remote && local) throw new Error('Stage 4 accepts only one target: choose local or remote.');
 	const workspaceRoot = options.workspaceRoot || path.resolve(process.cwd(), '..');
 
+	const publishMode = remote ? 'remote' : local ? 'local' : 'artifact';
 	console.log(`🚀 Starting Stage 4 [SYNC] for ${leagueId.toUpperCase()} - ${year} → ${dbName}`);
+
+	// A previous run may have stopped on a D1 write limit after committing some chunks.
+	// Finish that exact import first (resuming from its committed receipts), so a quota
+	// stop can never leave a half-applied import behind as the only record of the publish.
+	const publishDirectory = resolvePublishDirectory(options.tempDirectory || 'data/temp', leagueId, year, dbName, publishMode);
+	if (publishMode !== 'artifact') {
+		const previousState = await readPublishState(publishDirectory);
+		if (previousState && previousState.status !== 'complete' && previousState.status !== 'abandoned') {
+			const previousManifestPath = path.join(publishDirectory, 'manifest.json');
+			if (await verifyPublishBundle(publishDirectory, previousManifestPath)) {
+				console.log(`↩️ Resuming incomplete publish ${previousState.importId ?? '(unknown)'} for ${leagueId.toUpperCase()} - ${year}.`);
+				if (local) {
+					await runImportBatch(previousManifestPath, workspaceRoot, { persistTo: options.persistTo });
+				} else {
+					const previousConfigPath = options.workerConfig || await resolveWorkerConfig(leagueId, workspaceRoot);
+					await runImportBatch(previousManifestPath, workspaceRoot, { remote: true, configPath: previousConfigPath });
+				}
+				await writePublishState(publishDirectory, { ...previousState, status: 'complete', updatedAt: new Date().toISOString(), completedAt: new Date().toISOString() });
+				console.log(`✅ Resumed publish complete; assembling a fresh delta for rows still unsynced.`);
+			} else {
+				console.warn(`⚠️ Preserved publish bundle for ${leagueId.toUpperCase()} - ${year} no longer matches its manifest; starting a new bundle.`);
+				await writePublishState(publishDirectory, { ...previousState, status: 'abandoned', updatedAt: new Date().toISOString() });
+			}
+		}
+	}
 
 	const databasePath = path.resolve(options.databaseDirectory || 'data/SQL', `${leagueId.toUpperCase()}.sqlite`);
 	console.log(`💾 Querying local staging database [${databasePath}] for ${options.fullRefresh ? 'full season rows' : 'unsynced rows'}...`);
@@ -214,9 +313,10 @@ async function syncSingleLeague(leagueId, year, options) {
 
 	// Create temp SQL file
 	const tempDir = path.resolve(options.tempDirectory || 'data/temp');
-	await fs.mkdir(tempDir, { recursive: true });
-	const tempFileName = `temp_delta_${leagueId}_${year}_${Date.now()}.sql`;
-	const tempFilePath = path.join(tempDir, tempFileName);
+	await fs.mkdir(publishDirectory, { recursive: true });
+	// Stable file names: the manifest id hashes the bundle content, so retrying with the
+	// same rows reproduces the same import and the importer applies only unreceipted chunks.
+	const tempFilePath = path.join(publishDirectory, 'delta.sql');
 
 	const playerStatements = generateInsertStatements('player_game_stats', playersToSync);
 	const teamStatements = generateInsertStatements('team_game_stats', teamsToSync);
@@ -225,8 +325,8 @@ async function syncSingleLeague(leagueId, year, options) {
 
 	await fs.writeFile(tempFilePath, sqlContent, 'utf8');
 	console.log(`💾 Delta SQL file written to ${tempFilePath}`);
-	const manifestPath = tempFilePath.replace(/\.sql$/, '.manifest.json');
-	const importDirectoryName = `${path.basename(tempFilePath, '.sql')}.chunks`;
+	const manifestPath = path.join(publishDirectory, 'manifest.json');
+	const importDirectoryName = 'chunks';
 	const importBatch = buildImportBatch({
 		leagueId,
 		season: year,
@@ -248,10 +348,12 @@ async function syncSingleLeague(leagueId, year, options) {
 	});
 	const importIssues = validateImportManifestV1(importBatch.manifest);
 	if (importIssues.length) throw new Error(`Generated import manifest is invalid: ${JSON.stringify(importIssues)}`);
-	const importDirectory = path.join(tempDir, importDirectoryName);
+	const importDirectory = path.join(publishDirectory, importDirectoryName);
+	// Drop stale chunks so a rebuilt bundle can never reference files from an older one.
+	await fs.rm(importDirectory, { recursive: true, force: true });
 	await fs.mkdir(importDirectory, { recursive: true });
 	for (const chunkFile of importBatch.chunks) {
-		const outputPath = path.resolve(tempDir, chunkFile.file);
+		const outputPath = path.resolve(publishDirectory, chunkFile.file);
 		if (!outputPath.startsWith(`${importDirectory}${path.sep}`)) throw new Error(`Import chunk path escapes its bundle: ${chunkFile.file}`);
 		const chunk = JSON.parse(chunkFile.content);
 		const descriptor = importBatch.manifest.chunks.find((item) => item.file === chunkFile.file);
@@ -283,6 +385,19 @@ async function syncSingleLeague(leagueId, year, options) {
 	};
 	await fs.writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 	console.log(`🧾 Import manifest written to ${manifestPath}`);
+	if (publishMode !== 'artifact') {
+		await writePublishState(publishDirectory, {
+			leagueId,
+			season: String(year),
+			databaseName: dbName,
+			mode: publishMode,
+			importId: importBatch.manifest.importId,
+			manifestFile: path.basename(manifestPath),
+			expectedChunks: importBatch.manifest.chunks.length,
+			status: 'pending',
+			updatedAt: new Date().toISOString(),
+		});
+	}
 
 	if (!remote && !local) {
 		console.log(`📦 [ARTIFACT ONLY] No D1 write was performed. Review the SQL and manifest before applying.`);
@@ -294,10 +409,12 @@ async function syncSingleLeague(leagueId, year, options) {
 		const configPath = options.workerConfig || await resolveWorkerConfig(leagueId, workspaceRoot);
 		if (local) {
 			await runImportBatch(manifestPath, workspaceRoot, { persistTo: options.persistTo });
+			await writePublishState(publishDirectory, { ...(await readPublishState(publishDirectory)), status: 'complete', updatedAt: new Date().toISOString(), completedAt: new Date().toISOString() });
 			console.log(`✅ Local D1 import complete. Source rows remain eligible for later remote sync.`);
 			return { players: playersToSync.length, teams: teamsToSync.length, catalog: catalogRows, artifactPath: tempFilePath, manifestPath };
 		}
 		await runImportBatch(manifestPath, workspaceRoot, { remote: true, configPath });
+		await writePublishState(publishDirectory, { ...(await readPublishState(publishDirectory)), status: 'complete', updatedAt: new Date().toISOString(), completedAt: new Date().toISOString() });
 
 		// If successful, update synced flag to 1 locally
 		console.log(`📝 Updating 'synced' flag to 1 in local staging database...`);
@@ -322,7 +439,7 @@ async function syncSingleLeague(leagueId, year, options) {
 		return { players: playersToSync.length, teams: teamsToSync.length, catalog: catalogRows };
 	} catch (error) {
 		console.error(`❌ Wrangler Sync Failure for ${leagueId.toUpperCase()}:`, error.message);
-		console.warn(`⚠️ The delta SQL file has been preserved at ${tempFilePath} for manual inspection.`);
+		console.warn(`⚠️ The publish bundle has been preserved at ${publishDirectory}; re-running the same sync resumes from its committed chunks.`);
 		throw error;
 	} finally {
 		console.log(`🗃️ Retained SQL artifact and manifest for audit: ${tempFilePath}`);
@@ -434,6 +551,7 @@ export async function syncStage(league, year, options = {}) {
 		const leagueIds = await resolveSupportedEuropeanLeagueIds(options.competitions, options.workspaceRoot);
 		let totalPlayers = 0;
 		let totalTeams = 0;
+		const failures = [];
 
 		for (const leagueId of leagueIds) {
 			try {
@@ -441,8 +559,15 @@ export async function syncStage(league, year, options = {}) {
 				totalPlayers += result.players;
 				totalTeams += result.teams;
 			} catch (error) {
+				// Keep syncing the remaining competitions, but never report the split as complete
+				// when one target stopped early: the caller must see the failure and resume it.
 				console.error(`❌ Sync failed for ${leagueId.toUpperCase()}:`, error.message);
+				failures.push(`${leagueId.toUpperCase()}: ${error.message}`);
 			}
+		}
+
+		if (failures.length) {
+			throw new Error(`Stage 4 [SYNC] incomplete for ${failures.length} of ${leagueIds.length} competitions; re-run to resume the preserved bundles.\n${failures.join('\n')}`);
 		}
 
 		console.log(`✅ Stage 4 [SYNC] complete. Synced ${totalPlayers} players and ${totalTeams} teams across European databases.\n`);

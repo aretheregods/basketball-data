@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs/promises';
+import fsSync from 'node:fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -605,6 +606,73 @@ test.describe('Pipeline Stages', () => {
 				}
 			} finally {
 				child_process.spawn = originalSpawn;
+			}
+		});
+	});
+
+	test('Stage 4 resumes a preserved publish bundle from committed receipts instead of rebuilding it', async () => {
+		await runWithCleanErrors(async () => {
+			const isolatedDatabaseDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'basketball-data-resume-sql-'));
+			const isolatedTemporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'basketball-data-resume-temp-'));
+			const originalSpawn = child_process.spawn;
+			const calls = [];
+			/** Manifests as they stood when each apply started, before a retry rewrites the bundle. */
+			const appliedManifests = [];
+			let stopOnQuota = true;
+			child_process.spawn = (command, args) => {
+				calls.push([...args]);
+				if (args[1]?.endsWith('manifest.json')) appliedManifests.push(JSON.parse(fsSync.readFileSync(args[1], 'utf8')));
+				// First attempt stops on the D1 row-write limit after committing one chunk.
+				const payload = stopOnQuota
+					? { importId: 'resume-fixture', status: 'partial', expectedChunks: 4, remainingChunks: 2, appliedChunks: 2, acceptedRows: 1, rejectedRows: 0, targetMode: 'remote' }
+					: { importId: 'resume-fixture', status: 'complete', expectedChunks: 4, remainingChunks: 0, appliedChunks: 2, acceptedRows: 2, rejectedRows: 0, targetMode: 'remote' };
+				return {
+					stdout: { on: (event, callback) => { if (event === 'data') callback(Buffer.from(`${JSON.stringify(payload)}\n`)); } },
+					stderr: { on: () => {} },
+					on: (event, callback) => { if (event === 'close') callback(0); },
+				};
+			};
+			try {
+				await loadStage(league, year, {
+					players: [{ game_id: '0012300009', player_id: 1009, player_name: 'Resume Player', pts: 6, season: year, league, synced: 0 }],
+					teams: [],
+				}, { databaseDirectory: isolatedDatabaseDirectory });
+				await assert.rejects(
+					() => syncStage(league, year, { databaseName: 'test_db', remote: true, databaseDirectory: isolatedDatabaseDirectory, tempDirectory: isolatedTemporaryDirectory }),
+					/stopped with 2 of 4/,
+				);
+				const publishDirectory = path.join(isolatedTemporaryDirectory, 'publish', league, year, 'test_db', 'remote');
+				const pendingState = JSON.parse(await fs.readFile(path.join(publishDirectory, 'publish-state.json'), 'utf8'));
+				assert.equal(pendingState.status, 'pending');
+				assert.ok(pendingState.importId);
+
+				// New rows arrive before the retry: a rebuilt bundle would get a different
+				// import id, so replaying the preserved one is the only way this matches.
+				const lateDb = await initDatabase(league, '', isolatedDatabaseDirectory);
+				try {
+					lateDb.prepare('INSERT INTO player_game_stats (game_id, player_id, player_name, pts, season, league, synced) VALUES (?, ?, ?, ?, ?, ?, 0)')
+						.run('0012300010', 1010, 'Late Player', 2, year, league);
+				} finally {
+					lateDb.close();
+				}
+
+				stopOnQuota = false;
+				calls.length = 0;
+				appliedManifests.length = 0;
+				await syncStage(league, year, { databaseName: 'test_db', remote: true, databaseDirectory: isolatedDatabaseDirectory, tempDirectory: isolatedTemporaryDirectory });
+				// The first apply of the retry replays the preserved bundle rather than a new one.
+				assert.equal(calls[0][1], path.join(publishDirectory, 'manifest.json'));
+				assert.equal(appliedManifests[0].importBatch.importId, pendingState.importId);
+				assert.equal(appliedManifests[0].importBatch.counts.player_game_stats, 1);
+				// The remainder is then published as a new bundle carrying the late row.
+				assert.equal(calls.length, 2);
+				assert.equal(appliedManifests[1].importBatch.counts.player_game_stats, 2);
+				const completedState = JSON.parse(await fs.readFile(path.join(publishDirectory, 'publish-state.json'), 'utf8'));
+				assert.equal(completedState.status, 'complete');
+			} finally {
+				child_process.spawn = originalSpawn;
+				await fs.rm(isolatedDatabaseDirectory, { recursive: true, force: true });
+				await fs.rm(isolatedTemporaryDirectory, { recursive: true, force: true });
 			}
 		});
 	});
