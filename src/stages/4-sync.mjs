@@ -167,7 +167,7 @@ async function verifyPublishBundle(publishDirectory, manifestPath) {
  * @description Exports unsynced rows (or all season stats for a backfill) to a checksummed artifact, then optionally applies it to one explicit D1 target.
  * @param {string} leagueId - The league identifier
  * @param {string|number} year - The season year
- * @param {{databaseName?: string, remote?: boolean, local?: boolean, fullRefresh?: boolean, workerConfig?: string, workspaceRoot?: string, databaseDirectory?: string, tempDirectory?: string}} options - Target and staging options
+ * @param {{databaseName?: string, remote?: boolean, local?: boolean, fullRefresh?: boolean, scoresOnly?: boolean, workerConfig?: string, workspaceRoot?: string, databaseDirectory?: string, tempDirectory?: string}} options - Target and staging options
  * @returns {Promise<{players: number, teams: number, catalog?: number, artifactPath?: string, manifestPath?: string}>} Export/apply summary
  * @throws {Error} - If sync fails
  */
@@ -220,20 +220,27 @@ async function syncSingleLeague(leagueId, year, options) {
 	let pbpEvents = [];
 	let pbpStints = [];
 
+	// Scores-only publishes the schedule/game rows and leaves the season's stat and PBP
+	// tables alone. The intraday refresh needs exactly that: a slate is read from `games`,
+	// and re-sending a whole season of box-score rows on every two-hour run is what the D1
+	// write budget cannot pay for. The daily run still publishes the stats.
+	const scoresOnly = options.scoresOnly === true;
 	try {
 		const syncStateFilter = options.fullRefresh ? '' : ' AND synced = 0';
-		playersToSync = db.prepare(`SELECT * FROM player_game_stats WHERE league = ? AND season = ?${syncStateFilter}`)
-			.all(leagueId, String(year));
+		if (!scoresOnly) {
+			playersToSync = db.prepare(`SELECT * FROM player_game_stats WHERE league = ? AND season = ?${syncStateFilter}`)
+				.all(leagueId, String(year));
 
-		teamsToSync = db.prepare(`SELECT * FROM team_game_stats WHERE league = ? AND season = ?${syncStateFilter}`)
-			.all(leagueId, String(year));
+			teamsToSync = db.prepare(`SELECT * FROM team_game_stats WHERE league = ? AND season = ?${syncStateFilter}`)
+				.all(leagueId, String(year));
+		}
 		// Each accepted league is synchronized from its own SQLite database, so the
 		// season key is the safe scope even when competition IDs use provider aliases.
 		const seasonKeys = [...new Set([String(year), `${leagueId.toUpperCase()}${year}`])];
 		const gameIds = db.prepare(`SELECT id FROM games WHERE season_id IN (${seasonKeys.map(() => '?').join(',')})`)
 			.all(...seasonKeys).map((row) => String(row.id));
 		const canonicalGameIds = new Set(gameIds);
-		if (gameIds.length) {
+		if (!scoresOnly && gameIds.length) {
 			const placeholders = gameIds.map(() => '?').join(',');
 			pbpEvents = db.prepare(`SELECT e.event_id,e.game_id,ROW_NUMBER() OVER (PARTITION BY e.game_id ORDER BY e.period,e.seconds_remaining DESC,e.event_id) AS sequence,
 				e.period,e.clock,e.seconds_remaining,e.game_seconds_remaining,e.event_type,e.sub_type,e.team_id,e.player_id,e.secondary_player_id,e.description,
@@ -303,6 +310,7 @@ async function syncSingleLeague(leagueId, year, options) {
 	}
 
 	console.log(`📦 Found ${playersToSync.length} unsynced players, ${teamsToSync.length} unsynced team stats, ${catalogRows} schedule games, ${pbpArchives.length} PBP archive dispositions, ${pbpEvents.length} PBP events, and ${pbpStints.length} stints.`);
+	if (scoresOnly) console.log('🎯 Scores-only publish: schedule and game rows only; stats and PBP are left to the daily refresh.');
 	if (catalogSync) {
 		console.log(`🗂️ Schedule catalog ${catalogSync.sourceVersion.slice(0, 12)}: ${catalogSync.counts.competitions} competitions, ${catalogSync.counts.teams} teams, ${catalogSync.counts.games} games, ${catalogSync.counts.skippedGames} skipped for unresolved team IDs.`);
 		const sourceMetadata = readScheduleSourceMetadata(leagueId, year);
@@ -529,6 +537,7 @@ function hasExplicitD1Target(leagueId, options) {
  * @param {boolean} [options.artifactOnly=true] - Generate the delta file without Wrangler (safe default)
  * @param {boolean} [options.remote=false] - Explicitly execute Wrangler against remote D1
  * @param {boolean} [options.local=false] - Explicitly execute Wrangler against local D1
+ * @param {boolean} [options.scoresOnly=false] - Publish schedule/game rows only; skip stat and PBP rows
  * @param {string} [options.workerConfig] - Worker Wrangler config path relative to workspace root
  * @param {string} [options.workspaceRoot] - Monorepo root; defaults to parent of ETL repository
  * @param {string} [options.databaseDirectory] - Local SQLite staging database directory override

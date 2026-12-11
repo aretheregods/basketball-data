@@ -16,7 +16,10 @@ import { findCoverageDrops, readCoverage } from '../src/utils/refreshCoverage.mj
  *
  * Usage:
  *   node scripts/refresh_all_leagues.mjs [--only=NBA,WNBA] [--season=2026]
- *     [--skip-pbp] [--sync=none|local|remote] [--dry-run]
+ *     [--skip-pbp] [--scores-only] [--sync=none|local|remote] [--dry-run]
+ *
+ * `--scores-only` publishes the schedule and game rows without the season's stat or PBP
+ * rows, which is the affordable cadence for the intraday refresh.
  *
  * Remote sync is explicit: it writes the production D1s. Without `--sync`, the run only
  * updates the local SQLite staging files and prints what would be applied.
@@ -33,6 +36,7 @@ function arg(name) {
 
 const dryRun = args.includes('--dry-run');
 const skipPbp = args.includes('--skip-pbp');
+const scoresOnly = args.includes('--scores-only');
 const syncTarget = arg('sync') ?? 'none';
 if (!['none', 'local', 'remote'].includes(syncTarget)) {
 	throw new Error(`--sync must be none, local or remote (got ${syncTarget})`);
@@ -126,7 +130,7 @@ for (const target of targets) {
 			`${coverageAfter.teamGameStats} team rows, ${coverageAfter.providerTeamRows ?? 'n/a'} provider-native rows, ` +
 			`${coverageAfter.pbpEvents} PBP events in ${coverageAfter.pbpGames} games.`);
 	}
-	if (syncTarget !== 'none' && !run(['node', 'run.js', ...common, '--step=sync', `--${syncTarget}=true`])) {
+	if (syncTarget !== 'none' && !run(['node', 'run.js', ...common, '--step=sync', `--${syncTarget}=true`, ...(scoresOnly ? ['--scores-only=true'] : [])])) {
 		failures.push(`${target.code} sync`);
 	}
 }

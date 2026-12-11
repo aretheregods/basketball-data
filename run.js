@@ -329,6 +329,7 @@ async function main() {
 					await syncStage(lowerLeague, year, {
 						databaseName, remote: remoteSync, local: localSync, workerConfig,
 						fullRefresh: flags['full-refresh'] === 'true',
+						scoresOnly: flags['scores-only'] === 'true',
 						persistTo: flags['persist-to'],
 						workspaceRoot: path.resolve(process.cwd(), '..'), competitions,
 					});
