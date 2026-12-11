@@ -4,6 +4,16 @@ import { validateSchema, BaseNormalizer, assertPbpSupported, dataPath } from '#u
 import { getEuropeGamePrefix } from '../scrapers/europe/europe.mjs';
 import { isFinalNbaPbpPayload } from '../scrapers/nba/harvesters/NbaPbpHarvester.mjs';
 
+/**
+ * How long a cached box score stays untrusted.
+ *
+ * A capture taken while a game was in progress is a valid JSON document with a real
+ * partial score, so the cache cannot tell it from a finished game by content alone. Games
+ * captured inside this window are re-fetched on the next refresh, because they are the
+ * only ones still able to change; anything older is settled.
+ */
+const RECENT_BOXSCORE_REFETCH_MS = 36 * 60 * 60 * 1000;
+
 const PBP_ROW_KEYS = [
 	'Rows', 'rowSet', 'actions', 'plays', 'PlayByPlays', 'jugadas', 'events',
 	'play_by_play', 'playByPlay', 'period_scores', 'periodScores',
@@ -306,10 +316,21 @@ export async function extractStage(scraper, league, year, options = {}) {
 							await fs.rm(filePath, { force: true });
 						}
 					} else {
-						// For boxscore runs, verify that the game is NOT unplayed
+						// For boxscore runs, verify that the game is NOT unplayed.
+						//
+						// `isGameUnplayed` only separates never-started fixtures from anything with a
+						// result, so a capture written while the game was in progress counts as played
+						// and would be reused forever. A refresh that runs during a game therefore pins
+						// that game's mid-game score and leaves it looking unfinished long after it
+						// ended. Captures from the recent window are re-fetched instead: they are the
+						// only ones that can still be settled, and they are a handful per league.
+						const capturedRecently = Date.now() - stats.mtimeMs < RECENT_BOXSCORE_REFETCH_MS;
 						if (!BaseNormalizer.isGameUnplayed(parsed, league)) {
-							console.log(`⏭️ Game ID: ${gameId} already exists in raw cache. Skipping...`);
-							continue;
+							if (!capturedRecently) {
+								console.log(`⏭️ Game ID: ${gameId} already exists in raw cache. Skipping...`);
+								continue;
+							}
+							console.log(`♻️ Game ID: ${gameId} was captured recently; refetching so a live snapshot cannot stand in for the result.`);
 						}
 					}
 				}
