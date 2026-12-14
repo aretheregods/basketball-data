@@ -26,7 +26,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-import { INTRADAY_LEAGUES, readPublishedSlates, selectDueLeagues } from './intraday_leagues.mjs';
+import { INTRADAY_LEAGUES, readFreshness, readPublishedSlates, selectDueLeagues, settledReason } from './intraday_leagues.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const lockPath = path.join(root, 'logs', 'refresh-local.lock');
@@ -114,9 +114,16 @@ async function plan() {
 	}
 	const leagues = [];
 	for (const code of INTRADAY_LEAGUES) {
-		leagues.push({ code, games: await readPublishedSlates({ base, code, now }) });
+		leagues.push({
+			code,
+			games: await readPublishedSlates({ base, code, now }),
+			freshness: await readFreshness({ base, code }),
+		});
 	}
-	const due = selectDueLeagues(leagues, { now });
+	// Same rule as the gate: a catalog that already holds every result is not work, however
+	// a stale slate row looks.
+	const due = selectDueLeagues(leagues, { now })
+		.filter((entry) => !settledReason(leagues.find((league) => league.code === entry.code)?.freshness, now));
 	if (due.length === 0) return { codes: [], since: undefined, detail: 'no league has an unfinished game' };
 	// No window is chosen here: each league starts at its own newest settled date, which the
 	// published catalog names. Daily and weekly modes still take a lookback window.

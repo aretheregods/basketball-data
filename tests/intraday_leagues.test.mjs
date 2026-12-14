@@ -6,6 +6,7 @@ import {
 	gameNeedsRefresh,
 	readPublishedSlates,
 	selectDueLeagues,
+	settledReason,
 } from '../scripts/intraday_leagues.mjs';
 
 const NOW = new Date('2026-12-11T18:00:00Z');
@@ -119,5 +120,27 @@ describe('intraday league gate', () => {
 		} finally {
 			globalThis.fetch = originalFetch;
 		}
+	});
+});
+
+describe('settled catalog skip', () => {
+	it('skips a league whose every game is settled and dated before today', () => {
+		const freshness = { newestGameDate: '2026-12-10', newestFinalDate: '2026-12-10', games: 175, finals: 175 };
+		assert.match(settledReason(freshness, NOW), /every one of its 175 game/);
+	});
+
+	it('keeps a league with a game today or later', () => {
+		const today = { newestGameDate: '2026-12-11', newestFinalDate: '2026-12-10', games: 175, finals: 174 };
+		assert.equal(settledReason(today, NOW), undefined);
+	});
+
+	it('keeps a league with a game still without a result', () => {
+		const pending = { newestGameDate: '2026-12-10', newestFinalDate: '2026-12-09', games: 175, finals: 174 };
+		assert.equal(settledReason(pending, NOW), undefined);
+	});
+
+	it('keeps a league whose freshness could not be read', () => {
+		assert.equal(settledReason(null, NOW), undefined);
+		assert.equal(settledReason({ newestGameDate: null, newestFinalDate: null, games: 0, finals: 0 }, NOW), undefined);
 	});
 });

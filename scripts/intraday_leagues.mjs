@@ -138,6 +138,55 @@ export async function readPublishedSlates({ base, code, now }) {
 }
 
 /**
+ * @description Reads one league's freshness: where its published catalog stops.
+ *
+ * One aggregate row, so it is cheaper than a slate read. A failed read returns null and
+ * never skips a league: an unreadable answer must cost a refresh, not hide one.
+ * @param {{base: string, code: string}} options
+ * @returns {Promise<{newestGameDate: string|null, newestFinalDate: string|null, games: number, finals: number}|null>} Freshness.
+ */
+export async function readFreshness({ base, code }) {
+	try {
+		const response = await fetch(`${base}/v1/leagues/${encodeURIComponent(code)}/freshness`, {
+			headers: { Accept: 'application/json', 'User-Agent': USER_AGENT },
+			signal: AbortSignal.timeout(20_000),
+		});
+		if (!response.ok) return null;
+		const body = await response.json();
+		const data = body?.data;
+		if (!data || typeof data !== 'object') return null;
+		return {
+			newestGameDate: typeof data.newestGameDate === 'string' ? data.newestGameDate : null,
+			newestFinalDate: typeof data.newestFinalDate === 'string' ? data.newestFinalDate : null,
+			games: Number(data.games ?? 0),
+			finals: Number(data.finals ?? 0),
+		};
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * @description Says why a league needs no publish, when its whole catalog is settled.
+ *
+ * A slate entry can stay `live`, or past its tip-off with no result, while the catalog has
+ * already recorded every game as settled. Publishing again cannot change that, so the gate
+ * skips it. A league with a game on today's date or later never takes this path: a fixture
+ * still to be played is work for a later run.
+ * @param {{newestGameDate: string|null, games: number, finals: number}|null} freshness - Freshness read.
+ * @param {Date} now - Current time.
+ * @returns {string|undefined} A human-readable reason, or undefined when the league may be due.
+ */
+export function settledReason(freshness, now = new Date()) {
+	if (!freshness || freshness.games <= 0) return undefined;
+	if (freshness.finals < freshness.games) return undefined;
+	if (!freshness.newestGameDate || !freshness.newestFinalDate) return undefined;
+	const today = now.toISOString().slice(0, 10);
+	if (freshness.newestGameDate >= today) return undefined;
+	return `every one of its ${freshness.games} game(s) is settled and none is dated ${today} or later`;
+}
+
+/**
  * @description Runs the gate and prints the result.
  * @returns {Promise<Array<{code: string, games: number, reasons: string[]}>>}
  */
@@ -154,16 +203,31 @@ export async function main() {
 
 	const leagues = [];
 	for (const code of only) {
-		leagues.push({ code, games: await readPublishedSlates({ base, code, now }) });
+		leagues.push({
+			code,
+			games: await readPublishedSlates({ base, code, now }),
+			freshness: await readFreshness({ base, code }),
+		});
 	}
-	const due = selectDueLeagues(leagues, { now, leadMinutes });
+	// The slate decides which games look unfinished; the freshness read decides whether the
+	// catalog already holds every result, which a stale `live` row on a slate cannot change.
+	const selected = selectDueLeagues(leagues, { now, leadMinutes });
+	const skipped = new Map();
+	const due = selected.filter((entry) => {
+		const reason = settledReason(leagues.find((league) => league.code === entry.code)?.freshness, now);
+		if (reason) skipped.set(entry.code, reason);
+		return !reason;
+	});
 
 	console.log(`Intraday gate at ${now.toISOString()} (lead ${leadMinutes} min, ${base})`);
 	for (const league of leagues) {
-		const selected = due.find((entry) => entry.code === league.code);
-		console.log(selected
-			? `  DUE   ${league.code.padEnd(9)} ${selected.reasons.length}/${league.games} game(s): ${selected.reasons.join('; ')}`
-			: `  fresh ${league.code.padEnd(9)} ${league.games} game(s), nothing to refresh`);
+		const entry = due.find((candidate) => candidate.code === league.code);
+		const settled = skipped.get(league.code);
+		console.log(entry
+			? `  DUE   ${league.code.padEnd(9)} ${entry.reasons.length}/${league.games} game(s): ${entry.reasons.join('; ')}`
+			: settled
+				? `  fresh ${league.code.padEnd(9)} ${league.games} game(s), catalog settled: ${settled}`
+				: `  fresh ${league.code.padEnd(9)} ${league.games} game(s), nothing to refresh`);
 	}
 
 	const codes = due.map((entry) => entry.code);
