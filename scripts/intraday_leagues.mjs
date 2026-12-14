@@ -223,11 +223,12 @@ export async function main() {
 	for (const league of leagues) {
 		const entry = due.find((candidate) => candidate.code === league.code);
 		const settled = skipped.get(league.code);
+		const read = Array.isArray(league.games) ? league.games.length : league.games;
 		console.log(entry
-			? `  DUE   ${league.code.padEnd(9)} ${entry.reasons.length}/${league.games} game(s): ${entry.reasons.join('; ')}`
+			? `  DUE   ${league.code.padEnd(9)} ${entry.reasons.length}/${read} game(s): ${entry.reasons.join('; ')}`
 			: settled
-				? `  fresh ${league.code.padEnd(9)} ${league.games} game(s), catalog settled: ${settled}`
-				: `  fresh ${league.code.padEnd(9)} ${league.games} game(s), nothing to refresh`);
+				? `  fresh ${league.code.padEnd(9)} ${read} game(s), catalog settled: ${settled}`
+				: `  fresh ${league.code.padEnd(9)} ${read} game(s), nothing to refresh`);
 	}
 
 	const codes = due.map((entry) => entry.code);
