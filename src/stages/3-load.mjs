@@ -35,6 +35,38 @@ export function pruneMissingCatalogGames(db, scope) {
 }
 
 /**
+ * @description Clears the stat rows a load is about to rewrite.
+ *
+ * A refresh with a window fetches a handful of games, so deleting the whole season would
+ * throw away every other game's published state and its `synced` flag along with it. With
+ * a window the delete is limited to the games in hand; without one it keeps the previous
+ * season-wide reset, which is what a full backfill needs.
+ * @param {import('node:sqlite').DatabaseSync} db - Target league SQLite database.
+ * @param {{league: string, season: string, gameIds?: string[]}} scope - Season and, when
+ *   the run is windowed, the games that were loaded. An empty list means the window caught
+ *   nothing, so nothing is deleted.
+ * @returns {void}
+ */
+export function clearSeasonStats(db, scope) {
+	if (Array.isArray(scope.gameIds)) {
+		// Windowed: an empty list means this run fetched no game, so the season stays put.
+		const ids = [...new Set(scope.gameIds.map(String))].filter(Boolean);
+		if (ids.length === 0) return;
+		for (let start = 0; start < ids.length; start += 500) {
+			const group = ids.slice(start, start + 500);
+			const placeholders = group.map(() => '?').join(', ');
+			db.prepare(`DELETE FROM player_game_stats WHERE league = ? AND season = ? AND game_id IN (${placeholders})`)
+				.run(scope.league, scope.season, ...group);
+			db.prepare(`DELETE FROM team_game_stats WHERE league = ? AND season = ? AND game_id IN (${placeholders})`)
+				.run(scope.league, scope.season, ...group);
+		}
+		return;
+	}
+	db.prepare('DELETE FROM player_game_stats WHERE league = ? AND season = ?').run(scope.league, scope.season);
+	db.prepare('DELETE FROM team_game_stats WHERE league = ? AND season = ?').run(scope.league, scope.season);
+}
+
+/**
  * @description Initializes the SQLite connection for a specific league and ensures schema tables exist.
  * Saves the SQLite file to `data/SQL/<LEAGUE>.sqlite` (e.g., `data/SQL/WNBA.sqlite`).
  * For European leagues, the database file is determined by the league registry
@@ -430,12 +462,13 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 			try {
 				db.exec('BEGIN TRANSACTION');
 
-				// Clear existing records for this league/year
-				console.log(`🗑️ Clearing old database records for ${leagueId.toUpperCase()} - ${year}...`);
-				db.prepare(`DELETE FROM player_game_stats WHERE league = ? AND season = ?`)
-					.run(leagueId, String(year));
-				db.prepare(`DELETE FROM team_game_stats WHERE league = ? AND season = ?`)
-					.run(leagueId, String(year));
+				// Clear the records this load rewrites: the whole season for a backfill, only the
+				// loaded games for a windowed refresh.
+				const windowGameIds = options.since
+					? [...leagueData.players, ...leagueData.teams].map((row) => String(row.game_id))
+					: undefined;
+				console.log(`🗑️ Clearing old database records for ${leagueId.toUpperCase()} - ${year}${windowGameIds ? ' (loaded games only)' : ''}...`);
+				clearSeasonStats(db, { league: leagueId, season: String(year), gameIds: windowGameIds });
 
 				// Normalize the 'league' column to the league ID (stat rows carry competition IDs)
 				for (const player of leagueData.players) player.league = leagueId;
@@ -554,12 +587,13 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 			}
 		}
 
-		// Clear existing records for this league/year to keep stage runs idempotent
-		console.log(`🗑️ Clearing old database records for ${league.toUpperCase()} - ${year}...`);
-		db.prepare(`DELETE FROM player_game_stats WHERE league = ? AND season = ?`)
-			.run(league, String(year));
-		db.prepare(`DELETE FROM team_game_stats WHERE league = ? AND season = ?`)
-			.run(league, String(year));
+		// Clear the records this load rewrites: the whole season for a backfill, only the loaded
+		// games for a windowed refresh, whose other games must keep their rows and sync flags.
+		const windowGameIds = options.since
+			? [...players, ...teams].map((row) => String(row.game_id))
+			: undefined;
+		console.log(`🗑️ Clearing old database records for ${league.toUpperCase()} - ${year}${windowGameIds ? ' (loaded games only)' : ''}...`);
+		clearSeasonStats(db, { league, season: String(year), gameIds: windowGameIds });
 
 		// Batch insert players in chunks of 100 to avoid SQLite limits
 		if (players.length > 0) {

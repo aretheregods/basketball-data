@@ -1,6 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { BaseNormalizer } from '#utils';
+import { filterWindowFiles } from '../../utils/refreshWindow.mjs';
 
 /**
  * @description Canonical B.League team slug mapping, keyed by upper-cased team name.
@@ -85,7 +86,8 @@ export async function transformBLeague(rawDir, year, options = {}) {
 
 	// Side-cache subdirectories (e.g. `payloads/`) never end in `.json`, so the flat
 	// scan below only ever picks up unified game files.
-	const jsonFiles = files.filter(f => f.endsWith('.json'));
+	// A refresh window limits the pass to the games that can still change.
+	const jsonFiles = filterWindowFiles(files, options.windowIds ?? null);
 	console.log(`📂 Found ${jsonFiles.length} raw JSON files to transform.`);
 
 	/** @type {BLeagueTeamMappings} */

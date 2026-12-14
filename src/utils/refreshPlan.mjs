@@ -28,11 +28,12 @@ const PROVIDER_CAPTURED_SEPARATELY = Object.freeze(new Set(['nba', 'wnba']));
  * @param {string} options.league - League code as passed to `--league` (e.g. 'europe', 'cba').
  * @param {string|number} options.season - Season year.
  * @param {string} [options.competitions] - European competition list (e.g. 'euroleague').
+ * @param {string} [options.since] - `YYYY-MM-DD` window start; only games from here can change.
  * @returns {{league: string, season: string, steps: Object[]}} The plan, including skipped steps
  *   with the reason they were skipped, so a caller can see what a league cannot refresh.
  * @throws {Error} When the league or season is missing.
  */
-export function buildRefreshPlan({ league, season, competitions }) {
+export function buildRefreshPlan({ league, season, competitions, since }) {
 	const key = String(league || '').toLowerCase().trim();
 	if (!key) throw new Error('A refresh plan needs a league');
 	if (season === undefined || season === null || String(season).trim() === '') {
@@ -40,6 +41,9 @@ export function buildRefreshPlan({ league, season, competitions }) {
 	}
 	const target = String(season).trim();
 	const competitionArgs = competitions ? [`--competitions=${competitions}`] : [];
+	// A window keeps the run proportional to the games that can still change; both steps read
+	// the same window, so the PBP pass cannot widen it.
+	const windowArgs = since ? [`--since=${since}`] : [];
 	const providerSource = getProviderNativeSource(key);
 	const pbpSupported = isPbpSupported(key);
 
@@ -96,6 +100,7 @@ export function buildRefreshPlan({ league, season, competitions }) {
 				'run.js',
 				`--league=${key}`,
 				...competitionArgs,
+				...windowArgs,
 				`--years=${target}`,
 				'--strict=true',
 				'--step=extract,transform,load',
@@ -114,6 +119,7 @@ export function buildRefreshPlan({ league, season, competitions }) {
 					'run.js',
 					`--league=${key}`,
 					...competitionArgs,
+					...windowArgs,
 					`--years=${target}`,
 					'--strict=true',
 					'--type=pbp',

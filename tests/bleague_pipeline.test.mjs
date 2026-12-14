@@ -676,7 +676,7 @@ test.describe('Japan B.League B1 Scraper & Pipeline Integration', () => {
 	test('2-transform should only dispatch B.League to its league-owned transform file', async () => {
 		const stageSource = await fs.readFile(path.resolve('src/stages/2-transform.mjs'), 'utf8');
 		assert.ok(stageSource.includes('../scrapers/bleague/bleague_transform.mjs'), 'Stage must import the league-owned transform');
-		assert.ok(stageSource.includes('transformBLeague(rawDir, year, { schedule: options.schedule })'), 'Stage must pass the shared schedule snapshot to the league transform');
+		assert.ok(stageSource.includes('transformBLeague(rawDir, year, { schedule: options.schedule, windowIds })'), 'Stage must pass the shared schedule snapshot and the game window to the league transform');
 		assert.ok(!stageSource.includes('bleagueMappings'), 'No league-specific mapping loader may live in the general stage');
 		assert.ok(!stageSource.includes('config/bleague_team_mappings.json'), 'League config must be owned by the league transform');
 	});

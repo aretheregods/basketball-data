@@ -2,6 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { BaseNormalizer, resolveTeamGameMinutes, formatTeamMinutes } from '#utils';
 import { buildCbaTeamLabels } from './cba_team_names.mjs';
+import { filterWindowFiles } from '../../utils/refreshWindow.mjs';
 
 /**
  * @description Regulation team-minute total for a 40-minute CBA game. The provider payload
@@ -92,7 +93,8 @@ export async function transformCBA(rawDir, year, options = {}) {
 
 	// Side-cache subdirectories (e.g. `payloads/`) never end in `.json`, so the flat
 	// scan below only ever picks up unified game files.
-	const jsonFiles = files.filter(f => f.endsWith('.json'));
+	// A refresh window limits the pass to the games that can still change.
+	const jsonFiles = filterWindowFiles(files, options.windowIds ?? null);
 	console.log(`📂 Found ${jsonFiles.length} raw JSON files to transform.`);
 
 	/** @type {CbaTeamMappings} */

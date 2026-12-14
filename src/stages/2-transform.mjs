@@ -18,6 +18,7 @@ import { EUROPE_LEAGUE_REGISTRY, resolveLeagueForCompetition } from '../db/europ
 import { createBnxtAliasResolver, resolveBnxtPbpIdentities } from '../scrapers/europe/pbp/BnxtPbpIdentityResolver.mjs';
 import { readCbaSupplement } from '../scrapers/cba/providers/CbaSupplementProvider.mjs';
 import { buildCbaPlayerCrosswalk } from '../scrapers/cba/providers/CbaPlayerCrosswalk.mjs';
+import { filterWindowFiles, resolveWindowIds } from '../utils/refreshWindow.mjs';
 
 /**
  * @description Map helper to convert a Stats API result set (headers + rowSet) to objects.
@@ -249,6 +250,10 @@ export async function transformStage(league, year, options = {}) {
 	console.log(`⚙️ Starting Stage 2 [TRANSFORM] for ${league.toUpperCase()} - ${year}${isPbp ? ' (PBP)' : ''}`);
 
 	let rawDir = dataPath('raw', league, String(year));
+	// A `--since` run reads only the games the extract pass fetched. The manifest beside the
+	// raw captures keeps a separate `--step=transform` run inside the same window.
+	const windowIds = await resolveWindowIds({ since: options.since, windowIds: options.windowIds, rawDirectory: rawDir });
+	if (windowIds) console.log(`🪟 Window: reading ${windowIds.size} fetched game(s) only.`);
 
 	if (isPbp) {
 		const jsonFilesMap = [];
@@ -278,7 +283,7 @@ export async function transformStage(league, year, options = {}) {
 				const sfDir = path.resolve('data/raw', league.includes('_test') ? league : 'europe', 'pbp', sf, String(year));
 				try {
 					const sfFiles = await fs.readdir(sfDir);
-					for (const f of sfFiles.filter(file => file.endsWith('.json'))) {
+					for (const f of filterWindowFiles(sfFiles, windowIds)) {
 						const expectedPrefix = expectedPbpPrefix[sf];
 						if (expectedPrefix && getEuropeGamePrefix(f) !== expectedPrefix) {
 							misplacedFiles++;
@@ -297,7 +302,7 @@ export async function transformStage(league, year, options = {}) {
 			const dir = path.resolve('data/raw', league, 'pbp', String(year));
 			try {
 				const files = await fs.readdir(dir);
-				for (const f of files.filter(file => file.endsWith('.json'))) {
+				for (const f of filterWindowFiles(files, windowIds)) {
 					jsonFilesMap.push({ dir, fileName: f });
 				}
 			} catch (e) {
@@ -814,6 +819,7 @@ export async function transformStage(league, year, options = {}) {
 			...(europeCompetitionFilter ? { competitions: europeCompetitionFilter } : {}),
 			...(europeSchedules.length ? { schedules: europeSchedules } : {}),
 			verifiedFinalGameIds,
+			windowIds,
 		});
 
 		// Apply supplemental overrides if present
@@ -865,7 +871,7 @@ export async function transformStage(league, year, options = {}) {
 			// Older CBA archives may have no official schedule snapshot. The transformer
 			// will quarantine rows without enough metadata rather than invent identity.
 		}
-		const result = await transformCBA(rawDir, year, { schedule });
+		const result = await transformCBA(rawDir, year, { schedule, windowIds });
 
 		// Apply generic system game score overrides if present
 		try {
@@ -897,7 +903,7 @@ export async function transformStage(league, year, options = {}) {
 	}
 
 	if (league.toLowerCase() === 'bleague' || league.toLowerCase().startsWith('bleague')) {
-		const result = await transformBLeague(rawDir, year, { schedule: options.schedule });
+		const result = await transformBLeague(rawDir, year, { schedule: options.schedule, windowIds });
 		result.games = result.games || [];
 
 		// Apply generic system game score overrides if present
@@ -938,7 +944,7 @@ export async function transformStage(league, year, options = {}) {
 		return { players: [], teams: [] };
 	}
 
-	const jsonFiles = files.filter(f => f.endsWith('.json'));
+	const jsonFiles = filterWindowFiles(files, windowIds);
 	console.log(`📂 Found ${jsonFiles.length} raw JSON files to transform.`);
 
 	const allPlayers = [];

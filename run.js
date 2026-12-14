@@ -22,6 +22,7 @@ import { transformStage } from './src/stages/2-transform.mjs';
 import { loadStage } from './src/stages/3-load.mjs';
 import { syncStage } from './src/stages/4-sync.mjs';
 import { assertPbpSupported } from './src/utils/pbp_support.mjs';
+import { normaliseSince } from './src/utils/refreshWindow.mjs';
 
 // Audit Engine and Web Server imports
 import { AuditEngine } from './src/audit/AuditEngine.mjs';
@@ -211,6 +212,14 @@ async function main() {
 	// default (europe -> 'euroleague', asia -> 'bcl_asia', southamerica -> 'bcla'). Passing a
 	// global default here would poison every non-European league with a European competition.
 	const competitions = flags.competitions || flags.competition || undefined;
+	// `--since=YYYY-MM-DD` narrows the run to the games that can still change. A refresh that
+	// walks the whole season downloads and rebuilds thousands of settled games; the window
+	// keeps a run proportional to the new ones. An invalid date stops the run instead of
+	// silently refreshing the season.
+	const since = normaliseSince(flags.since);
+	if (flags.since !== undefined && !since) {
+		throw new Error(`--since must be a calendar date like 2026-12-13 (got "${flags.since}").`);
+	}
 
 	// Fast-fail unsupported play-by-play leagues before any scraper is constructed: a PBP run
 	// against an unsupported league would fetch every game of the season and write nothing.
@@ -248,7 +257,8 @@ async function main() {
 	}
 
 	console.log(`🚀 LikelyHigh Pipeline Initialized.`);
-	console.log(`Steps: ${activeSteps.join(' -> ')} | Leagues: ${targetLeagues.join(', ')} | Years: ${targetYears.join(', ')}\n`);
+	console.log(`Steps: ${activeSteps.join(' -> ')} | Leagues: ${targetLeagues.join(', ')} | Years: ${targetYears.join(', ')}`);
+	console.log(`Games on or after: ${since ?? 'every game in the season (no --since)'}\n`);
 
 	for (const league of targetLeagues) {
 		const lowerLeague = league.toLowerCase();
@@ -285,7 +295,7 @@ async function main() {
 			// ------------------------------------------------------------
 			if (activeSteps.includes('extract')) {
 				try {
-					await extractStage(scraper, lowerLeague, year, { boxscoreType, competitions, refresh: flags.refresh === 'true' });
+					await extractStage(scraper, lowerLeague, year, { boxscoreType, competitions, refresh: flags.refresh === 'true', since });
 				} catch (err) {
 					console.error(`❌ Stage 1 [EXTRACT] failed for ${lowerLeague.toUpperCase()} - ${year}:`, err.message);
 					if (activeSteps.length === 1 || strict) throw err;
@@ -301,6 +311,7 @@ async function main() {
 					cleanedGamesArray = await transformStage(lowerLeague, year, {
 						boxscoreType,
 						competitions,
+						since,
 						...(['wnba', 'nbl', 'bleague'].includes(lowerLeague) && scraper.schedule ? { schedule: scraper.schedule } : {}),
 					});
 				} catch (err) {
@@ -314,7 +325,7 @@ async function main() {
 			// ------------------------------------------------------------
 			if (activeSteps.includes('load')) {
 				try {
-					await loadStage(lowerLeague, year, cleanedGamesArray, { boxscoreType, competitions });
+					await loadStage(lowerLeague, year, cleanedGamesArray, { boxscoreType, competitions, since });
 				} catch (err) {
 					console.error(`❌ Stage 3 [LOAD] failed for ${lowerLeague.toUpperCase()} - ${year}:`, err.message);
 					if (activeSteps.length === 1 || strict) throw err;

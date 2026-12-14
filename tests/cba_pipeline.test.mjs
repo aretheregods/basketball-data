@@ -866,7 +866,7 @@ test.describe('China CBA Scraper & Pipeline Integration', () => {
 	test('2-transform should only dispatch CBA to its league-owned transform file', async () => {
 		const stageSource = await fs.readFile(path.resolve('src/stages/2-transform.mjs'), 'utf8');
 		assert.ok(stageSource.includes('../scrapers/cba/cba_transform.mjs'), 'Stage must import the league-owned transform');
-		assert.ok(stageSource.includes('transformCBA(rawDir, year, { schedule })'), 'Stage must dispatch with the official schedule snapshot');
+		assert.ok(stageSource.includes('transformCBA(rawDir, year, { schedule, windowIds })'), 'Stage must dispatch with the official schedule snapshot and the game window');
 		assert.ok(!stageSource.includes('cbaMappings'), 'No league-specific mapping loader may live in the general stage');
 		assert.ok(!stageSource.includes('config/cba_team_mappings.json'), 'League config must be owned by the league transform');
 	});

@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 
 import { findCoverageDrops, readCoverage } from '../src/utils/refreshCoverage.mjs';
+import { normaliseSince } from '../src/utils/refreshWindow.mjs';
 
 /**
  * @description Refreshes every product league in the safe box -> provider -> PBP order, one
@@ -42,6 +43,12 @@ if (!['none', 'local', 'remote'].includes(syncTarget)) {
 	throw new Error(`--sync must be none, local or remote (got ${syncTarget})`);
 }
 const seasonOverride = arg('season');
+// A window keeps the refresh proportional to the games that can still change. Without it the
+// run walks the whole season, which is what the intraday cadence was doing.
+const since = normaliseSince(arg('since'));
+if (arg('since') !== undefined && !since) {
+	throw new Error(`--since must be a calendar date like 2026-12-13 (got "${arg('since')}").`);
+}
 const only = (arg('only') ?? '')
 	.split(',')
 	.map((code) => code.trim().toUpperCase())
@@ -105,7 +112,7 @@ for (const target of targets) {
 	if (['europe', 'asia'].includes(target.runner)) {
 		common.push(`--competitions=${target.competitions.join(',')}`);
 	}
-	const refresh = ['node', 'scripts/refresh_league.mjs', ...common, ...(skipPbp ? ['--skip-pbp'] : [])];
+			const refresh = ['node', 'scripts/refresh_league.mjs', ...common, ...(skipPbp ? ['--skip-pbp'] : []), ...(since ? [`--since=${since}`] : [])];
 	const catalog = path.join(root, 'data', 'SQL', `${target.code}.sqlite`);
 	console.log(`\n=== ${target.code} (${target.runner} ${target.season}; ${target.competitions.join(', ')}) ===`);
 	const coverageBefore = readCoverage(catalog);

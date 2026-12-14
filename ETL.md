@@ -84,6 +84,7 @@ node run.js [options]
 | `--dryRun` / `--dry-run` | `--dryRun=true` or `--dry-run=true` | `true` | Artifact-only mode. Stage 4 always writes retained SQL plus a SHA-256 manifest; without `--local=true` or `--remote=true`, it performs no D1 operation. |
 | `--boxscore-type` / `--type` | `--boxscore-type=advanced` or `--type=pbp` | `traditional` | Scraper configuration type (`traditional`, `advanced`, `pbp`). |
 | `--game` / `--games` | `--game=0022400123` | None | Filter pipeline execution to matching game ID or slug substring. |
+| `--since` | `--since=2026-12-13` | None (every game in the season) | Game window. Only games dated on or after this date are downloaded, transformed and rewritten; a game whose schedule date cannot be read stays eligible, so a league without a readable schedule still runs the whole season. The extract pass writes the fetched ids to `data/raw/<league>/<season>/_window.json`, and a later `--step=transform` reads the same window. Use it for a refresh; leave it off for a backfill. |
 
 ---
 

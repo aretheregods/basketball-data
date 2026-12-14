@@ -22,6 +22,15 @@ describe('league refresh plan', () => {
 		assert.deepEqual(step(plan, 'pbp').commands[0].slice(-2), ['--type=pbp', '--step=extract,transform,load']);
 	});
 
+	it('gives both steps the same game window', () => {
+		const plan = buildRefreshPlan({ league: 'nba', season: 2026, since: '2026-12-13' });
+		assert.equal(step(plan, 'box').commands[0].includes('--since=2026-12-13'), true);
+		assert.equal(step(plan, 'pbp').commands[0].includes('--since=2026-12-13'), true);
+		// Without a window the command is unchanged, so a backfill still walks the season.
+		const full = buildRefreshPlan({ league: 'nba', season: 2026 });
+		assert.equal(full.steps.some((entry) => entry.commands.flat().some((value) => value.startsWith('--since='))), false);
+	});
+
 	it('keeps the canonical order even when the provider step is skipped', () => {
 		const plan = buildRefreshPlan({ league: 'nbl', season: 2026 });
 		assert.equal(step(plan, 'provider').skipped, true);

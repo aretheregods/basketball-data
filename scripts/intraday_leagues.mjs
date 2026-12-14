@@ -84,7 +84,8 @@ export function gameNeedsRefresh(game, { now, today, leadMinutes = LEAD_MINUTES 
  * @description Selects the leagues whose slates still have a game to refresh.
  * @param {Array<{code: string, games: Array<Record<string, any>>}>} leagues
  * @param {{now?: Date, leadMinutes?: number}} [options]
- * @returns {Array<{code: string, games: number, reasons: string[]}>} The due leagues.
+ * @returns {Array<{code: string, games: number, reasons: string[], dates: string[]}>} The due
+ *   leagues, with the dates of the games that ask for the refresh.
  */
 export function selectDueLeagues(leagues, { now = new Date(), leadMinutes = LEAD_MINUTES } = {}) {
 	const today = now.toISOString().slice(0, 10);
@@ -92,15 +93,41 @@ export function selectDueLeagues(leagues, { now = new Date(), leadMinutes = LEAD
 	for (const league of leagues) {
 		const games = Array.isArray(league.games) ? league.games : [];
 		const reasons = [];
+		/** @type {string[]} */
+		const dates = [];
 		for (const game of games) {
 			if (!gameNeedsRefresh(game, { now, today, leadMinutes })) continue;
 			const state = String(game?.gameState ?? 'unknown');
 			const start = game?.scheduledStart ?? 'no start time';
 			reasons.push(`${game?.gameId ?? 'game'} ${state} ${start}`);
+			const date = String(game?.date ?? '').slice(0, 10);
+			if (/^\d{4}-\d{2}-\d{2}$/.test(date)) dates.push(date);
 		}
-		if (reasons.length) due.push({ code: league.code, games: games.length, reasons });
+		if (reasons.length) due.push({ code: league.code, games: games.length, reasons, dates });
 	}
 	return due;
+}
+
+/**
+ * @description Picks the inclusive window start for a refresh.
+ *
+ * A refresh that walks the whole season re-downloads and republishes thousands of settled
+ * games. The due games name the dates that can still change, so the window starts one day
+ * before the oldest of them: the extra day covers a tip-off that a venue time zone puts on
+ * the previous UTC date. It never starts after today, because a future fixture must not
+ * push today's unresolved games out of the window.
+ * @param {string[]} dates - Dates of the games that need a refresh (`YYYY-MM-DD`).
+ * @param {Date} now - Current time.
+ * @returns {string|undefined} `YYYY-MM-DD`, or undefined when no date is known.
+ */
+export function windowSince(dates, now = new Date()) {
+	const valid = (Array.isArray(dates) ? dates : []).filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date)).sort();
+	if (valid.length === 0) return undefined;
+	const today = now.toISOString().slice(0, 10);
+	const start = new Date(`${valid[0]}T00:00:00Z`);
+	start.setUTCDate(start.getUTCDate() - 1);
+	const since = start.toISOString().slice(0, 10);
+	return since > today ? today : since;
 }
 
 /**
@@ -162,9 +189,11 @@ export async function main() {
 	}
 
 	const codes = due.map((entry) => entry.code);
+	const since = windowSince(due.flatMap((entry) => entry.dates), now);
 	const summary = [
 		`### Intraday refresh: ${codes.length ? codes.join(', ') : 'none due'}`,
 		'',
+		...(since ? [`- Game window: dates on or after **${since}**.`] : []),
 		...(codes.length
 			? due.map((entry) => `- **${entry.code}**: ${entry.reasons.length} unresolved/upcoming game(s)`)
 			: ['- Every selected league has only final games on its newest slates.']),
@@ -174,6 +203,9 @@ export async function main() {
 	if (process.argv.includes('--github-env')) {
 		if (!process.env.GITHUB_ENV) throw new Error('--github-env needs GITHUB_ENV to be set');
 		fs.appendFileSync(process.env.GITHUB_ENV, `INTRADAY_ONLY=${codes.join(',')}\n`);
+		// Only the games from here on can still change, so the refresh reads that window
+		// instead of the whole season.
+		fs.appendFileSync(process.env.GITHUB_ENV, `INTRADAY_SINCE=${since ?? ''}\n`);
 	}
 	return due;
 }

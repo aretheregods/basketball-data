@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 
 import { assertPlanOrder, buildRefreshPlan } from '../src/utils/refreshPlan.mjs';
+import { normaliseSince } from '../src/utils/refreshWindow.mjs';
 
 /**
  * @description Refreshes one league-season in the only safe order: box, then provider, then PBP.
@@ -29,13 +30,19 @@ const season = arg('season') ?? arg('years');
 const competitions = arg('competitions') ?? arg('competition');
 const dryRun = args.includes('--dry-run');
 const skipPbp = args.includes('--skip-pbp');
+// A window narrows the run to the games that can still change; see refreshWindow.mjs.
+const since = normaliseSince(arg('since'));
+if (arg('since') !== undefined && !since) {
+	console.error(`--since must be a calendar date like 2026-12-13 (got "${arg('since')}").`);
+	process.exit(2);
+}
 
 if (!league || !season) {
 	console.error('Usage: node scripts/refresh_league.mjs --league=<code> --season=<year> [--competitions=<list>] [--skip-pbp] [--dry-run]');
 	process.exit(2);
 }
 
-const plan = buildRefreshPlan({ league, season, competitions });
+const plan = buildRefreshPlan({ league, season, competitions, since });
 if (skipPbp) {
 	const pbp = plan.steps.find((step) => step.id === 'pbp');
 	if (pbp) {

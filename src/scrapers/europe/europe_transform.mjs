@@ -1,6 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { BaseNormalizer, EuropeanEntityResolver, resolveTeamGameMinutes, formatTeamMinutes } from '#utils';
+import { filterWindowFiles } from '../../utils/refreshWindow.mjs';
 
 /**
  * @description Regulation team-minute total for the 40-minute FIBA competitions this
@@ -70,7 +71,8 @@ export async function transformEurope(rawDir, year, options = {}) {
 		return { players: [], teams: [] };
 	}
 
-	const jsonFiles = files.filter(f => f.endsWith('.json'));
+	// A refresh window limits the pass to the games that can still change.
+	const jsonFiles = filterWindowFiles(files, options.windowIds ?? null);
 	const resolver = new EuropeanEntityResolver();
 
 	const allPlayers = [];

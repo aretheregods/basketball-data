@@ -3,6 +3,7 @@ import path from 'path';
 import { validateSchema, BaseNormalizer, assertPbpSupported, dataPath } from '#utils';
 import { getEuropeGamePrefix } from '../scrapers/europe/europe.mjs';
 import { isFinalNbaPbpPayload } from '../scrapers/nba/harvesters/NbaPbpHarvester.mjs';
+import { scheduleEntries, selectStaleIds, writeWindowManifest } from '../utils/refreshWindow.mjs';
 
 /**
  * How long a cached box score stays untrusted.
@@ -209,7 +210,7 @@ export async function extractStage(scraper, league, year, options = {}) {
 	};
 
 	// 2. Extract unique game IDs from slugs
-	const gameIds = [...new Set(scraper.gameSlugs.map(extractGameIdFromSlug))].filter(Boolean);
+	let gameIds = [...new Set(scraper.gameSlugs.map(extractGameIdFromSlug))].filter(Boolean);
 
 	// Sort game IDs numerically (with fallback to alphabetical localeCompare for alphanumeric IDs)
 	// to ensure extraction runs in actual chronological/numerical order (e.g., October games first).
@@ -222,7 +223,31 @@ export async function extractStage(scraper, league, year, options = {}) {
 		return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 	});
 
+	// A window keeps a refresh proportional to the games that can still change. The schedule
+	// this run just harvested dates each game, so a settled game before the window is skipped
+	// before its page is opened. A game with no readable date stays eligible: an unreadable
+	// schedule must never silently drop a game, it may only cost a download.
+	/** @type {{since: string, ids: string[]}|null} */
+	let windowToWrite = null;
+	if (options.since) {
+		const { stale, dated, undated } = selectStaleIds(scheduleEntries(scheduleSnapshots), options.since);
+		if (dated === 0) {
+			console.warn(`⚠️ --since=${options.since} was requested, but this league's schedule carries no readable dates; every game stays eligible.`);
+		} else {
+			const before = gameIds.length;
+			gameIds = gameIds.filter((id) => !stale.has(id));
+			console.log(`🪟 Window ${options.since}: skipping ${before - gameIds.length} of ${before} settled games (${dated} dated schedule rows${undated > 0 ? `, ${undated} undated kept` : ''}).`);
+			windowToWrite = { since: options.since, ids: gameIds };
+		}
+	}
+
 	console.log(`🔍 Found ${gameIds.length} unique game IDs to scrape.`);
+
+	if (windowToWrite && !isPbp) {
+		// The transform pass reads this instead of walking the season, so a `--step=transform`
+		// run stays inside the same window the extract pass used.
+		await writeWindowManifest(outputDir, windowToWrite);
+	}
 
 	// Helper to resolve European PBP subfolder cleanly
 	const resolveEuropePbpSubfolder = (id) => {
