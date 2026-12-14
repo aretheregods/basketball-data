@@ -26,7 +26,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-import { INTRADAY_LEAGUES, readPublishedSlates, selectDueLeagues, windowSince } from './intraday_leagues.mjs';
+import { INTRADAY_LEAGUES, readPublishedSlates, selectDueLeagues } from './intraday_leagues.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const lockPath = path.join(root, 'logs', 'refresh-local.lock');
@@ -118,11 +118,11 @@ async function plan() {
 	}
 	const due = selectDueLeagues(leagues, { now });
 	if (due.length === 0) return { codes: [], since: undefined, detail: 'no league has an unfinished game' };
-	const since = windowSince(due.flatMap((entry) => entry.dates), now);
+	// No window is chosen here: each league starts at its own newest settled date, which the
+	// published catalog names. Daily and weekly modes still take a lookback window.
 	return {
 		codes: due.map((entry) => entry.code),
-		since,
-		detail: `${due.length} due league(s), window from ${since ?? 'the whole season'}`,
+		detail: `${due.length} due league(s), window from each league's newest settled date`,
 	};
 }
 

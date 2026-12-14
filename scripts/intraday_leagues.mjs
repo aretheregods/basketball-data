@@ -109,28 +109,6 @@ export function selectDueLeagues(leagues, { now = new Date(), leadMinutes = LEAD
 }
 
 /**
- * @description Picks the inclusive window start for a refresh.
- *
- * A refresh that walks the whole season re-downloads and republishes thousands of settled
- * games. The due games name the dates that can still change, so the window starts one day
- * before the oldest of them: the extra day covers a tip-off that a venue time zone puts on
- * the previous UTC date. It never starts after today, because a future fixture must not
- * push today's unresolved games out of the window.
- * @param {string[]} dates - Dates of the games that need a refresh (`YYYY-MM-DD`).
- * @param {Date} now - Current time.
- * @returns {string|undefined} `YYYY-MM-DD`, or undefined when no date is known.
- */
-export function windowSince(dates, now = new Date()) {
-	const valid = (Array.isArray(dates) ? dates : []).filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date)).sort();
-	if (valid.length === 0) return undefined;
-	const today = now.toISOString().slice(0, 10);
-	const start = new Date(`${valid[0]}T00:00:00Z`);
-	start.setUTCDate(start.getUTCDate() - 1);
-	const since = start.toISOString().slice(0, 10);
-	return since > today ? today : since;
-}
-
-/**
  * @description Reads one league's newest dates and their slates from the published API.
  * @param {{base: string, code: string, now: Date}} options
  * @returns {Promise<Array<Record<string, any>>>} The games on the newest slates.
@@ -189,11 +167,11 @@ export async function main() {
 	}
 
 	const codes = due.map((entry) => entry.code);
-	const since = windowSince(due.flatMap((entry) => entry.dates), now);
 	const summary = [
 		`### Intraday refresh: ${codes.length ? codes.join(', ') : 'none due'}`,
 		'',
-		...(since ? [`- Game window: dates on or after **${since}**.`] : []),
+		// The window is not chosen here: each league starts at its own newest settled date,
+		// read from the published catalog, so the gate only has to name the leagues.
 		...(codes.length
 			? due.map((entry) => `- **${entry.code}**: ${entry.reasons.length} unresolved/upcoming game(s)`)
 			: ['- Every selected league has only final games on its newest slates.']),
@@ -203,9 +181,6 @@ export async function main() {
 	if (process.argv.includes('--github-env')) {
 		if (!process.env.GITHUB_ENV) throw new Error('--github-env needs GITHUB_ENV to be set');
 		fs.appendFileSync(process.env.GITHUB_ENV, `INTRADAY_ONLY=${codes.join(',')}\n`);
-		// Only the games from here on can still change, so the refresh reads that window
-		// instead of the whole season.
-		fs.appendFileSync(process.env.GITHUB_ENV, `INTRADAY_SINCE=${since ?? ''}\n`);
 	}
 	return due;
 }

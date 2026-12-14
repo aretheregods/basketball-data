@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { readPublishedContext, settledGameIds } from '../src/utils/publishedContext.mjs';
+import { newestSettledDate, readPublishedContext, settledGameIds } from '../src/utils/publishedContext.mjs';
 
 /**
  * @description Writes a temporary published-context file.
@@ -73,6 +73,38 @@ describe('published context', () => {
 			assert.equal(ids.size, 0);
 			assert.deepEqual(leagues, []);
 			assert.deepEqual(failed, ['NBA']);
+		} finally {
+			await fs.rm(directory, { recursive: true, force: true });
+		}
+	});
+
+	it('names the newest settled date, which is where the refresh window starts', async () => {
+		const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'published-'));
+		try {
+			const file = await writeContext(directory, {
+				NBA: {
+					season: '2026',
+					games: [
+						{ gameId: 'a', date: '2026-12-11', gameState: 'final' },
+						{ gameId: 'b', date: '2026-12-13', gameState: 'forfeit' },
+						{ gameId: 'c', date: '2026-12-20', gameState: 'scheduled' },
+						{ gameId: 'd', date: '', gameState: 'final' },
+					],
+				},
+			});
+			assert.equal(newestSettledDate(readPublishedContext(file), 'nba'), '2026-12-13');
+		} finally {
+			await fs.rm(directory, { recursive: true, force: true });
+		}
+	});
+
+	it('has no window when the leagues could not be read', async () => {
+		const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'published-'));
+		try {
+			const file = await writeContext(directory, {
+				NBA: { season: '2026', error: 'NBA schedule answered 503' },
+			});
+			assert.equal(newestSettledDate(readPublishedContext(file), 'nba'), undefined);
 		} finally {
 			await fs.rm(directory, { recursive: true, force: true });
 		}

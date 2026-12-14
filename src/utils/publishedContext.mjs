@@ -37,6 +37,36 @@ export function readPublishedContext(filePath) {
 }
 
 /**
+ * @description Reads the newest settled date a runner's published leagues carry.
+ *
+ * This is where the databases stop: any game before it that is settled cannot change, so a
+ * refresh does not need to look there. Computed from the file's games rather than a stored
+ * summary, so a context file written before the summary existed still answers.
+ * @param {{leagues: Record<string, {games?: Array<Record<string, any>>, error?: string}>}} context - Published context.
+ * @param {string} runner - ETL runner name from the refresh plan (e.g. `europe`).
+ * @param {string} [registryPath] - Registry override, for tests.
+ * @returns {string|undefined} `YYYY-MM-DD`, or undefined when no league is readable.
+ */
+export function newestSettledDate(context, runner, registryPath = path.resolve(import.meta.dirname, REGISTRY_PATH)) {
+	const registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+	const codes = registry
+		.filter((entry) => String(entry.etlRunner).toLowerCase() === String(runner).toLowerCase())
+		.map((entry) => String(entry.code).toUpperCase());
+	let newest;
+	for (const code of codes) {
+		const league = context.leagues[code];
+		if (!league || league.error || !Array.isArray(league.games)) continue;
+		for (const game of league.games) {
+			if (!SETTLED_STATES.has(String(game?.gameState ?? '').toLowerCase())) continue;
+			const date = String(game?.date ?? '').slice(0, 10);
+			if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+			if (!newest || date > newest) newest = date;
+		}
+	}
+	return newest;
+}
+
+/**
  * @description Builds the skip set for one ETL runner from the published context.
  *
  * The registry decides which league codes a runner covers (the Europe runner carries four

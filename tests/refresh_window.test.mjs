@@ -4,7 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { windowSince } from '../scripts/intraday_leagues.mjs';
 import {
 	calendarDate,
 	filterWindowFiles,
@@ -89,23 +88,5 @@ describe('refresh window', () => {
 		const files = ['_window.json', 'a.json', 'b.json', 'b.sportradar_widget.json', 'c.txt'];
 		assert.deepEqual(filterWindowFiles(files, null), ['a.json', 'b.json', 'b.sportradar_widget.json']);
 		assert.deepEqual(filterWindowFiles(files, new Set(['a'])), ['a.json']);
-	});
-});
-
-describe('intraday window start', () => {
-	it('starts one day before the oldest game that needs a refresh', () => {
-		assert.equal(windowSince(['2026-12-13', '2026-12-14'], new Date('2026-12-14T01:00:00Z')), '2026-12-12');
-	});
-
-	it('widens for an old unresolved game', () => {
-		assert.equal(windowSince(['2026-12-08'], new Date('2026-12-14T01:00:00Z')), '2026-12-07');
-	});
-
-	it('never starts after today, so a future fixture cannot hide today', () => {
-		assert.equal(windowSince(['2026-12-20'], new Date('2026-12-14T01:00:00Z')), '2026-12-14');
-	});
-
-	it('returns nothing when no game date is known', () => {
-		assert.equal(windowSince([], new Date('2026-12-14T01:00:00Z')), undefined);
 	});
 });

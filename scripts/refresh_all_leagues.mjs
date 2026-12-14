@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 
+import { newestSettledDate, readPublishedContext } from '../src/utils/publishedContext.mjs';
 import { findCoverageDrops, readCoverage } from '../src/utils/refreshCoverage.mjs';
 import { normaliseSince } from '../src/utils/refreshWindow.mjs';
 
@@ -107,8 +108,14 @@ function run(command) {
 	return true;
 }
 
+// When the catalog file is given and no window is, each league starts at its own newest
+// settled date, so a league that stopped playing last week is not walked from today and a
+// league with a late game is not walked from a guess. An explicit `--since` still wins.
+const publishedContext = published ? readPublishedContext(published) : null;
+
 const failures = [];
 for (const target of targets) {
+	const leagueSince = since ?? (publishedContext ? newestSettledDate(publishedContext, target.runner) : undefined);
 	const common = [`--league=${target.runner}`, `--years=${target.season}`];
 	// Container runners (Europe, Asia) must scope to the API-supported competition ids;
 	// standalone runners reject or ignore an unrelated competition list.
@@ -120,11 +127,14 @@ for (const target of targets) {
 			'scripts/refresh_league.mjs',
 			...common,
 			...(skipPbp ? ['--skip-pbp'] : []),
-			...(since ? [`--since=${since}`] : []),
+			...(leagueSince ? [`--since=${leagueSince}`] : []),
 			...(published ? [`--published=${published}`] : []),
 		];
 	const catalog = path.join(root, 'data', 'SQL', `${target.code}.sqlite`);
 	console.log(`\n=== ${target.code} (${target.runner} ${target.season}; ${target.competitions.join(', ')}) ===`);
+	if (leagueSince) {
+		console.log(`   Window: games on or after ${leagueSince}${since ? ' (from --since)' : " (from the league's newest settled date)"}.`);
+	}
 	const coverageBefore = readCoverage(catalog);
 	if (!run(refresh)) {
 		// One league's source failure must not block every other league's update, and its

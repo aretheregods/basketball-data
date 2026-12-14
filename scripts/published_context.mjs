@@ -87,9 +87,17 @@ for (const code of only) {
 				scheduledStart: game?.scheduledStart ?? null,
 			}))
 			.filter((game) => game.gameId);
-		const final = compact.filter((game) => ['final', 'forfeit'].includes(game.gameState.toLowerCase())).length;
-		context.leagues[code] = { season, published: compact.length, final, games: compact };
-		console.log(`${code.padEnd(11)} ${String(compact.length).padStart(5)} published, ${String(final).padStart(5)} final`);
+		const settled = compact.filter((game) => ['final', 'forfeit'].includes(game.gameState.toLowerCase()));
+		const final = settled.length;
+		// Where the database reaches: the newest date it holds at all, and the newest date it
+		// holds a settled result for. A refresh window starts from the settled one.
+		const newest = (rows) => rows.reduce((latest, game) =>
+			(/^\d{4}-\d{2}-\d{2}$/.test(game.date) && (!latest || game.date > latest) ? game.date : latest), null);
+		const newestGameDate = newest(compact);
+		const newestFinalDate = newest(settled);
+		context.leagues[code] = { season, published: compact.length, final, newestGameDate, newestFinalDate, games: compact };
+		console.log(`${code.padEnd(11)} ${String(compact.length).padStart(5)} published, ${String(final).padStart(5)} final` +
+			`, newest game ${newestGameDate ?? '-'}, newest final ${newestFinalDate ?? '-'}`);
 	} catch (error) {
 		// A read that fails must not look like a league with nothing published.
 		context.leagues[code] = { season, error: error instanceof Error ? error.message : String(error) };
