@@ -245,11 +245,21 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 
 	const players = (data && data.players) || [];
 	const teams = (data && data.teams) || [];
+	const catalogGames = Array.isArray(data?.games) ? data.games : [];
 
-	if (players.length === 0 && teams.length === 0 && !(league.toLowerCase() === 'wnba' && Array.isArray(data?.games) && data.games.length > 0)) {
+	// A windowed pass can legitimately find no new stat row: every game in its window was
+	// already settled and published, or not started yet. That is not a failure, and the
+	// catalog rows still describe the season, so the load keeps going. A run without a
+	// window that finds no row is an empty season and still fails.
+	const emptyWindow = options.windowed === true && players.length === 0 && teams.length === 0;
+
+	if (players.length === 0 && teams.length === 0 && !(league.toLowerCase() === 'wnba' && catalogGames.length > 0) && !emptyWindow) {
 		const msg = `❌ No player or team records to load for ${league.toUpperCase()} - ${year}.`;
 		console.error(msg);
 		throw new Error(msg);
+	}
+	if (emptyWindow) {
+		console.log(`⏭️ No new stat rows in this window for ${league.toUpperCase()} - ${year}; the catalog rows are still written.`);
 	}
 
 	// ------------------------------------------------------------

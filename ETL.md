@@ -87,6 +87,11 @@ node run.js [options]
 | `--published` | `--published=data/context/published.json` | None | Names what the published databases already hold, so a runner with no local state does not re-download it. `scripts/published_context.mjs` writes the file from each league's season schedule; every game the API serves as `final` or `forfeit` is skipped before its page is opened. A league whose read failed contributes no skips, so an unread league costs a download, never a dropped game. |
 | `--since` | `--since=2026-12-13` | None (every game in the season) | Game window. Only games dated on or after this date are downloaded, transformed and rewritten; a game whose schedule date cannot be read stays eligible, so a league without a readable schedule still runs the whole season. The extract pass writes the fetched ids to `data/raw/<league>/<season>/_window.json`, and a later `--step=transform` reads the same window. Use it for a refresh; leave it off for a backfill. |
 
+A windowed pass can find no new stat row: every game it looked at was already settled and
+published, or had not started. The load then writes the catalog rows it does have and says
+`No new stat rows in this window`, instead of failing. A pass without a window that finds no
+row is an empty season and still fails.
+
 ---
 
 ## Stage 1: Extract (`1-extract.mjs`)
