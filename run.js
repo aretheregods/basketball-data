@@ -23,6 +23,7 @@ import { loadStage } from './src/stages/3-load.mjs';
 import { syncStage } from './src/stages/4-sync.mjs';
 import { assertPbpSupported } from './src/utils/pbp_support.mjs';
 import { normaliseSince } from './src/utils/refreshWindow.mjs';
+import { readPublishedContext, settledGameIds } from './src/utils/publishedContext.mjs';
 
 // Audit Engine and Web Server imports
 import { AuditEngine } from './src/audit/AuditEngine.mjs';
@@ -220,6 +221,9 @@ async function main() {
 	if (flags.since !== undefined && !since) {
 		throw new Error(`--since must be a calendar date like 2026-12-13 (got "${flags.since}").`);
 	}
+	// `--published=<file>` names what the catalog already holds, so a runner without local
+	// memory does not re-download a game it has already published as final.
+	const publishedContext = flags.published ? readPublishedContext(flags.published) : null;
 
 	// Fast-fail unsupported play-by-play leagues before any scraper is constructed: a PBP run
 	// against an unsupported league would fetch every game of the season and write nothing.
@@ -293,9 +297,25 @@ async function main() {
 			// ------------------------------------------------------------
 			// STAGE 1: EXTRACT (Network Request -> Raw Local Disk JSON)
 			// ------------------------------------------------------------
+			// A run is windowed when it narrowed the season in any way: the transform and the load
+			// must then rewrite only the games this pass read, never the whole season.
+			let windowed = false;
+			/** @type {string[]|undefined} */
+			let fetchedIds;
 			if (activeSteps.includes('extract')) {
 				try {
-					await extractStage(scraper, lowerLeague, year, { boxscoreType, competitions, refresh: flags.refresh === 'true', since });
+					const settled = publishedContext ? settledGameIds(publishedContext, lowerLeague) : null;
+					if (settled) {
+						console.log(`📚 Published context: ${settled.ids.size} settled game(s) from ${settled.leagues.join(', ') || 'no readable league'}${settled.failed.length ? `; unread: ${settled.failed.join(', ')}` : ''}.`);
+					}
+					fetchedIds = await extractStage(scraper, lowerLeague, year, {
+						boxscoreType,
+						competitions,
+						refresh: flags.refresh === 'true',
+						since,
+						skipGameIds: settled ? settled.ids : undefined,
+					});
+					windowed = Boolean(since) || Boolean(settled && settled.ids.size > 0);
 				} catch (err) {
 					console.error(`❌ Stage 1 [EXTRACT] failed for ${lowerLeague.toUpperCase()} - ${year}:`, err.message);
 					if (activeSteps.length === 1 || strict) throw err;
@@ -312,6 +332,7 @@ async function main() {
 						boxscoreType,
 						competitions,
 						since,
+						windowIds: windowed && Array.isArray(fetchedIds) ? fetchedIds : undefined,
 						...(['wnba', 'nbl', 'bleague'].includes(lowerLeague) && scraper.schedule ? { schedule: scraper.schedule } : {}),
 					});
 				} catch (err) {
@@ -325,7 +346,7 @@ async function main() {
 			// ------------------------------------------------------------
 			if (activeSteps.includes('load')) {
 				try {
-					await loadStage(lowerLeague, year, cleanedGamesArray, { boxscoreType, competitions, since });
+					await loadStage(lowerLeague, year, cleanedGamesArray, { boxscoreType, competitions, since, windowed });
 				} catch (err) {
 					console.error(`❌ Stage 3 [LOAD] failed for ${lowerLeague.toUpperCase()} - ${year}:`, err.message);
 					if (activeSteps.length === 1 || strict) throw err;

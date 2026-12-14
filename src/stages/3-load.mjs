@@ -464,7 +464,7 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 
 				// Clear the records this load rewrites: the whole season for a backfill, only the
 				// loaded games for a windowed refresh.
-				const windowGameIds = options.since
+				const windowGameIds = options.windowed === true || options.since !== undefined
 					? [...leagueData.players, ...leagueData.teams].map((row) => String(row.game_id))
 					: undefined;
 				console.log(`🗑️ Clearing old database records for ${leagueId.toUpperCase()} - ${year}${windowGameIds ? ' (loaded games only)' : ''}...`);
@@ -589,7 +589,7 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 
 		// Clear the records this load rewrites: the whole season for a backfill, only the loaded
 		// games for a windowed refresh, whose other games must keep their rows and sync flags.
-		const windowGameIds = options.since
+		const windowGameIds = options.windowed === true || options.since !== undefined
 			? [...players, ...teams].map((row) => String(row.game_id))
 			: undefined;
 		console.log(`🗑️ Clearing old database records for ${league.toUpperCase()} - ${year}${windowGameIds ? ' (loaded games only)' : ''}...`);

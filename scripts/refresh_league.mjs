@@ -32,6 +32,7 @@ const dryRun = args.includes('--dry-run');
 const skipPbp = args.includes('--skip-pbp');
 // A window narrows the run to the games that can still change; see refreshWindow.mjs.
 const since = normaliseSince(arg('since'));
+const published = arg('published');
 if (arg('since') !== undefined && !since) {
 	console.error(`--since must be a calendar date like 2026-12-13 (got "${arg('since')}").`);
 	process.exit(2);
@@ -42,7 +43,7 @@ if (!league || !season) {
 	process.exit(2);
 }
 
-const plan = buildRefreshPlan({ league, season, competitions, since });
+const plan = buildRefreshPlan({ league, season, competitions, since, published });
 if (skipPbp) {
 	const pbp = plan.steps.find((step) => step.id === 'pbp');
 	if (pbp) {

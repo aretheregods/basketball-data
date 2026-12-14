@@ -33,6 +33,14 @@ describe('league refresh plan', () => {
 		assert.equal(full.steps.some((entry) => entry.commands.flat().some((value) => value.startsWith('--since='))), false);
 	});
 
+	it('hands the published catalog to the steps that fetch games', () => {
+		const plan = buildRefreshPlan({ league: 'nba', season: 2026, published: '/tmp/published.json' });
+		assert.equal(step(plan, 'box').commands[0].includes('--published=/tmp/published.json'), true);
+		assert.equal(step(plan, 'pbp').commands[0].includes('--published=/tmp/published.json'), true);
+		const full = buildRefreshPlan({ league: 'nba', season: 2026 });
+		assert.equal(full.steps.some((entry) => entry.commands.flat().some((value) => value.startsWith('--published='))), false);
+	});
+
 	it('keeps the canonical order even when the provider step is skipped', () => {
 		const plan = buildRefreshPlan({ league: 'nbl', season: 2026 });
 		assert.equal(step(plan, 'provider').skipped, true);

@@ -223,12 +223,23 @@ export async function extractStage(scraper, league, year, options = {}) {
 		return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 	});
 
+	/** @type {{since: string, ids: string[]}|null} */
+	let windowToWrite = null;
+
+	// A game the catalog already calls final cannot change, so it is skipped before its page
+	// is opened. The list comes from the published databases, which is the only record a
+	// runner without local state has of what it already holds.
+	if (options.skipGameIds instanceof Set && options.skipGameIds.size > 0) {
+		const before = gameIds.length;
+		gameIds = gameIds.filter((id) => !options.skipGameIds.has(String(id)));
+		console.log(`📚 Published catalog: skipping ${before - gameIds.length} of ${before} game(s) the API already serves as final.`);
+		windowToWrite = { since: options.since ?? '', ids: gameIds };
+	}
+
 	// A window keeps a refresh proportional to the games that can still change. The schedule
 	// this run just harvested dates each game, so a settled game before the window is skipped
 	// before its page is opened. A game with no readable date stays eligible: an unreadable
 	// schedule must never silently drop a game, it may only cost a download.
-	/** @type {{since: string, ids: string[]}|null} */
-	let windowToWrite = null;
 	if (options.since) {
 		const { stale, dated, undated } = selectStaleIds(scheduleEntries(scheduleSnapshots), options.since);
 		if (dated === 0) {

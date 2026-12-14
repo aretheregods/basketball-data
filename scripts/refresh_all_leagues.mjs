@@ -45,6 +45,9 @@ if (!['none', 'local', 'remote'].includes(syncTarget)) {
 const seasonOverride = arg('season');
 // A window keeps the refresh proportional to the games that can still change. Without it the
 // run walks the whole season, which is what the intraday cadence was doing.
+// `--published` names what the catalog already holds, so a runner with no local memory
+// fetches only the games the API does not already serve as final.
+const published = arg('published');
 const since = normaliseSince(arg('since'));
 if (arg('since') !== undefined && !since) {
 	throw new Error(`--since must be a calendar date like 2026-12-13 (got "${arg('since')}").`);
@@ -112,7 +115,14 @@ for (const target of targets) {
 	if (['europe', 'asia'].includes(target.runner)) {
 		common.push(`--competitions=${target.competitions.join(',')}`);
 	}
-			const refresh = ['node', 'scripts/refresh_league.mjs', ...common, ...(skipPbp ? ['--skip-pbp'] : []), ...(since ? [`--since=${since}`] : [])];
+			const refresh = [
+			'node',
+			'scripts/refresh_league.mjs',
+			...common,
+			...(skipPbp ? ['--skip-pbp'] : []),
+			...(since ? [`--since=${since}`] : []),
+			...(published ? [`--published=${published}`] : []),
+		];
 	const catalog = path.join(root, 'data', 'SQL', `${target.code}.sqlite`);
 	console.log(`\n=== ${target.code} (${target.runner} ${target.season}; ${target.competitions.join(', ')}) ===`);
 	const coverageBefore = readCoverage(catalog);
