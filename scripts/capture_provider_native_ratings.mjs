@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { summarizeProviderRatings, toProviderMetricsRecord } from '../src/utils/providerNativeRatings.mjs';
 import { getProviderNativeSource, listProviderNativeSources } from '../src/utils/providerNativeSources.mjs';
+import { normaliseSince } from '../src/utils/refreshWindow.mjs';
 
 /**
  * @description Captures provider-native advanced game box scores for a whole season, stores the
@@ -34,6 +35,13 @@ const concurrency = Number(arg('concurrency') || '4');
 const delayMs = Number(arg('delay') || '150');
 const timeoutMs = Number(arg('timeout') || '20000');
 const reportArg = arg('report');
+// A window keeps a refresh from recapturing the whole season: a settled game already carries
+// its provider series, so only games inside the window, or games still missing it, are read.
+const sinceArg = normaliseSince(arg('since'));
+if (arg('since') !== undefined && !sinceArg) {
+	throw new Error(`--since must be a calendar date like 2026-12-13 (got "${arg('since')}").`);
+}
+const recapture = args.includes('--recapture');
 if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 8) throw new RangeError('concurrency must be an integer between 1 and 8');
 if (!Number.isInteger(delayMs) || delayMs < 0 || delayMs > 5000) throw new RangeError('delay must be an integer between 0 and 5000 ms');
 if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 60000) throw new RangeError('timeout must be an integer between 1000 and 60000 ms');
@@ -75,12 +83,32 @@ function resolveSeason(db, requested) {
  * @param {DatabaseSync} db - League database.
  * @param {string} season - Canonical season identifier.
  * @param {number} limit - Maximum rows (0 means no limit).
+ * @param {string} [since] - Inclusive `YYYY-MM-DD` window start.
  * @returns {Array<{id: string, game_date: string}>} Completed games.
  */
-function completedGames(db, season, limit) {
-	const rows = db.prepare("SELECT id, game_date FROM games WHERE game_state = 'final' AND season_id = ? ORDER BY game_date DESC")
-		.all(season);
+function completedGames(db, season, limit, since) {
+	const rows = since
+		? db.prepare("SELECT id, game_date FROM games WHERE game_state = 'final' AND season_id = ? AND game_date >= ? ORDER BY game_date DESC")
+			.all(season, since)
+		: db.prepare("SELECT id, game_date FROM games WHERE game_state = 'final' AND season_id = ? ORDER BY game_date DESC")
+			.all(season);
 	return limit > 0 ? rows.slice(0, limit) : rows;
+}
+
+/**
+ * @description Lists the completed games whose every stored team row already carries a provider
+ * series. Recapturing those adds nothing and is what made the intraday refresh read the season.
+ * @param {DatabaseSync} db - League database.
+ * @param {string} season - Canonical season identifier.
+ * @returns {Set<string>} Game ids already captured.
+ */
+function capturedGames(db, season) {
+	const rows = db.prepare(`SELECT g.id FROM games g
+		WHERE g.season_id = ? AND g.game_state = 'final'
+		AND (SELECT COUNT(*) FROM team_game_stats t WHERE t.game_id = g.id) > 0
+		AND (SELECT COUNT(*) FROM team_game_stats t WHERE t.game_id = g.id
+			AND (t.provider_metrics IS NULL OR t.provider_metrics = '')) = 0`).all(season);
+	return new Set(rows.map((row) => String(row.id)));
 }
 
 /**
@@ -256,9 +284,22 @@ for (const code of leagueArg) {
 			reports.push({ league: code, error: 'no completed game in the local catalog' });
 			continue;
 		}
-		const games = completedGames(db, season, limitArg);
+		const listed = completedGames(db, season, limitArg, sinceArg);
+		const alreadyCaptured = recapture ? new Set() : capturedGames(db, season);
+		const games = listed.filter((game) => !alreadyCaptured.has(String(game.id)));
+		if (alreadyCaptured.size > 0) {
+			console.log(`\n${code.toUpperCase()} ${season}: ${listed.length} completed game(s) in scope, ${listed.length - games.length} already carry a provider series.`);
+		}
 		if (games.length === 0) {
-			reports.push({ league: code, season, error: 'no completed game in the local catalog' });
+			// A refresh that finds every settled game already captured has nothing to do. That is a
+			// success, not a missing catalog.
+			reports.push({
+				league: code,
+				season,
+				status: listed.length === 0 ? 'no-completed-game-in-window' : 'nothing-to-capture',
+				completedInScope: listed.length,
+				error: listed.length === 0 ? 'no completed game in the local catalog within the window' : null,
+			});
 			continue;
 		}
 		const capturedAt = new Date().toISOString();

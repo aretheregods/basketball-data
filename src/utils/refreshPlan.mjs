@@ -63,6 +63,7 @@ export function buildRefreshPlan({ league, season, competitions, since }) {
 					'scripts/capture_provider_native_ratings.mjs',
 					`--league=${key}`,
 					`--season=${target}`,
+					...windowArgs,
 					'--capture',
 					'--write',
 					'--timeout=45000',

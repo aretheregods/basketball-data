@@ -26,6 +26,8 @@ describe('league refresh plan', () => {
 		const plan = buildRefreshPlan({ league: 'nba', season: 2026, since: '2026-12-13' });
 		assert.equal(step(plan, 'box').commands[0].includes('--since=2026-12-13'), true);
 		assert.equal(step(plan, 'pbp').commands[0].includes('--since=2026-12-13'), true);
+		// The provider capture reads the same window: without it it re-read every settled game.
+		assert.equal(step(plan, 'provider').commands[0].includes('--since=2026-12-13'), true);
 		// Without a window the command is unchanged, so a backfill still walks the season.
 		const full = buildRefreshPlan({ league: 'nba', season: 2026 });
 		assert.equal(full.steps.some((entry) => entry.commands.flat().some((value) => value.startsWith('--since='))), false);
