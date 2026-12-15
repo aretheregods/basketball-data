@@ -219,6 +219,7 @@ async function syncSingleLeague(leagueId, year, options) {
 	let pbpArchives = [];
 	let pbpEvents = [];
 	let pbpStints = [];
+	let pbpPeriodRows = [];
 
 	// Scores-only publishes the schedule/game rows and leaves the season's stat and PBP
 	// tables alone. The intraday refresh needs exactly that: a slate is read from `games`,
@@ -253,11 +254,82 @@ async function syncSingleLeague(leagueId, year, options) {
 				if (!eventsByGame.has(event.game_id)) eventsByGame.set(event.game_id, []);
 				eventsByGame.get(event.game_id).push(event);
 			}
+			// Stint sequence follows the API order: period, then start clock descending, then
+			// stint id. The archive count is the number of stints in that game.
+			const clockSeconds = (clock) => {
+				const [minutes, seconds] = String(clock ?? '0:00').split(':').map(Number);
+				return (Number.isFinite(minutes) ? minutes : 0) * 60 + (Number.isFinite(seconds) ? seconds : 0);
+			};
+			const stintsByGameRaw = new Map();
+			for (const stint of pbpStints) {
+				if (!stintsByGameRaw.has(stint.game_id)) stintsByGameRaw.set(stint.game_id, []);
+				stintsByGameRaw.get(stint.game_id).push(stint);
+			}
+			const stintsByGame = new Map();
+			for (const [gameId, stints] of stintsByGameRaw) {
+				const ordered = [...stints].sort((left, right) =>
+					Number(left.period) - Number(right.period)
+					|| clockSeconds(right.start_clock) - clockSeconds(left.start_clock)
+					|| (String(left.stint_id) < String(right.stint_id) ? -1 : String(left.stint_id) > String(right.stint_id) ? 1 : 0));
+				stintsByGame.set(gameId, ordered.map((stint, index) => ({ ...stint, sequence: index + 1 })));
+			}
 			pbpArchives = [...eventsByGame.entries()].map(([gameId, events]) => ({
 				game_id: gameId, source: 'basketball-data normalized archive', transform_version: 'stage2-v1',
 				completeness: 'detailed', event_count: events.length,
+				stint_count: (stintsByGame.get(gameId) ?? []).length,
 				event_sha256: createHash('sha256').update(JSON.stringify(events)).digest('hex'),
 			}));
+			// One JSON document per game period, split into deterministic 100-event parts so
+			// each part stays under the D1 statement limit. Stints ride on part 0.
+			const periodEventDoc = (event) => ({
+				sequence: event.sequence, event_id: event.event_id, period: event.period, clock: event.clock,
+				seconds_remaining: event.seconds_remaining, game_seconds_remaining: event.game_seconds_remaining,
+				event_type: event.event_type, sub_type: event.sub_type, team_id: event.team_id,
+				player_id: event.player_id, secondary_player_id: event.secondary_player_id,
+				description: event.description, home_score: event.home_score, away_score: event.away_score,
+				loc_x: event.loc_x, loc_y: event.loc_y, shot_distance: event.shot_distance,
+				is_scoring_play: event.is_scoring_play,
+			});
+			const periodStintDoc = (stint) => ({
+				sequence: stint.sequence, stint_id: stint.stint_id, period: stint.period,
+				start_clock: stint.start_clock, end_clock: stint.end_clock,
+				duration_seconds: stint.duration_seconds, home_lineup_hash: stint.home_lineup_hash,
+				away_lineup_hash: stint.away_lineup_hash, home_pts: stint.home_pts,
+				away_pts: stint.away_pts, possessions: stint.possessions,
+			});
+			for (const [gameId, events] of eventsByGame) {
+				const eventsByPeriod = new Map();
+				for (const event of events) {
+					if (!eventsByPeriod.has(event.period)) eventsByPeriod.set(event.period, []);
+					eventsByPeriod.get(event.period).push(event);
+				}
+				const stintsByPeriod = new Map();
+				for (const stint of stintsByGame.get(gameId) ?? []) {
+					if (!stintsByPeriod.has(stint.period)) stintsByPeriod.set(stint.period, []);
+					stintsByPeriod.get(stint.period).push(stint);
+				}
+				const periods = [...new Set([...eventsByPeriod.keys(), ...stintsByPeriod.keys()])]
+					.sort((left, right) => Number(left) - Number(right));
+				for (const period of periods) {
+					const docs = (eventsByPeriod.get(period) ?? []).map(periodEventDoc);
+					const stints = (stintsByPeriod.get(period) ?? []).map(periodStintDoc);
+					if (docs.length === 0 && stints.length === 0) continue;
+					const partCount = Math.max(1, Math.ceil(docs.length / 100));
+					for (let part = 0; part < partCount; part++) {
+						const partEvents = docs.slice(part * 100, (part + 1) * 100);
+						const partStints = part === 0 ? stints : [];
+						pbpPeriodRows.push({
+							game_id: gameId, period, part,
+							events_json: JSON.stringify(partEvents),
+							stints_json: part === 0 ? JSON.stringify(partStints) : '[]',
+							event_count: partEvents.length,
+							stint_count: partStints.length,
+							first_sequence: partEvents[0]?.sequence ?? partStints[0]?.sequence ?? null,
+							last_sequence: partEvents[partEvents.length - 1]?.sequence ?? partStints[partStints.length - 1]?.sequence ?? null,
+						});
+					}
+				}
+			}
 			const transformLeague = options.transformLeague || leagueId;
 			const requestedComps = String(options.competitions || options.competition || 'all').toLowerCase();
 			const cacheKey = requestedComps && requestedComps !== 'all' ? requestedComps.replaceAll(',', '_') : 'all';
@@ -281,7 +353,7 @@ async function syncSingleLeague(leagueId, year, options) {
 					if (!metadata) return [archive.game_id, archive];
 					// competition_id scopes ETL routing but is not a persisted D1 archive column.
 					const { competition_id: _competitionId, ...apiMetadata } = metadata;
-					return [archive.game_id, { ...apiMetadata, event_count: archive.event_count, event_sha256: archive.event_sha256 }];
+					return [archive.game_id, { ...apiMetadata, event_count: archive.event_count, stint_count: archive.stint_count, event_sha256: archive.event_sha256 }];
 				}));
 				for (const archive of scopedArchives) {
 					if (!byGame.has(archive.game_id)) {
@@ -350,8 +422,7 @@ async function syncSingleLeague(leagueId, year, options) {
 			team_game_stats: teamsToSync,
 			player_game_stats: playersToSync,
 			historical_pbp_archives: pbpArchives,
-			historical_pbp_events: pbpEvents,
-			historical_pbp_stints: pbpStints,
+			historical_pbp_periods: pbpPeriodRows,
 		},
 	});
 	const importIssues = validateImportManifestV1(importBatch.manifest);

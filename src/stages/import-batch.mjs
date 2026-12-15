@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-const RECORD_TYPES = ['competitions', 'teams', 'games', 'players', 'team_game_stats', 'player_game_stats', 'historical_pbp_archives', 'historical_pbp_events', 'historical_pbp_stints'];
+const RECORD_TYPES = ['competitions', 'teams', 'games', 'players', 'team_game_stats', 'player_game_stats', 'historical_pbp_archives', 'historical_pbp_periods', 'historical_pbp_events', 'historical_pbp_stints'];
 
 /**
  * Build deterministic, independently checksummed JSON chunks for a shared D1 import.
@@ -130,9 +130,16 @@ function normalizeRow(recordType, record, leagueId) {
 			addIdentity('player', field('player_id'));
 			break;
 		case 'historical_pbp_archives':
+			rowKey = `historical_pbp_archives:${field('game_id')}`;
+			addIdentity('game', field('game_id'));
+			break;
+		case 'historical_pbp_periods':
+			rowKey = `historical_pbp_periods:${field('game_id')}:${field('period')}:${field('part')}`;
+			addIdentity('game', field('game_id'));
+			break;
 		case 'historical_pbp_events':
 		case 'historical_pbp_stints':
-			rowKey = `${recordType}:${field(recordType === 'historical_pbp_archives' ? 'game_id' : recordType === 'historical_pbp_events' ? 'event_id' : 'stint_id')}`;
+			rowKey = `${recordType}:${field(recordType === 'historical_pbp_events' ? 'event_id' : 'stint_id')}`;
 			addIdentity('game', field('game_id'));
 			break;
 		default: throw new Error(`Unsupported import record type: ${recordType}`);
