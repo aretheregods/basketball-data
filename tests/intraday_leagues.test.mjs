@@ -121,6 +121,17 @@ describe('intraday league gate', () => {
 			globalThis.fetch = originalFetch;
 		}
 	});
+
+	it('marks an unreadable league due without hiding other due leagues', () => {
+		const due = selectDueLeagues([
+			{ code: 'NBA', games: [], readError: 'NBA /v1/leagues/NBA/dates answered 503' },
+			{ code: 'NBL', games: [game({ gameState: 'live' })] },
+			{ code: 'CBA', games: [game({ gameState: 'final' })] },
+		], { now: NOW });
+		assert.deepEqual(due.map((entry) => entry.code), ['NBA', 'NBL']);
+		assert.match(due[0].readError, /answered 503/);
+		assert.equal(due[1].reasons.length, 1);
+	});
 });
 
 describe('settled catalog skip', () => {

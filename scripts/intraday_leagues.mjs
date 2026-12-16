@@ -12,7 +12,8 @@
  *
  * A league whose games are all final is skipped, so a quiet league costs no refresh and
  * no D1 writes. A source read that fails is an error, never a silent skip: a gate that
- * cannot see the catalog cannot claim there is nothing to do.
+ * cannot see the catalog cannot claim there is nothing to do. One unreadable league marks
+ * itself due and does not stop the gate from finding the other leagues that are due.
  *
  * Usage:
  *   node scripts/intraday_leagues.mjs [--leagues=WNBA,BLEAGUE,CBA,NBL]
@@ -82,15 +83,25 @@ export function gameNeedsRefresh(game, { now, today, leadMinutes = LEAD_MINUTES 
 
 /**
  * @description Selects the leagues whose slates still have a game to refresh.
- * @param {Array<{code: string, games: Array<Record<string, any>>}>} leagues
+ * @param {Array<{code: string, games: Array<Record<string, any>>, readError?: string}>} leagues
  * @param {{now?: Date, leadMinutes?: number}} [options]
- * @returns {Array<{code: string, games: number, reasons: string[], dates: string[]}>} The due
+ * @returns {Array<{code: string, games: number, reasons: string[], dates: string[], readError?: string}>} The due
  *   leagues, with the dates of the games that ask for the refresh.
  */
 export function selectDueLeagues(leagues, { now = new Date(), leadMinutes = LEAD_MINUTES } = {}) {
 	const today = now.toISOString().slice(0, 10);
 	const due = [];
 	for (const league of leagues) {
+		if (league.readError) {
+			due.push({
+				code: league.code,
+				games: 0,
+				reasons: [`catalog read failed: ${league.readError}`],
+				dates: [],
+				readError: league.readError,
+			});
+			continue;
+		}
 		const games = Array.isArray(league.games) ? league.games : [];
 		const reasons = [];
 		/** @type {string[]} */
@@ -202,18 +213,32 @@ export async function main() {
 	if (!Number.isFinite(leadMinutes) || leadMinutes < 0) throw new Error('--lead-minutes must be a non-negative number');
 
 	const leagues = [];
+	let readable = 0;
 	for (const code of only) {
-		leagues.push({
-			code,
-			games: await readPublishedSlates({ base, code, now }),
-			freshness: await readFreshness({ base, code }),
-		});
+		try {
+			const games = await readPublishedSlates({ base, code, now });
+			leagues.push({
+				code,
+				games,
+				freshness: await readFreshness({ base, code }),
+			});
+			readable += 1;
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			// Never let one league's failed read hide the leagues that are due. The unreadable
+			// league is marked due too, because its catalog could not show it was settled.
+			leagues.push({ code, games: [], freshness: null, readError: message });
+		}
+	}
+	if (only.length > 0 && readable === 0) {
+		throw new Error(`No league catalog could be read from ${base}: ${leagues.map((league) => `${league.code}: ${league.readError}`).join('; ')}`);
 	}
 	// The slate decides which games look unfinished; the freshness read decides whether the
 	// catalog already holds every result, which a stale `live` row on a slate cannot change.
 	const selected = selectDueLeagues(leagues, { now, leadMinutes });
 	const skipped = new Map();
 	const due = selected.filter((entry) => {
+		if (entry.readError) return true;
 		const reason = settledReason(leagues.find((league) => league.code === entry.code)?.freshness, now);
 		if (reason) skipped.set(entry.code, reason);
 		return !reason;
@@ -224,11 +249,13 @@ export async function main() {
 		const entry = due.find((candidate) => candidate.code === league.code);
 		const settled = skipped.get(league.code);
 		const read = Array.isArray(league.games) ? league.games.length : league.games;
-		console.log(entry
-			? `  DUE   ${league.code.padEnd(9)} ${entry.reasons.length}/${read} game(s): ${entry.reasons.join('; ')}`
-			: settled
-				? `  fresh ${league.code.padEnd(9)} ${read} game(s), catalog settled: ${settled}`
-				: `  fresh ${league.code.padEnd(9)} ${read} game(s), nothing to refresh`);
+		console.log(entry?.readError
+			? `  DUE   ${league.code.padEnd(9)} catalog read failed: ${entry.readError}`
+			: entry
+				? `  DUE   ${league.code.padEnd(9)} ${entry.reasons.length}/${read} game(s): ${entry.reasons.join('; ')}`
+				: settled
+					? `  fresh ${league.code.padEnd(9)} ${read} game(s), catalog settled: ${settled}`
+					: `  fresh ${league.code.padEnd(9)} ${read} game(s), nothing to refresh`);
 	}
 
 	const codes = due.map((entry) => entry.code);
@@ -238,7 +265,9 @@ export async function main() {
 		// The window is not chosen here: each league starts at its own newest settled date,
 		// read from the published catalog, so the gate only has to name the leagues.
 		...(codes.length
-			? due.map((entry) => `- **${entry.code}**: ${entry.reasons.length} unresolved/upcoming game(s)`)
+			? due.map((entry) => entry.readError
+				? `- **${entry.code}**: catalog read failed (${entry.readError}); refreshing without a catalog baseline`
+				: `- **${entry.code}**: ${entry.reasons.length} unresolved/upcoming game(s)`)
 			: ['- Every selected league has only final games on its newest slates.']),
 		'',
 	].join('\n');
