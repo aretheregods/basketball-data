@@ -21,6 +21,8 @@ describe('extractSlugSeason', () => {
 		// NBA and WNBA ids embed a two-digit season and must not be guessed at.
 		assert.equal(extractSlugSeason('0012600001'), null);
 		assert.equal(extractSlugSeason('1012600001'), null);
+		assert.equal(extractSlugSeason('sac-vs-mem-0022200547'), null);
+		assert.equal(extractSlugSeason('was-vs-mil-0022000548'), null);
 		assert.equal(extractSlugSeason(''), null);
 		assert.equal(extractSlugSeason(null), null);
 	});

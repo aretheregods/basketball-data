@@ -56,6 +56,9 @@ export function extractSlugSeason(slug) {
 	if (!clean) return null;
 	const idPart = clean.split('_')[0];
 	const tail = idPart.split('-').pop() || '';
+	// A bare numeric game id (NBA/WNBA) ends in digits that can contain a `20xx`
+	// substring by accident. Only a token that carries a letter stamps a season.
+	if (!/[A-Za-z]/.test(tail)) return null;
 	const tailMatch = tail.match(/(20\d{2})/);
 	if (tailMatch) return Number(tailMatch[1]);
 	const anyMatch = idPart.match(/(20\d{2})/);
