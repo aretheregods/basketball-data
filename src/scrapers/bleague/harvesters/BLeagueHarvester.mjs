@@ -80,7 +80,7 @@ export class BLeagueHarvester extends HTTPClient {
 	 * @description Builds the day-scoped official schedule JSON endpoint.
 	 * `tab=1` restricts results to the top division; `event` is intentionally omitted because the site
 	 * ignores it and the tab parameter is what drives tier filtering.
-	 * @param {number} year - Calendar year of the requested month
+	 * @param {number} year - Season start year expected by the official schedule endpoint
 	 * @param {number} month - 1-based month of the requested day
 	 * @param {number} day - Day of the month
 	 * @returns {string} Absolute schedule feed URL
@@ -159,7 +159,7 @@ export class BLeagueHarvester extends HTTPClient {
 
 	/**
 	 * @description Harvests every B1 game slug for a season by iterating the official schedule
-	 * feed day by day across the October -> September season window.
+	 * feed day by day across the September -> May season window.
 	 * @param {string|number} year - The season start year (e.g. `2021`, `2024`)
 	 * @returns {Promise<string[]>} List of unified game slugs
 	 * @throws {Error} If the season year cannot be parsed as a finite number
@@ -218,26 +218,33 @@ export class BLeagueHarvester extends HTTPClient {
 			// No prior schedule cache is available; harvest the official daily feed.
 		}
 
-		/** @type {Array<{ year: number, month: number }>} */
-		const months = [
-			{ year: seasonStart, month: 10 },
-			{ year: seasonStart, month: 11 },
-			{ year: seasonStart, month: 12 },
-			...Array.from({ length: 9 }, (_, index) => ({ year: seasonStart + 1, month: index + 1 }))
-		];
+		// The official schedule endpoint's `year` parameter is the season start year, not
+		// the calendar year of the requested day. Requesting calendar year for Jan-Sep made
+		// the feed return the following season's fixtures stamped into the current season.
+					// The 2026-27 season also begins in September, so include September of seasonStart.
+			// B1 league games finish in May; June-August only contain preseason or next-season
+			// fixtures and are outside the season window.
+			/** @type {Array<{ calendarYear: number, month: number }>} */
+			const months = [
+				{ calendarYear: seasonStart, month: 9 },
+				{ calendarYear: seasonStart, month: 10 },
+				{ calendarYear: seasonStart, month: 11 },
+				{ calendarYear: seasonStart, month: 12 },
+				...Array.from({ length: 5 }, (_, index) => ({ calendarYear: seasonStart + 1, month: index + 1 }))
+			];
 
 		/** @type {Map<string, BLeagueScheduleGame>} */
 		const discovered = new Map();
 		let requestCount = 0;
 		let failedRequestCount = 0;
 
-		for (const { year: calendarYear, month } of months) {
+		for (const { calendarYear, month } of months) {
 			const daysInMonth = new Date(Date.UTC(calendarYear, month, 0)).getUTCDate();
 
 			for (let day = 1; day <= daysInMonth; day++) {
 				const gameDate = `${calendarYear}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 				try {
-					const response = await this.request(this.buildScheduleUrl(calendarYear, month, day), {}, 1, 500);
+					const response = await this.request(this.buildScheduleUrl(seasonStart, month, day), {}, 1, 500);
 					requestCount += 1;
 					const topics = response && Array.isArray(response.topics) ? response.topics : [];
 					for (const fragment of topics) {
@@ -248,15 +255,20 @@ export class BLeagueHarvester extends HTTPClient {
 							// The same fixture under a second day means the feed duplicated its block. Ask
 							// the game's page which day it belongs to instead of keeping whichever was seen
 							// first, and leave the row alone when the page cannot settle it.
-							if (already.gameDate === gameDate) continue;
-							const officialDate = await this.resolveOfficialGameDate(game.scheduleKey);
-							if (officialDate === gameDate) {
-								discovered.set(game.scheduleKey, game);
-								console.log(`📅 [BLeagueHarvester] Schedule key ${game.scheduleKey} was listed on ${already.gameDate}; its own page dates it ${gameDate}, so that date is kept.`);
-							} else if (officialDate !== already.gameDate) {
-								console.warn(`⚠️ [BLeagueHarvester] Schedule key ${game.scheduleKey} is listed on ${already.gameDate} and ${gameDate}, and its page dates it ${officialDate ?? 'unknown'}; keeping ${already.gameDate}.`);
-							}
-							continue;
+															if (already.gameDate === gameDate) continue;
+								const officialDate = await this.resolveOfficialGameDate(game.scheduleKey);
+								if (officialDate && officialDate !== already.gameDate) {
+									// The feed lists a round on several earlier days. The game page names the
+									// actual round date, even when the feed did not list that day explicitly.
+									const settled = this.parseFragment(fragment, officialDate, seasonStart);
+									discovered.set(game.scheduleKey, settled || { ...game, gameDate: officialDate });
+									if (officialDate !== gameDate) {
+										console.log(`📅 [BLeagueHarvester] Schedule key ${game.scheduleKey} was listed for ${gameDate}; its own page dates it ${officialDate}, so that date is kept.`);
+									}
+								} else if (!officialDate) {
+									console.warn(`⚠️ [BLeagueHarvester] Schedule key ${game.scheduleKey} is listed on ${already.gameDate} and ${gameDate}, and its page date is unavailable; keeping ${already.gameDate}.`);
+								}
+								continue;
 						}
 						const yearShift = findYearShiftedGame(game, priorSeasonEvidence.rows);
 						if (yearShift) {

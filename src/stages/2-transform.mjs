@@ -851,25 +851,28 @@ export async function transformStage(league, year, options = {}) {
 	}
 
 	if (league.toLowerCase() === 'cba' || league.toLowerCase().startsWith('cba')) {
-		let schedule = [];
-		const scheduleDir = path.resolve('data/raw/cba/schedule', String(year));
-		try {
-			const snapshots = (await fs.readdir(scheduleDir))
-				.filter((file) => file.startsWith('official_') && file.endsWith('.json'))
-				.sort()
-				.reverse();
-			const byScheduleId = new Map();
-			for (const file of snapshots) {
-				const snapshot = JSON.parse(await fs.readFile(path.join(scheduleDir, file), 'utf8'));
-				for (const game of Array.isArray(snapshot.games) ? snapshot.games : []) {
-					const scheduleId = String(game.scheduleId || '').trim();
-					if (scheduleId && !byScheduleId.has(scheduleId)) byScheduleId.set(scheduleId, game);
+		let schedule = options.schedule;
+		if (schedule === undefined) {
+			schedule = [];
+			const scheduleDir = path.resolve('data/raw', league, 'schedule', String(year));
+			try {
+				const snapshots = (await fs.readdir(scheduleDir))
+					.filter((file) => file.startsWith('official_') && file.endsWith('.json'))
+					.sort()
+					.reverse();
+				const byScheduleId = new Map();
+				for (const file of snapshots) {
+					const snapshot = JSON.parse(await fs.readFile(path.join(scheduleDir, file), 'utf8'));
+					for (const game of Array.isArray(snapshot.games) ? snapshot.games : []) {
+						const scheduleId = String(game.scheduleId || '').trim();
+						if (scheduleId && !byScheduleId.has(scheduleId)) byScheduleId.set(scheduleId, game);
+					}
 				}
+				schedule = [...byScheduleId.values()];
+			} catch (error) {
+				// Older CBA archives may have no official schedule snapshot. The transformer
+				// will quarantine rows without enough metadata rather than invent identity.
 			}
-			schedule = [...byScheduleId.values()];
-		} catch (error) {
-			// Older CBA archives may have no official schedule snapshot. The transformer
-			// will quarantine rows without enough metadata rather than invent identity.
 		}
 		const result = await transformCBA(rawDir, year, { schedule, windowIds });
 
@@ -903,7 +906,17 @@ export async function transformStage(league, year, options = {}) {
 	}
 
 	if (league.toLowerCase() === 'bleague' || league.toLowerCase().startsWith('bleague')) {
-		const result = await transformBLeague(rawDir, year, { schedule: options.schedule, windowIds });
+		// Test and scratch leagues read only their own schedule capture; never inherit the
+		// production B.League schedule when their directory has none.
+		let bleagueSchedule = options.schedule;
+		if (bleagueSchedule === undefined) {
+			try {
+				bleagueSchedule = JSON.parse(await fs.readFile(dataPath('raw', league, `schedule_${year}.json`), 'utf8'));
+			} catch {
+				bleagueSchedule = league.toLowerCase() === 'bleague' ? undefined : [];
+			}
+		}
+		const result = await transformBLeague(rawDir, year, { schedule: bleagueSchedule, windowIds });
 		result.games = result.games || [];
 
 		// Apply generic system game score overrides if present
@@ -2407,6 +2420,12 @@ export async function transformStage(league, year, options = {}) {
 			const boxHome = Number(boxScore?.homeTeam?.statistics?.points ?? boxScore?.homeTeam?.score);
 			const boxAway = Number(boxScore?.awayTeam?.statistics?.points ?? boxScore?.awayTeam?.score);
 			const hasBoxScore = boxScore?.gameStatus === 3 && Number.isFinite(boxHome) && Number.isFinite(boxAway);
+			const isSpecialEvent = String(game.gameSubtype || '').toLowerCase() === 'in-season-knockout'
+				|| String(id).startsWith('006')
+				|| /championship/i.test(String(game.gameSubLabel || ''));
+			const eventName = isSpecialEvent
+				? [game.gameLabel, game.gameSubLabel].filter(Boolean).join(' ').trim() || 'NBA Cup Championship'
+				: null;
 			scheduleGames.set(String(id), {
 				id: String(id), competition_id: 'nba', season_id: String(year), game_date: String(date).slice(0, 10),
 				home_team_id: String(home.tid), away_team_id: String(away.tid),
@@ -2414,6 +2433,9 @@ export async function transformStage(league, year, options = {}) {
 				away_score: isFinal && hasBoxScore ? boxAway : isFinal && Number.isFinite(Number(away.s)) && away.s !== '' ? Number(away.s) : null,
 				game_state: gameState,
 				scheduled_start: game.gameDateTimeUTC || game.gameDateUTC || null,
+				event_type: isSpecialEvent ? 'special_event' : 'league_game',
+				event_name: eventName,
+				is_special_event: isSpecialEvent ? 1 : 0,
 			});
 		};
 		if (Array.isArray(schedule?.lscd)) {

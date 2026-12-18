@@ -242,7 +242,11 @@ export async function transformCBA(rawDir, year, options = {}) {
 				id: gameId, competition_id: scheduleGame?.competitionId || (rawData.competitionId === 'cba_club_cup' ? 'cba_club_cup' : 'cba'), season_id: String(rawData.season || year), game_date: String(gameDate).slice(0, 10),
 				home_team_id: mappedHomeId, away_team_id: mappedAwayId,
 				home_score: homeScore, away_score: awayScore,
-				game_state: scheduleGame?.isFinal || (homeScore !== null && awayScore !== null) ? 'final' : 'scheduled',
+				game_state: ((Number(homeScore) === 20 && Number(awayScore) === 0)
+					|| (Number(homeScore) === 0 && Number(awayScore) === 20))
+					&& !(rawData.homeTeam?.players?.length || rawData.awayTeam?.players?.length)
+					? 'forfeit'
+					: scheduleGame?.isFinal || (homeScore !== null && awayScore !== null) ? 'final' : 'scheduled',
 				scheduled_start: scheduleGame?.scheduledStart ?? null,
 				event_type: scheduleGame?.isSpecialEvent || rawData.isSpecialEvent ? 'special_event' : 'league_game',
 				event_name: scheduleGame?.eventName || (rawData.isSpecialEvent ? (rawData.eventName || 'CBA Club Cup') : null),
@@ -507,7 +511,10 @@ export async function transformCBA(rawDir, year, options = {}) {
 			away_team_id: awayId,
 			home_score: scoreValue(scheduleGame.homeScore),
 			away_score: scoreValue(scheduleGame.visitingScore),
-			game_state: scheduleGame.isFinal ? 'final' : Number(scheduleGame.status) === 2 ? 'live' : 'scheduled',
+			game_state: ((Number(scheduleGame.homeScore) === 20 && Number(scheduleGame.visitingScore) === 0)
+				|| (Number(scheduleGame.homeScore) === 0 && Number(scheduleGame.visitingScore) === 20))
+				? 'forfeit'
+				: scheduleGame.isFinal ? 'final' : Number(scheduleGame.status) === 2 ? 'live' : 'scheduled',
 			scheduled_start: scheduleGame.scheduledStart ?? null,
 			event_type: scheduleGame.isSpecialEvent ? 'special_event' : 'league_game',
 			event_name: scheduleGame.eventName || null,

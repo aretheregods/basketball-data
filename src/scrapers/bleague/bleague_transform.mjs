@@ -345,14 +345,9 @@ export async function transformBLeague(rawDir, year, options = {}) {
 
 	// Schedule feeds provide a local JST calendar date but no trustworthy start instant.
 	// Keep that date as-is and leave scheduled_start null instead of inventing a UTC time.
-	let schedule = options.schedule;
-	if (!schedule) {
-		try {
-			schedule = JSON.parse(await fs.readFile(path.resolve('data/raw/bleague', `schedule_${year}.json`), 'utf8'));
-		} catch {
-			// Schedule data is optional for historical box-score transforms.
-		}
-	}
+	// The caller owns schedule loading so a test or scratch directory never inherits the
+	// production B.League schedule; schedule data stays optional for historical transforms.
+	const schedule = options.schedule;
 	const scheduleGames = Array.isArray(schedule) ? schedule : (Array.isArray(schedule?.data) ? schedule.data : []);
 	if (rawDirMissing && scheduleGames.length === 0) {
 		return { players: [], teams: [], competitions: [], catalog_teams: [], team_aliases: [], catalog_players: [], games: [] };
@@ -392,6 +387,8 @@ export async function transformBLeague(rawDir, year, options = {}) {
 		const isFinal = !isForfeit && Boolean(fixture.isFinal || fixture.gameState === 'final' || fixture.game_state === 'final' || priorGame);
 		const homeScore = Number(fixture.homeScore ?? fixture.home_score);
 		const awayScore = Number(fixture.awayScore ?? fixture.away_score);
+		const isSpecialEvent = Boolean(fixture.isSpecialEvent || fixture.is_special_event);
+		const eventName = fixture.eventName || fixture.event_name || null;
 		// A box score exists only after the game was played, so the date it records is the date the
 		// game happened. The day-scoped schedule feed reports rounds one calendar year ahead (see
 		// `bleague_year_shift.mjs`) and stamps its own requested day on every card, so it must never
@@ -406,6 +403,8 @@ export async function transformBLeague(rawDir, year, options = {}) {
 			game_date: playedDate || gameDate, home_team_id: homeTeamId, away_team_id: awayTeamId,
 			home_score: priorGame?.home_score ?? (Number.isFinite(homeScore) ? homeScore : null),
 			away_score: priorGame?.away_score ?? (Number.isFinite(awayScore) ? awayScore : null),
+			event_type: isSpecialEvent ? 'special_event' : 'league_game', event_name: eventName,
+			is_special_event: isSpecialEvent ? 1 : 0,
 			game_state: isForfeit ? 'forfeit' : isFinal ? 'final' : (['live', 'postponed', 'cancelled'].includes(fixture.gameState) ? fixture.gameState : 'scheduled'),
 			scheduled_start: fixture.scheduled_start || fixture.scheduledStart || null
 		});

@@ -555,6 +555,27 @@ export async function transformEurope(rawDir, year, options = {}) {
 	const competitionByProviderCode = { E: 'euroleague', U: 'eurocup', B: 'bcl', N: 'bnxt' };
 	const providerCodeByCompetition = { euroleague: 'E', eurocup: 'U', bcl: 'B', bnxt: 'N', korisliiga: 'F' };
 	const competitionNames = { euroleague: 'EuroLeague', eurocup: 'EuroCup', bcl: 'Basketball Champions League', bnxt: 'BNXT League', korisliiga: 'Korisliiga' };
+	// Latest confirmed calendar date per competition is used only to discard stale
+	// Korisliiga playoff placeholders that carry no result and precede a later final.
+	const latestFinalDateByCompetition = new Map();
+	for (const schedule of schedules) {
+		const scheduleCompetition = String(schedule?.competitionId || '').toLowerCase();
+		const scheduleRows = Array.isArray(schedule?.games) ? schedule.games
+			: Array.isArray(schedule?.data) ? schedule.data : Array.isArray(schedule) ? schedule : [];
+		for (const fixture of scheduleRows) {
+			const competitionId = scheduleCompetition || String(fixture?.competitionId || '').toLowerCase();
+			if (competitionId !== 'korisliiga') continue;
+			const localDate = String(fixture?.localDate || fixture?.date || (competitionId === 'korisliiga' ? helsinkiLocalDate(fixture?.time) : '')).trim();
+			const fixtureDate = localDate ? localDate.slice(0, 10) : '';
+			if (!fixtureDate) continue;
+			const status = String(fixture?.gameStatus || fixture?.status || '').toLowerCase();
+			const hasScores = fixture?.score_a !== null && fixture?.score_a !== undefined && fixture?.score_b !== null && fixture?.score_b !== undefined;
+			const resolved = ['result', 'final', 'completed', 'confirmed'].includes(status) || hasScores;
+			if (!resolved) continue;
+			const previousLatest = latestFinalDateByCompetition.get(competitionId) || '';
+			if (fixtureDate > previousLatest) latestFinalDateByCompetition.set(competitionId, fixtureDate);
+		}
+	}
 	// Provider team IDs outlive sponsor/display-name changes. First bind each
 	// schedule source ID to a stable identity from any matching box score, then
 	// use that binding for schedule-only games regardless of source ordering.
@@ -636,8 +657,27 @@ export async function transformEurope(rawDir, year, options = {}) {
 			const utcDate = String(fixture?.utcDate || (Number.isFinite(portalTimestamp) && portalTimestamp > 0 ? new Date(portalTimestamp).toISOString() : competitionId === 'korisliiga' ? fixture?.time : '')).trim();
 			const status = String(fixture?.gameStatus || fixture?.status || '').toLowerCase();
 			const hasOfficialScores = fixture?.score_a !== null && fixture?.score_a !== undefined && fixture?.score_b !== null && fixture?.score_b !== undefined;
+			const latestFinalDate = latestFinalDateByCompetition.get(competitionId) || '';
+			// A past scheduled playoff placeholder without a score or box score is not a game.
+			if (competitionId === 'korisliiga' && status === 'scheduled' && !hasOfficialScores
+				&& !previous?.id && latestFinalDate && gameDate && gameDate < latestFinalDate) continue;
+			const homeScoreRaw = competitionId === 'korisliiga' ? fixture?.score_a : undefined;
+			const awayScoreRaw = competitionId === 'korisliiga' ? fixture?.score_b : undefined;
+			const hasMatchingBoxScore = hasOfficialScores && previous.home_score !== null && previous.home_score !== undefined
+				&& previous.away_score !== null && previous.away_score !== undefined
+				&& Number(previous.home_score) === Number(homeScoreRaw)
+				&& Number(previous.away_score) === Number(awayScoreRaw);
+			const hasForfeitScore = ['korisliiga', 'bnxt'].includes(competitionId)
+				&& ((Number(homeScoreRaw) === 0 && Number(awayScoreRaw) === 40)
+					|| (Number(homeScoreRaw) === 40 && Number(awayScoreRaw) === 0));
+			const isKorisliigaForfeit = ['korisliiga', 'bnxt'].includes(competitionId) && hasOfficialScores && !hasMatchingBoxScore
+				&& hasForfeitScore && Boolean(gameDate);
 			const isFinal = fixture?.played === true || ['result', 'final', 'completed'].includes(status) ||
-				(competitionId === 'korisliiga' && hasOfficialScores && (status === 'confirmed' || (gameDate && verifiedFinalGameIds.has(gameId))));
+				(competitionId === 'korisliiga' && hasOfficialScores && (
+					status === 'confirmed'
+					|| (gameDate && verifiedFinalGameIds.has(gameId))
+					|| hasMatchingBoxScore
+				));
 			const isPostponed = status.includes('postpon');
 			const isCancelled = status.includes('cancel');
 			const isLive = status === 'live' || status.includes('progress');
@@ -645,7 +685,7 @@ export async function transformEurope(rawDir, year, options = {}) {
 			const isSpecialEvent = Boolean(eventName && /supercup|cup/i.test(eventName));
 			const eventType = isSpecialEvent ? 'special_event' : eventName && /playoff/i.test(eventName) ? 'playoff_game' : 'league_game';
 			competitionsMap.set(competitionId, { id: competitionId, name: competitionNames[competitionId] || competitionId.toUpperCase(), type: ['euroleague', 'eurocup', 'bcl'].includes(competitionId) ? 'continental' : 'domestic' });
-			const score = (value) => isFinal && value !== null && value !== undefined && Number.isFinite(Number(value)) ? Number(value) : null;
+			const score = (value) => (isFinal || isKorisliigaForfeit) && value !== null && value !== undefined && Number.isFinite(Number(value)) ? Number(value) : null;
 			const homeScoreValue = competitionId === 'korisliiga' ? fixture?.score_a : fixture?.local?.score ?? fixture?.homeTeam?.score ?? fixture?.home_score;
 			const awayScoreValue = competitionId === 'korisliiga' ? fixture?.score_b : fixture?.road?.score ?? fixture?.awayTeam?.score ?? fixture?.away_score;
 			const hasBoxScoreResult = previous.home_score !== null && previous.home_score !== undefined &&
@@ -668,7 +708,7 @@ export async function transformEurope(rawDir, year, options = {}) {
 				event_type: eventType,
 				event_name: eventName,
 				is_special_event: isSpecialEvent ? 1 : 0,
-				game_state: isFinal ? 'final' : isCancelled ? 'cancelled' : isPostponed ? 'postponed' : isLive ? 'live' : 'scheduled',
+				game_state: isKorisliigaForfeit ? 'forfeit' : isFinal ? 'final' : isCancelled ? 'cancelled' : isPostponed ? 'postponed' : isLive ? 'live' : 'scheduled',
 				scheduled_start: /^\d{4}-\d{2}-\d{2}T/.test(utcDate) ? utcDate : previous.scheduled_start || null,
 			});
 		}

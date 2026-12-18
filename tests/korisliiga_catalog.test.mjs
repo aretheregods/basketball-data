@@ -89,6 +89,36 @@ test('Korisliiga transform reconciles reordered box scores and excludes incomple
 	}
 });
 
+test('Korisliiga transform promotes completed historical fixtures and drops stale placeholders', async () => {
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), 'korisliiga-repairs-'));
+	const rawDir = path.join(root, 'raw');
+	await fs.mkdir(rawDir, { recursive: true });
+	try {
+		await fs.writeFile(path.join(rawDir, 'F2021_completed.json'), JSON.stringify({
+			gameId: 'F2021_completed', competitionId: 'korisliiga', seasonId: '2021', gameDate: '2022-01-02',
+			homeTeam: { teamId: 'HOM', teamName: 'Home Club', score: 82, players: [{ playerId: 'h', playerName: 'Home Player', statistics: { min: '30:00', pts: 82 } }] },
+			awayTeam: { teamId: 'AWA', teamName: 'Away Club', score: 77, players: [{ playerId: 'a', playerName: 'Away Player', statistics: { min: '30:00', pts: 77 } }] },
+		}));
+		const schedule = { competitionId: 'korisliiga', season: '2021', teams: [
+			{ public_id: 'home-id', name_en: 'Home Club', code3_en: 'HOM' },
+			{ public_id: 'away-id', name_en: 'Away Club', code3_en: 'AWA' },
+		], games: [
+			{ game_public_id: 'completed', team_a_public_id: 'home-id', team_a_name_en: 'Home Club', team_b_public_id: 'away-id', team_b_name_en: 'Away Club', score_a: 82, score_b: 77, time: '2022-01-02T16:00:00Z' },
+			{ game_public_id: 'forfeit', team_a_public_id: 'home-id', team_a_name_en: 'Home Club', team_b_public_id: 'away-id', team_b_name_en: 'Away Club', score_a: 0, score_b: 40, time: '2022-01-03T16:00:00Z' },
+			{ game_public_id: 'placeholder', team_a_public_id: 'home-id', team_a_name_en: 'Home Club', team_b_public_id: 'away-id', team_b_name_en: 'Away Club', score_a: null, score_b: null, status: 'SCHEDULED', time: '2022-01-04T16:00:00Z' },
+			{ game_public_id: 'later-final', team_a_public_id: 'home-id', team_a_name_en: 'Home Club', team_b_public_id: 'away-id', team_b_name_en: 'Away Club', score_a: 90, score_b: 80, status: 'CONFIRMED', time: '2022-01-10T16:00:00Z' },
+		] };
+		const result = await transformEurope(rawDir, '2021', { competitions: ['korisliiga'], schedule });
+		assert.equal(result.europe_games.find(game => game.id === 'F2021_completed').game_state, 'final');
+		assert.equal(result.europe_games.find(game => game.id === 'F2021_completed').home_score, 82);
+		assert.equal(result.europe_games.find(game => game.id === 'F2021_forfeit').game_state, 'forfeit');
+		assert.equal(result.europe_games.find(game => game.id === 'F2021_forfeit').away_score, 40);
+		assert.equal(result.europe_games.some(game => game.id === 'F2021_placeholder'), false);
+	} finally {
+		await fs.rm(root, { recursive: true, force: true });
+	}
+});
+
 test('Korisliiga schedule promotes only explicitly PBP-verified scores when status is missing', async () => {
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), 'korisliiga-verified-final-'));
 	const rawDir = path.join(root, 'raw');

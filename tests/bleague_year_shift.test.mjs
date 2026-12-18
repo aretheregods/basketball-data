@@ -101,17 +101,17 @@ describe('BLeagueHarvester year-shift refusal', () => {
 		// network is replaced by a stub that serves one fixture on its shifted date only.
 		const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bleague-harvest-shift-'));
 		await fs.writeFile(
-			path.join(directory, 'schedule_2025.json'),
+			path.join(directory, 'schedule_2026.json'),
 			JSON.stringify({
-				season: '2025',
+				season: '2026',
 				data: [{ scheduleKey: '506379', gameDate: '2026-09-25', gameState: 'final' }],
 			}),
 			'utf8'
 		);
 		const harvester = new BLeagueHarvester(null);
-		harvester.schedulePath = path.join(directory, 'schedule_2026.json');
+		harvester.schedulePath = path.join(directory, 'schedule_2027.json');
 		harvester.requestDelayMs = 0;
-				harvester.request = async (url) => {
+		harvester.request = async (url) => {
 			if (!url.includes('year=2027&mon=09&day=25')) return { topics: [] };
 			// One fixture the prior payload already places a year earlier, and one genuine new
 			// fixture on the same day, so the persisted payload shows only the second.
@@ -125,8 +125,8 @@ describe('BLeagueHarvester year-shift refusal', () => {
 			};
 		};
 
-		const slugs = await harvester.getSeasonGameSlugs(2026);
-		assert.deepEqual(slugs, ['琉球-vs-大阪-BLEAGUE2026_506500']);
+		const slugs = await harvester.getSeasonGameSlugs(2027);
+		assert.deepEqual(slugs, ['琉球-vs-大阪-BLEAGUE2027_506500']);
 		assert.equal(harvester.yearShiftedGames.length, 1);
 		assert.equal(harvester.yearShiftedGames[0].scheduleKey, '506379');
 		assert.equal(harvester.yearShiftedGames[0].date, '2027-09-25');

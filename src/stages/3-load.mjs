@@ -480,6 +480,25 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 				console.log(`🗑️ Clearing old database records for ${leagueId.toUpperCase()} - ${year}${windowGameIds ? ' (loaded games only)' : ''}...`);
 				clearSeasonStats(db, { league: leagueId, season: String(year), gameIds: windowGameIds });
 
+				// A full-season Europe load is the authoritative snapshot for the competitions
+				// present in it. Remove stale catalog games that the transform no longer emits,
+				// such as resolved-out playoff placeholders. Windowed refreshes keep other games.
+				if (!windowGameIds && Array.isArray(leagueData.europe_games) && leagueData.europe_games.length > 0) {
+					const idsByCompetition = new Map();
+					for (const game of leagueData.europe_games) {
+						const competitionId = String(game.competition_id || '').trim();
+						if (!competitionId) continue;
+						if (!idsByCompetition.has(competitionId)) idsByCompetition.set(competitionId, []);
+						idsByCompetition.get(competitionId).push(String(game.id));
+					}
+					for (const [competitionId, gameIds] of idsByCompetition) {
+						const placeholders = gameIds.map(() => '?').join(', ');
+						const removed = Number(db.prepare(`DELETE FROM games WHERE season_id = ? AND competition_id = ? AND id NOT IN (${placeholders})`)
+							.run(String(year), competitionId, ...gameIds).changes);
+						if (removed > 0) console.log(`🧹 Reconciled ${removed} stale ${competitionId} game(s) from ${year}.`);
+					}
+				}
+
 				// Normalize the 'league' column to the league ID (stat rows carry competition IDs)
 				for (const player of leagueData.players) player.league = leagueId;
 				for (const team of leagueData.teams) team.league = leagueId;
