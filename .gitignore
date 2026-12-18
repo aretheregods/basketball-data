@@ -157,3 +157,4 @@ data/SQL/*.sqlite
 data/raw/
 data/transformed/
 data/temp/
+data/context/

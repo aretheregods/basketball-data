@@ -113,12 +113,26 @@ async function plan() {
 		return { codes: [...INTRADAY_LEAGUES], since: lookback, detail: `every league, ${lookbackDays}-day window` };
 	}
 	const leagues = [];
+	let readable = 0;
 	for (const code of INTRADAY_LEAGUES) {
-		leagues.push({
-			code,
-			games: await readPublishedSlates({ base, code, now }),
-			freshness: await readFreshness({ base, code }),
-		});
+		try {
+			leagues.push({
+				code,
+				games: await readPublishedSlates({ base, code, now }),
+				freshness: await readFreshness({ base, code }),
+			});
+			readable += 1;
+		} catch (error) {
+			leagues.push({
+				code,
+				games: [],
+				freshness: null,
+				readError: error instanceof Error ? error.message : String(error),
+			});
+		}
+	}
+	if (readable === 0) {
+		throw new Error(`No league catalog could be read from ${base}: ${leagues.map((league) => `${league.code}: ${league.readError}`).join('; ')}`);
 	}
 	// Same rule as the gate: a catalog that already holds every result is not work, however
 	// a stale slate row looks.
