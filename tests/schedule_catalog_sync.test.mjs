@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { initDatabase, loadStage } from '../src/stages/3-load.mjs';
 import { transformStage } from '../src/stages/2-transform.mjs';
 import { resolveSupportedEuropeanLeagueIds, syncStage } from '../src/stages/4-sync.mjs';
-import { buildScheduleCatalogSync, readScheduleCatalog, readScheduleSourceMetadata, resolveD1DatabaseName } from '../src/stages/schedule-catalog-sync.mjs';
+import { buildScheduleCatalogSync, compareScheduleCatalogVersion, readScheduleCatalog, readScheduleSourceMetadata, resolveD1DatabaseName } from '../src/stages/schedule-catalog-sync.mjs';
 import { EUROPE_LEAGUE_REGISTRY } from '../src/db/europe_league_registry.mjs';
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -493,12 +493,12 @@ test('NBA transform preserves absent provider counts as null and observed zero c
 			db.close();
 		}
 		await syncStage('nba', '2097', { databaseName: 'sports-data-nba', databaseDirectory, tempDirectory, scheduleRoot: root, workspaceRoot: repositoryRoot });
-		const manifestName = (await fs.readdir(tempDirectory)).find((name) => name.endsWith('.manifest.json'));
-		assert.ok(manifestName, 'Stage 4 should emit a manifest');
-		const manifest = JSON.parse(await fs.readFile(path.join(tempDirectory, manifestName), 'utf8'));
+		const publishDirectory = path.join(tempDirectory, 'publish', 'nba', '2097', 'sports-data-nba', 'artifact');
+		const manifestPath = path.join(publishDirectory, 'manifest.json');
+		const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
 		const statsChunk = manifest.importBatch.chunks.find((chunk) => chunk.recordType === 'team_game_stats');
 		assert.ok(statsChunk, 'manifest should include team stats');
-		const chunk = JSON.parse(await fs.readFile(path.join(tempDirectory, statsChunk.file), 'utf8'));
+		const chunk = JSON.parse(await fs.readFile(path.join(publishDirectory, statsChunk.file), 'utf8'));
 		const manifestHome = chunk.rows.find((row) => row.record.team_id === 1).record;
 		assert.equal(manifestHome.fg3m, null);
 		assert.equal(manifestHome.fg3a, null);
@@ -705,13 +705,15 @@ test('Stage 4 dry run exports a season catalog for its mapped service without to
 			// Keep this test hermetic: do not read the repository's real PBP archive.
 			transformedRoot: path.join(root, 'transformed'),
 		});
-		const files = await fs.readdir(tempDirectory);
-		assert.equal(files.length, 3);
-		const sqlFile = files.find((file) => file.endsWith('.sql'));
-		const manifestFile = files.find((file) => file.endsWith('.manifest.json'));
-		assert.match(sqlFile, /^temp_delta_nba_2026_.*\.sql$/);
-		const sql = await fs.readFile(path.join(tempDirectory, sqlFile), 'utf8');
-		const manifest = JSON.parse(await fs.readFile(path.join(tempDirectory, manifestFile), 'utf8'));
+		const publishDirectory = path.join(tempDirectory, 'publish', 'nba', '2026', 'sports-data-nba', 'artifact');
+		const files = await fs.readdir(publishDirectory);
+		assert.ok(files.includes('delta.sql'));
+		assert.ok(files.includes('manifest.json'));
+		assert.ok(files.includes('chunks'));
+		const sqlFile = 'delta.sql';
+		const manifestFile = 'manifest.json';
+		const sql = await fs.readFile(path.join(publishDirectory, sqlFile), 'utf8');
+		const manifest = JSON.parse(await fs.readFile(path.join(publishDirectory, manifestFile), 'utf8'));
 		assert.equal(manifest.databaseName, 'sports-data-nba');
 		assert.equal(manifest.targetMode, 'artifact_only');
 		assert.equal(manifest.counts.games, 1);
@@ -747,6 +749,18 @@ test('Stage 4 dry run exports a season catalog for its mapped service without to
 	} finally {
 		await fs.rm(root, { recursive: true, force: true });
 	}
+});
+
+test('schedule catalog comparison reports an unchanged deterministic version', () => {
+	const sync = buildScheduleCatalogSync(catalog);
+	assert.equal(compareScheduleCatalogVersion(sync, sync.sourceVersion).changed, false);
+	assert.deepEqual(compareScheduleCatalogVersion(sync, 'older-version'), {
+		changed: true,
+		sourceVersion: sync.sourceVersion,
+		publishedVersion: 'older-version',
+	});
+	assert.equal(compareScheduleCatalogVersion(sync, null).changed, true);
+	assert.equal(compareScheduleCatalogVersion(null, null).changed, false);
 });
 
 test('a forfeit result survives a later scheduled catalog refresh', () => {

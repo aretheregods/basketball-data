@@ -122,6 +122,23 @@ export function buildScheduleCatalogSync(catalog) {
 }
 
 /**
+ * @description Compares a deterministic schedule catalog version with the last accepted
+ * published version, so unchanged catalog content is never exported or chunked again.
+ * @param {{sourceVersion?: string}|null} catalogSync - Built catalog sync result, if any.
+ * @param {string|null|undefined} publishedSourceVersion - Last accepted published version.
+ * @returns {{changed: boolean, sourceVersion: string|null, publishedVersion: string|null}}
+ */
+export function compareScheduleCatalogVersion(catalogSync, publishedSourceVersion = null) {
+	const sourceVersion = catalogSync?.sourceVersion ?? null;
+	const publishedVersion = publishedSourceVersion ?? null;
+	return {
+		changed: Boolean(sourceVersion && sourceVersion !== publishedVersion),
+		sourceVersion,
+		publishedVersion,
+	};
+}
+
+/**
  * @description Reads one season's schedule catalog from an ETL SQLite database when present.
  * @param {import('node:sqlite').DatabaseSync} db - Local league database.
  * @param {string|number} season - Season key used in `games.season_id`.

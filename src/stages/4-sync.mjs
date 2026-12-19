@@ -29,19 +29,32 @@ function escapeSqlValue(val) {
 }
 
 /**
- * @description Generates INSERT OR REPLACE SQL statements for a given collection.
+ * @description Generates guarded upsert SQL statements for a given collection.
+ *
+ * The audit artifact uses the same guarded shape as the importer: an unchanged row is
+ * matched but not written. This keeps the retained `delta.sql` from describing a bulk
+ * rewrite of rows whose content did not change.
  * @param {string} tableName - The name of the database table
  * @param {Record<string, any>[]} rows - The array of rows to format
- * @returns {string[]} - The generated SQL insert/replace statements
+ * @returns {string[]} - The generated SQL guarded upsert statements
  */
 function generateInsertStatements(tableName, rows) {
+	const primaryKey = tableName === 'player_game_stats'
+		? ['game_id', 'team_id', 'player_id']
+		: ['game_id', 'team_id'];
 	const sqlLines = [];
 	for (const row of rows) {
 		// Filter out 'synced' column for production DB sync
 		// Provider-specific JSON belongs in immutable stat observations, not the fixed D1 projection schema.
 		const cols = Object.keys(row).filter(k => k !== 'synced' && !(tableName === 'team_game_stats' && k === 'provider_metrics'));
 		const vals = cols.map(c => escapeSqlValue(row[c]));
-		sqlLines.push(`INSERT OR REPLACE INTO ${tableName} (${cols.join(', ')}) VALUES (${vals.join(', ')});`);
+		const updates = cols.filter(col => !primaryKey.includes(col));
+		const guard = cols.map(col => `${tableName}.${col} IS NOT excluded.${col}`).join(' OR ');
+		sqlLines.push(
+			`INSERT INTO ${tableName} (${cols.join(', ')}) VALUES (${vals.join(', ')}) ` +
+			`ON CONFLICT(${primaryKey.join(',')}) DO UPDATE SET ${updates.map(col => `${col}=excluded.${col}`).join(',')} ` +
+			`WHERE ${guard};`
+		);
 	}
 	return sqlLines;
 }
@@ -139,6 +152,34 @@ async function writePublishState(publishDirectory, state) {
 }
 
 /**
+ * @description Merges the pending catalog/PBP fingerprints of a completed bundle into the
+ * published state, so a resumed publish does not re-export unchanged content.
+ * @param {Record<string, any>} previousState - State of the resumed bundle.
+ * @returns {Record<string, any>} Completed state with published fields updated.
+ */
+function completeResumedState(previousState) {
+	const now = new Date().toISOString();
+	const publishedCatalog = previousState.pendingCatalogSourceVersion !== undefined
+		? previousState.pendingCatalogSourceVersion
+		: (previousState.publishedCatalogSourceVersion ?? null);
+	const publishedPbp = {
+		...(previousState.publishedPbpGames ?? {}),
+		...(previousState.pendingPbpGames ?? {}),
+	};
+	const state = {
+		...previousState,
+		publishedCatalogSourceVersion: publishedCatalog,
+		publishedPbpGames: publishedPbp,
+		status: 'complete',
+		updatedAt: now,
+		completedAt: now,
+	};
+	delete state.pendingCatalogSourceVersion;
+	delete state.pendingPbpGames;
+	return state;
+}
+
+/**
  * @description Confirms a preserved bundle is still intact (manifest plus every chunk
  * byte and hash) before it is replayed against the target.
  * @param {string} publishDirectory - Bundle directory.
@@ -188,8 +229,9 @@ async function syncSingleLeague(leagueId, year, options) {
 	// Finish that exact import first (resuming from its committed receipts), so a quota
 	// stop can never leave a half-applied import behind as the only record of the publish.
 	const publishDirectory = resolvePublishDirectory(options.tempDirectory || 'data/temp', leagueId, year, dbName, publishMode);
+	let publishState = publishMode !== 'artifact' ? await readPublishState(publishDirectory) : null;
 	if (publishMode !== 'artifact') {
-		const previousState = await readPublishState(publishDirectory);
+		const previousState = publishState;
 		if (previousState && previousState.status !== 'complete' && previousState.status !== 'abandoned') {
 			const previousManifestPath = path.join(publishDirectory, 'manifest.json');
 			if (await verifyPublishBundle(publishDirectory, previousManifestPath)) {
@@ -200,14 +242,18 @@ async function syncSingleLeague(leagueId, year, options) {
 					const previousConfigPath = options.workerConfig || await resolveWorkerConfig(leagueId, workspaceRoot);
 					await runImportBatch(previousManifestPath, workspaceRoot, { remote: true, configPath: previousConfigPath });
 				}
-				await writePublishState(publishDirectory, { ...previousState, status: 'complete', updatedAt: new Date().toISOString(), completedAt: new Date().toISOString() });
+				publishState = completeResumedState(previousState);
+				await writePublishState(publishDirectory, publishState);
 				console.log(`✅ Resumed publish complete; assembling a fresh delta for rows still unsynced.`);
 			} else {
 				console.warn(`⚠️ Preserved publish bundle for ${leagueId.toUpperCase()} - ${year} no longer matches its manifest; starting a new bundle.`);
-				await writePublishState(publishDirectory, { ...previousState, status: 'abandoned', updatedAt: new Date().toISOString() });
+				publishState = { ...previousState, status: 'abandoned', updatedAt: new Date().toISOString() };
+				await writePublishState(publishDirectory, publishState);
 			}
 		}
 	}
+	const lastPublishedCatalogVersion = publishState?.publishedCatalogSourceVersion ?? null;
+	const lastPublishedPbpGames = publishState?.publishedPbpGames ?? {};
 
 	const databasePath = path.resolve(options.databaseDirectory || 'data/SQL', `${leagueId.toUpperCase()}.sqlite`);
 	console.log(`💾 Querying local staging database [${databasePath}] for ${options.fullRefresh ? 'full season rows' : 'unsynced rows'}...`);
@@ -220,6 +266,11 @@ async function syncSingleLeague(leagueId, year, options) {
 	let pbpEvents = [];
 	let pbpStints = [];
 	let pbpPeriodRows = [];
+	let statsSnapshotComplete = false;
+	const pbpFingerprints = new Map();
+	const changedPbpGameIds = new Set();
+	/** Fingerprints of the PBP games included in this bundle (for publish state). */
+	const nextPbpFingerprints = {};
 
 	// Scores-only publishes the schedule/game rows and leaves the season's stat and PBP
 	// tables alone. The intraday refresh needs exactly that: a slate is read from `games`,
@@ -227,13 +278,25 @@ async function syncSingleLeague(leagueId, year, options) {
 	// write budget cannot pay for. The daily run still publishes the stats.
 	const scoresOnly = options.scoresOnly === true;
 	try {
-		const syncStateFilter = options.fullRefresh ? '' : ' AND synced = 0';
 		if (!scoresOnly) {
-			playersToSync = db.prepare(`SELECT * FROM player_game_stats WHERE league = ? AND season = ?${syncStateFilter}`)
+			// Only rows whose content changed since the last publish are pending (synced=0).
+			const pendingPlayers = db.prepare('SELECT * FROM player_game_stats WHERE league = ? AND season = ? AND synced = 0')
 				.all(leagueId, String(year));
-
-			teamsToSync = db.prepare(`SELECT * FROM team_game_stats WHERE league = ? AND season = ?${syncStateFilter}`)
+			const pendingTeams = db.prepare('SELECT * FROM team_game_stats WHERE league = ? AND season = ? AND synced = 0')
 				.all(leagueId, String(year));
+			// `fullRefresh` is an explicit operator backfill: it re-exports the whole season as a
+			// complete snapshot only when at least one stat row actually changed, so an
+			// unchanged season cannot trigger a season-wide D1 rewrite.
+			if (options.fullRefresh && (pendingPlayers.length > 0 || pendingTeams.length > 0)) {
+				playersToSync = db.prepare('SELECT * FROM player_game_stats WHERE league = ? AND season = ?')
+					.all(leagueId, String(year));
+				teamsToSync = db.prepare('SELECT * FROM team_game_stats WHERE league = ? AND season = ?')
+					.all(leagueId, String(year));
+				statsSnapshotComplete = true;
+			} else {
+				playersToSync = pendingPlayers;
+				teamsToSync = pendingTeams;
+			}
 		}
 		// Each accepted league is synchronized from its own SQLite database, so the
 		// season key is the safe scope even when competition IDs use provider aliases.
@@ -272,6 +335,13 @@ async function syncSingleLeague(leagueId, year, options) {
 					|| clockSeconds(right.start_clock) - clockSeconds(left.start_clock)
 					|| (String(left.stint_id) < String(right.stint_id) ? -1 : String(left.stint_id) > String(right.stint_id) ? 1 : 0));
 				stintsByGame.set(gameId, ordered.map((stint, index) => ({ ...stint, sequence: index + 1 })));
+			}
+			for (const [gameId, events] of eventsByGame) {
+				pbpFingerprints.set(String(gameId), createHash('sha256')
+					.update(JSON.stringify(events))
+					.update('|')
+					.update(JSON.stringify(stintsByGame.get(gameId) ?? []))
+					.digest('hex'));
 			}
 			pbpArchives = [...eventsByGame.entries()].map(([gameId, events]) => ({
 				game_id: gameId, source: 'basketball-data normalized archive', transform_version: 'stage2-v1',
@@ -365,30 +435,63 @@ async function syncSingleLeague(leagueId, year, options) {
 			} catch (error) {
 				if (error.code !== 'ENOENT') throw error;
 			}
+			for (const archive of pbpArchives) {
+				const gameId = String(archive.game_id);
+				if (pbpFingerprints.has(gameId)) continue;
+				pbpFingerprints.set(gameId, createHash('sha256').update(JSON.stringify({
+					transform_version: archive.transform_version ?? null,
+					completeness: archive.completeness ?? null,
+					event_count: archive.event_count ?? 0,
+					stint_count: archive.stint_count ?? 0,
+					event_sha256: archive.event_sha256 ?? null,
+				})).digest('hex'));
+			}
+			// Export only games whose PBP changed since the last accepted publish.
+			for (const [gameId, fingerprint] of pbpFingerprints) {
+				if (lastPublishedPbpGames[gameId] === fingerprint) continue;
+				changedPbpGameIds.add(gameId);
+				nextPbpFingerprints[gameId] = fingerprint;
+			}
+			pbpArchives = pbpArchives.filter((archive) => changedPbpGameIds.has(String(archive.game_id)));
+			pbpPeriodRows = pbpPeriodRows.filter((row) => changedPbpGameIds.has(String(row.game_id)));
 		}
 	} catch (error) {
 		console.warn(`⚠️ Failed to query local database. Have you run the load stage first? ${error.message}`);
 		db.destroy();
-		return { players: 0, teams: 0 };
+		return { players: 0, teams: 0, changed: false };
 	}
 
 	const localCatalog = readScheduleCatalog(db, year, leagueId, options.scheduleRoot || process.cwd());
 	const catalogSync = localCatalog.available ? buildScheduleCatalogSync(localCatalog) : null;
-	const catalogRows = catalogSync?.counts.games ?? 0;
-	if (playersToSync.length === 0 && teamsToSync.length === 0 && catalogRows === 0 && pbpArchives.length === 0 && pbpEvents.length === 0 && pbpStints.length === 0) {
-		console.log(`✅ No unsynced stats or schedule catalog rows found for ${leagueId.toUpperCase()} - ${year}.\n`);
+	const catalogHasRecords = Boolean(catalogSync && (
+		catalogSync.counts.competitions + catalogSync.counts.teams + catalogSync.counts.games
+	) > 0);
+	const catalogChanged = Boolean(
+		catalogSync && catalogHasRecords && catalogSync.sourceVersion !== lastPublishedCatalogVersion
+	);
+	const catalogToExport = catalogChanged ? catalogSync : null;
+	const catalogSourceVersionForState = catalogChanged
+		? catalogSync.sourceVersion
+		: (lastPublishedCatalogVersion ?? (catalogHasRecords ? catalogSync.sourceVersion : null));
+	const catalogRows = catalogToExport?.counts.games ?? 0;
+	const pbpChanged = changedPbpGameIds.size > 0;
+	const statsChanged = playersToSync.length > 0 || teamsToSync.length > 0;
+	if (!statsChanged && !catalogChanged && !pbpChanged) {
+		console.log(`✅ No publishable changes for ${leagueId.toUpperCase()} - ${year}; skipping catalog, stats and PBP export.\n`);
 		db.destroy();
-		return { players: 0, teams: 0 };
+		return { players: 0, teams: 0, catalog: 0, changed: false, skipped: true };
 	}
 
-	console.log(`📦 Found ${playersToSync.length} unsynced players, ${teamsToSync.length} unsynced team stats, ${catalogRows} schedule games, ${pbpArchives.length} PBP archive dispositions, ${pbpEvents.length} PBP events, and ${pbpStints.length} stints.`);
+	console.log(`📦 Publishable changes: ${playersToSync.length} player stats, ${teamsToSync.length} team stats, ${catalogRows} schedule games, ${pbpArchives.length} PBP archive rows, ${pbpPeriodRows.length} PBP period documents.`);
 	if (scoresOnly) console.log('🎯 Scores-only publish: schedule and game rows only; stats and PBP are left to the daily refresh.');
-	if (catalogSync) {
-		console.log(`🗂️ Schedule catalog ${catalogSync.sourceVersion.slice(0, 12)}: ${catalogSync.counts.competitions} competitions, ${catalogSync.counts.teams} teams, ${catalogSync.counts.games} games, ${catalogSync.counts.skippedGames} skipped for unresolved team IDs.`);
+	if (catalogToExport) {
+		console.log(`🗂️ Schedule catalog ${catalogToExport.sourceVersion.slice(0, 12)}: ${catalogToExport.counts.competitions} competitions, ${catalogToExport.counts.teams} teams, ${catalogToExport.counts.games} games, ${catalogToExport.counts.skippedGames} skipped for unresolved team IDs.`);
 		const sourceMetadata = readScheduleSourceMetadata(leagueId, year);
 		if (sourceMetadata) {
 			console.log(`🧾 Schedule source ${sourceMetadata.file}: timestamp=${sourceMetadata.sourceTimestamp ?? 'unavailable'}, providerVersion=${sourceMetadata.providerVersion ?? 'unavailable'}.`);
 		}
+	} else if (catalogSync && catalogHasRecords) {
+		console.log(`🗂️ Schedule catalog unchanged (${catalogSync.sourceVersion.slice(0, 12)}); skipping catalog export.`);
 	}
 
 	// Create temp SQL file
@@ -400,7 +503,7 @@ async function syncSingleLeague(leagueId, year, options) {
 
 	const playerStatements = generateInsertStatements('player_game_stats', playersToSync);
 	const teamStatements = generateInsertStatements('team_game_stats', teamsToSync);
-	const catalogStatements = catalogSync?.sql ? [catalogSync.sql] : [];
+	const catalogStatements = catalogToExport?.sql ? [catalogToExport.sql] : [];
 	const sqlContent = [...catalogStatements, ...playerStatements, ...teamStatements].join('\n');
 
 	await fs.writeFile(tempFilePath, sqlContent, 'utf8');
@@ -410,15 +513,15 @@ async function syncSingleLeague(leagueId, year, options) {
 	const importBatch = buildImportBatch({
 		leagueId,
 		season: year,
-		sourceVersion: catalogSync?.sourceVersion ?? null,
+		sourceVersion: catalogSourceVersionForState,
 		transformVersion: 'stage2-v1',
-		snapshotMode: options.fullRefresh ? 'complete' : 'delta',
+		snapshotMode: statsSnapshotComplete ? 'complete' : 'delta',
 		target: { service: await resolveWorkerService(leagueId, workspaceRoot), databaseName: dbName },
 		filePrefix: importDirectoryName,
 		groups: {
-			competitions: catalogSync?.records?.competitions ?? [],
-			teams: catalogSync?.records?.teams ?? [],
-			games: catalogSync?.records?.games ?? [],
+			competitions: catalogToExport?.records?.competitions ?? [],
+			teams: catalogToExport?.records?.teams ?? [],
+			games: catalogToExport?.records?.games ?? [],
 			team_game_stats: teamsToSync,
 			player_game_stats: playersToSync,
 			historical_pbp_archives: pbpArchives,
@@ -450,63 +553,86 @@ async function syncSingleLeague(leagueId, year, options) {
 		generatedAt: new Date().toISOString(),
 		artifact: path.basename(tempFilePath),
 		artifactSha256: createHash('sha256').update(sqlContent).digest('hex'),
-		sourceVersion: catalogSync?.sourceVersion ?? null,
+		sourceVersion: catalogSourceVersionForState,
 		counts: {
-			competitions: catalogSync?.counts.competitions ?? 0,
-			teams: catalogSync?.counts.teams ?? teamsToSync.length,
-			games: catalogSync?.counts.games ?? 0,
+			competitions: catalogToExport?.counts.competitions ?? 0,
+			teams: catalogToExport?.counts.teams ?? 0,
+			games: catalogToExport?.counts.games ?? 0,
 			players: playersToSync.length,
 			teamStats: teamsToSync.length,
-			skippedGames: catalogSync?.counts.skippedGames ?? 0,
+			skippedGames: catalogToExport?.counts.skippedGames ?? 0,
 		},
 		importBatch: importBatch.manifest,
 		targetMode: remote ? 'remote' : local ? 'local' : 'artifact_only',
 	};
 	await fs.writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 	console.log(`🧾 Import manifest written to ${manifestPath}`);
+	const publishedPbpGames = scoresOnly
+		? lastPublishedPbpGames
+		: { ...lastPublishedPbpGames, ...nextPbpFingerprints };
+	const publishedCatalogSourceVersion = catalogChanged
+		? catalogToExport.sourceVersion
+		: lastPublishedCatalogVersion;
 	if (publishMode !== 'artifact') {
-		await writePublishState(publishDirectory, {
+		const pendingState = {
 			leagueId,
 			season: String(year),
 			databaseName: dbName,
 			mode: publishMode,
+			publishedCatalogSourceVersion: lastPublishedCatalogVersion,
+			publishedPbpGames: lastPublishedPbpGames,
 			importId: importBatch.manifest.importId,
 			manifestFile: path.basename(manifestPath),
 			expectedChunks: importBatch.manifest.chunks.length,
 			status: 'pending',
 			updatedAt: new Date().toISOString(),
-		});
+		};
+		if (catalogChanged) pendingState.pendingCatalogSourceVersion = catalogToExport.sourceVersion;
+		if (!scoresOnly) pendingState.pendingPbpGames = nextPbpFingerprints;
+		await writePublishState(publishDirectory, pendingState);
 	}
+	const markComplete = async () => {
+		const state = { ...(await readPublishState(publishDirectory)), status: 'complete', updatedAt: new Date().toISOString(), completedAt: new Date().toISOString(), publishedCatalogSourceVersion, publishedPbpGames };
+		delete state.pendingCatalogSourceVersion;
+		delete state.pendingPbpGames;
+		await writePublishState(publishDirectory, state);
+	};
 
 	if (!remote && !local) {
 		console.log(`📦 [ARTIFACT ONLY] No D1 write was performed. Review the SQL and manifest before applying.`);
 		db.destroy();
-		return { players: playersToSync.length, teams: teamsToSync.length, catalog: catalogRows, artifactPath: tempFilePath, manifestPath };
+		return { players: playersToSync.length, teams: teamsToSync.length, catalog: catalogRows, changed: true, artifactPath: tempFilePath, manifestPath };
 	}
 
 	try {
 		const configPath = options.workerConfig || await resolveWorkerConfig(leagueId, workspaceRoot);
 		if (local) {
 			await runImportBatch(manifestPath, workspaceRoot, { persistTo: options.persistTo });
-			await writePublishState(publishDirectory, { ...(await readPublishState(publishDirectory)), status: 'complete', updatedAt: new Date().toISOString(), completedAt: new Date().toISOString() });
+			await markComplete();
 			console.log(`✅ Local D1 import complete. Source rows remain eligible for later remote sync.`);
-			return { players: playersToSync.length, teams: teamsToSync.length, catalog: catalogRows, artifactPath: tempFilePath, manifestPath };
+			return { players: playersToSync.length, teams: teamsToSync.length, catalog: catalogRows, changed: true, artifactPath: tempFilePath, manifestPath };
 		}
 		await runImportBatch(manifestPath, workspaceRoot, { remote: true, configPath });
-		await writePublishState(publishDirectory, { ...(await readPublishState(publishDirectory)), status: 'complete', updatedAt: new Date().toISOString(), completedAt: new Date().toISOString() });
+		await markComplete();
 
-		// If successful, update synced flag to 1 locally
-		console.log(`📝 Updating 'synced' flag to 1 in local staging database...`);
+		// Mark only the exact stat rows included in this manifest as synced. A row that
+		// arrived after collection keeps synced=0 and is published by the next delta.
+		console.log(`📝 Updating 'synced' flag to 1 for the ${playersToSync.length + teamsToSync.length} published stat rows...`);
 
-		db.exec('BEGIN TRANSACTION');
+				db.exec('BEGIN TRANSACTION');
 		try {
-			if (playersToSync.length > 0) {
-				db.prepare(`UPDATE player_game_stats SET synced = 1 WHERE league = ? AND season = ? AND synced = 0`)
-					.run(leagueId, String(year));
+			const markPlayer = db.prepare('UPDATE player_game_stats SET synced = 1 WHERE league = ? AND season = ? AND game_id = ? AND team_id = ? AND player_id = ?');
+			const markPlayerWithoutTeam = db.prepare('UPDATE player_game_stats SET synced = 1 WHERE league = ? AND season = ? AND game_id = ? AND player_id = ?');
+			for (const row of playersToSync) {
+				if (row.team_id !== undefined && row.team_id !== null) {
+					markPlayer.run(leagueId, String(year), String(row.game_id), String(row.team_id), String(row.player_id));
+				} else {
+					markPlayerWithoutTeam.run(leagueId, String(year), String(row.game_id), String(row.player_id));
+				}
 			}
-			if (teamsToSync.length > 0) {
-				db.prepare(`UPDATE team_game_stats SET synced = 1 WHERE league = ? AND season = ? AND synced = 0`)
-					.run(leagueId, String(year));
+			const markTeam = db.prepare('UPDATE team_game_stats SET synced = 1 WHERE league = ? AND season = ? AND game_id = ? AND team_id = ?');
+			for (const row of teamsToSync) {
+				markTeam.run(leagueId, String(year), String(row.game_id), String(row.team_id));
 			}
 			db.exec('COMMIT');
 		} catch (trxError) {
@@ -515,7 +641,7 @@ async function syncSingleLeague(leagueId, year, options) {
 		}
 
 		console.log(`✅ Stage 4 [SYNC] complete for ${leagueId.toUpperCase()} → ${dbName}.`);
-		return { players: playersToSync.length, teams: teamsToSync.length, catalog: catalogRows };
+		return { players: playersToSync.length, teams: teamsToSync.length, catalog: catalogRows, changed: true };
 	} catch (error) {
 		console.error(`❌ Wrangler Sync Failure for ${leagueId.toUpperCase()}:`, error.message);
 		console.warn(`⚠️ The publish bundle has been preserved at ${publishDirectory}; re-running the same sync resumes from its committed chunks.`);

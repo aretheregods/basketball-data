@@ -9,11 +9,14 @@
  *
  * Modes:
  *   intraday  the gate decides which leagues are due, scores only (default)
- *   daily     every league, stats and schedule rows, recent window
- *   weekly    every league, play-by-play included, recent window
+ *   daily     active/due leagues only, stats and schedule rows, recent window
+ *   weekly    active/due leagues only, play-by-play included, recent window
  *
- * A window bounds the rebuild; the publish still sends every row the local catalog marks
- * as unsynced, so a run that missed its turn is not lost.
+ * Every mode uses the same bounded published-catalog/freshness gate: an out-of-season
+ * or fully settled league such as WNBA in December is skipped instead of refreshing and
+ * republishing stale rows. A gate read error fails that league loudly and never widens
+ * the run to a full-season pull for all leagues. Stage 4 is change-aware, so a league
+ * whose refresh produced no changed rows performs no remote sync.
  *
  * Usage:
  *   node scripts/refresh_local.mjs [--mode=intraday|daily|weekly] [--dry-run]
@@ -34,23 +37,102 @@ const lockPath = path.join(root, 'logs', 'refresh-local.lock');
 /**
  * @description Reads a `--name=value` argument.
  * @param {string} name - Argument name without dashes.
+ * @param {string[]} [argv] - Arguments to read (defaults to process.argv).
  * @returns {string|undefined} Argument value.
  */
-function arg(name) {
+function arg(name, argv = process.argv.slice(2)) {
 	const prefix = `--${name}=`;
-	return process.argv.slice(2).find((value) => value.startsWith(prefix))?.slice(prefix.length);
+	return argv.find((value) => value.startsWith(prefix))?.slice(prefix.length);
 }
 
-const mode = arg('mode') ?? 'intraday';
-if (!['intraday', 'daily', 'weekly'].includes(mode)) {
-	throw new Error(`--mode must be intraday, daily or weekly (got "${mode}")`);
-}
-const dryRun = process.argv.includes('--dry-run');
-const syncTarget = process.argv.includes('--no-sync') ? 'none' : 'remote';
-const base = (arg('base') ?? process.env.INTRADAY_API_BASE ?? 'https://sports-data-web-staging.likelyhigh.workers.dev').replace(/\/$/, '');
-const lookbackDays = Number(arg('days') ?? 7);
-if (!Number.isInteger(lookbackDays) || lookbackDays < 1 || lookbackDays > 60) {
-	throw new Error('--days must be an integer between 1 and 60');
+/**
+ * @description Decides which leagues to refresh and from which date for any mode.
+ *
+ * Daily and weekly used to ignore the gate and run all nine leagues; they now use the
+ * same bounded published-catalog/freshness/due logic as intraday. A league whose gate
+ * read failed is reported as an error and excluded from the refresh set instead of
+ * triggering a full-season pull.
+ * @param {{mode: string, base: string, now?: Date, lookbackDays?: number,
+ *   readSlates?: typeof readPublishedSlates, readFreshnessImpl?: typeof readFreshness}} input
+ * @returns {Promise<{codes: string[], since: string|undefined, detail: string,
+ *   errors: Array<{code: string, error: string}>}>} The refresh plan.
+ */
+export async function planRefresh({
+	mode,
+	base,
+	now = new Date(),
+	lookbackDays = 7,
+	readSlates = readPublishedSlates,
+	readFreshnessImpl = readFreshness,
+}) {
+	if (!['intraday', 'daily', 'weekly'].includes(mode)) {
+		throw new Error(`--mode must be intraday, daily or weekly (got "${mode}")`);
+	}
+	if (!Number.isInteger(lookbackDays) || lookbackDays < 1 || lookbackDays > 60) {
+		throw new Error('--days must be an integer between 1 and 60');
+	}
+	const leagues = [];
+	let readable = 0;
+	for (const code of INTRADAY_LEAGUES) {
+		try {
+			leagues.push({
+				code,
+				games: await readSlates({ base, code, now }),
+				freshness: await readFreshnessImpl({ base, code }),
+			});
+			readable += 1;
+		} catch (error) {
+			leagues.push({
+				code,
+				games: [],
+				freshness: null,
+				readError: error instanceof Error ? error.message : String(error),
+			});
+		}
+	}
+	if (readable === 0) {
+		throw new Error(`No league catalog could be read from ${base}: ${leagues.map((league) => `${league.code}: ${league.readError}`).join('; ')}`);
+	}
+	const errors = [];
+	const skipped = [];
+	// Same rule as the gate: a catalog that already holds every result is not work, however
+	// a stale slate row looks.
+	const due = [];
+	for (const entry of selectDueLeagues(leagues, { now })) {
+		if (entry.readError) {
+			errors.push({ code: entry.code, error: entry.readError });
+			continue;
+		}
+		const freshness = leagues.find((league) => league.code === entry.code)?.freshness;
+		const reason = settledReason(freshness, now);
+		if (reason) {
+			skipped.push({ code: entry.code, reason });
+			continue;
+		}
+		due.push(entry);
+	}
+	const since = mode === 'intraday'
+		? undefined
+		: new Date(now.getTime() - lookbackDays * 86_400_000).toISOString().slice(0, 10);
+	if (due.length === 0) {
+		return {
+			codes: [],
+			since,
+			detail: errors.length
+				? `no due league; ${errors.length} gate read error(s)`
+				: `no league has an unfinished game`,
+			errors,
+		};
+	}
+	const windowText = since ? `, ${lookbackDays}-day window from ${since}` : '';
+	return {
+		codes: due.map((entry) => entry.code),
+		since,
+		detail: `${due.length} due league(s)${windowText}` +
+			(skipped.length ? `, ${skipped.length} settled league(s) skipped` : '') +
+			(errors.length ? `, ${errors.length} gate read error(s)` : ''),
+		errors,
+	};
 }
 
 /** @description Writes a line to stdout and the run log. */
@@ -103,93 +185,78 @@ function releaseLock() {
 }
 
 /**
- * @description Decides which leagues to refresh and from which date.
- * @returns {Promise<{codes: string[], since: string|undefined, detail: string}>} The plan.
+ * @description CLI entry point.
+ * @returns {Promise<void>}
  */
-async function plan() {
-	const now = new Date();
-	if (mode !== 'intraday') {
-		const lookback = new Date(now.getTime() - lookbackDays * 86_400_000).toISOString().slice(0, 10);
-		return { codes: [...INTRADAY_LEAGUES], since: lookback, detail: `every league, ${lookbackDays}-day window` };
+async function main() {
+	const mode = arg('mode') ?? 'intraday';
+	if (!['intraday', 'daily', 'weekly'].includes(mode)) {
+		throw new Error(`--mode must be intraday, daily or weekly (got "${mode}")`);
 	}
-	const leagues = [];
-	let readable = 0;
-	for (const code of INTRADAY_LEAGUES) {
-		try {
-			leagues.push({
-				code,
-				games: await readPublishedSlates({ base, code, now }),
-				freshness: await readFreshness({ base, code }),
-			});
-			readable += 1;
-		} catch (error) {
-			leagues.push({
-				code,
-				games: [],
-				freshness: null,
-				readError: error instanceof Error ? error.message : String(error),
-			});
+	const dryRun = process.argv.includes('--dry-run');
+	const syncTarget = process.argv.includes('--no-sync') ? 'none' : 'remote';
+	const base = (arg('base') ?? process.env.INTRADAY_API_BASE ?? 'https://sports-data-web-staging.likelyhigh.workers.dev').replace(/\/$/, '');
+	const lookbackDays = Number(arg('days') ?? 7);
+	if (!Number.isInteger(lookbackDays) || lookbackDays < 1 || lookbackDays > 60) {
+		throw new Error('--days must be an integer between 1 and 60');
+	}
+
+	if (!acquireLock()) process.exit(0);
+	try {
+		// The ETL decides most of its own state; a short reminder beats a silent partial publish.
+		const hasToken = Boolean(process.env.CLOUDFLARE_API_TOKEN);
+		if (syncTarget === 'remote' && !hasToken) {
+			log('no CLOUDFLARE_API_TOKEN in the environment; the publish will use the local Wrangler login');
 		}
+		const planned = await planRefresh({ mode, base, lookbackDays });
+		log(`${mode} refresh: ${planned.detail}`);
+		for (const failure of planned.errors) {
+			log(`gate read failed for ${failure.code}: ${failure.error}; the league was not refreshed`);
+		}
+		if (planned.codes.length === 0) {
+			log('nothing to do');
+			releaseLock();
+			process.exit(planned.errors.length > 0 ? 1 : 0);
+		}
+		// What the databases already hold. A local run has its own catalog, but the published
+		// rows are the contract, so the same read keeps both runners honest.
+		const contextPath = path.join(root, 'data', 'context', 'published.json');
+		const contextResult = spawnSync(process.execPath, [
+			'scripts/published_context.mjs',
+			`--base=${base}`,
+			`--leagues=${planned.codes.join(',')}`,
+			`--out=${contextPath}`,
+		], { cwd: root, stdio: 'inherit' });
+		if (contextResult.status !== 0) log('published catalog read was incomplete; the run will fetch more than it needs');
+
+		const args = [
+			'scripts/refresh_all_leagues.mjs',
+			`--only=${planned.codes.join(',')}`,
+			`--sync=${syncTarget}`,
+			...(contextResult.status === 0 ? [`--published=${contextPath}`] : []),
+		];
+		if (planned.since) args.push(`--since=${planned.since}`);
+		if (mode !== 'weekly') args.push('--skip-pbp');
+		if (mode === 'intraday') args.push('--scores-only');
+		log(`running: node ${args.join(' ')}`);
+		if (dryRun) {
+			log('dry run: nothing executed');
+			releaseLock();
+			process.exit(planned.errors.length > 0 ? 1 : 0);
+		}
+		const result = spawnSync(process.execPath, args, { cwd: root, stdio: 'inherit' });
+		releaseLock();
+		process.exit(result.status === 0 && planned.errors.length === 0 ? 0 : 1);
+	} catch (error) {
+		releaseLock();
+		log(`refresh failed: ${error instanceof Error ? error.message : String(error)}`);
+		process.exit(1);
 	}
-	if (readable === 0) {
-		throw new Error(`No league catalog could be read from ${base}: ${leagues.map((league) => `${league.code}: ${league.readError}`).join('; ')}`);
-	}
-	// Same rule as the gate: a catalog that already holds every result is not work, however
-	// a stale slate row looks.
-	const due = selectDueLeagues(leagues, { now })
-		.filter((entry) => !settledReason(leagues.find((league) => league.code === entry.code)?.freshness, now));
-	if (due.length === 0) return { codes: [], since: undefined, detail: 'no league has an unfinished game' };
-	// No window is chosen here: each league starts at its own newest settled date, which the
-	// published catalog names. Daily and weekly modes still take a lookback window.
-	return {
-		codes: due.map((entry) => entry.code),
-		detail: `${due.length} due league(s), window from each league's newest settled date`,
-	};
 }
 
-if (!acquireLock()) process.exit(0);
-try {
-	// The ETL decides most of its own state; a short reminder beats a silent partial publish.
-	const hasToken = Boolean(process.env.CLOUDFLARE_API_TOKEN);
-	if (syncTarget === 'remote' && !hasToken) {
-		log('no CLOUDFLARE_API_TOKEN in the environment; the publish will use the local Wrangler login');
-	}
-	const planned = await plan();
-	log(`${mode} refresh: ${planned.detail}`);
-	if (planned.codes.length === 0) {
-		log('nothing to do');
-		process.exit(0);
-	}
-	// What the databases already hold. A local run has its own catalog, but the published
-	// rows are the contract, so the same read keeps both runners honest.
-	const contextPath = path.join(root, 'data', 'context', 'published.json');
-	const contextResult = spawnSync(process.execPath, [
-		'scripts/published_context.mjs',
-		`--base=${base}`,
-		`--leagues=${planned.codes.join(',')}`,
-		`--out=${contextPath}`,
-	], { cwd: root, stdio: 'inherit' });
-	if (contextResult.status !== 0) log('published catalog read was incomplete; the run will fetch more than it needs');
-
-	const args = [
-		'scripts/refresh_all_leagues.mjs',
-		`--only=${planned.codes.join(',')}`,
-		`--sync=${syncTarget}`,
-		...(contextResult.status === 0 ? [`--published=${contextPath}`] : []),
-	];
-	if (planned.since) args.push(`--since=${planned.since}`);
-	if (mode !== 'weekly') args.push('--skip-pbp');
-	if (mode === 'intraday') args.push('--scores-only');
-	log(`running: node ${args.join(' ')}`);
-	if (dryRun) {
-		log('dry run: nothing executed');
-		process.exit(0);
-	}
-	const result = spawnSync(process.execPath, args, { cwd: root, stdio: 'inherit' });
-	releaseLock();
-	process.exit(result.status ?? 1);
-} catch (error) {
-	releaseLock();
-	log(`refresh failed: ${error instanceof Error ? error.message : String(error)}`);
-	process.exit(1);
+if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('refresh_local.mjs')) {
+	main().catch((error) => {
+		console.error(`Refresh failed: ${error instanceof Error ? error.message : String(error)}`);
+		process.exit(1);
+	});
 }

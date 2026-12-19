@@ -5,6 +5,109 @@ import { dataPath } from '#utils';
 import { runMigrations } from '../db/migrations-runner.mjs';
 import { EUROPE_LEAGUE_REGISTRY, getLeagueDbPath, isEuropeanLeague, resolveLeagueForCompetition } from '../db/europe_league_registry.mjs';
 
+const PLAYER_KEY_COLUMNS = Object.freeze(['game_id', 'team_id', 'player_id']);
+const TEAM_KEY_COLUMNS = Object.freeze(['game_id', 'team_id']);
+
+/**
+ * @description Builds a stable key for one stat row, or null when its identity is incomplete.
+ * @param {Record<string, any>} row - Stat row.
+ * @param {readonly string[]} keyColumns - Primary-key columns for the table.
+ * @returns {string|null} Key string or null.
+ */
+function statRowKey(row, keyColumns) {
+	const values = keyColumns.map((column) => row[column]);
+	if (values.some((value) => value === null || value === undefined || value === '')) return null;
+	return values.map(String).join('\u0000');
+}
+
+/**
+ * @description Normalizes a SQLite/JS value for content comparison.
+ * @param {unknown} value - Raw value.
+ * @returns {unknown} Normalized value.
+ */
+function normalizeSyncValue(value) {
+	if (value === undefined || value === null) return null;
+	if (typeof value === 'number' && !Number.isFinite(value)) return null;
+	if (typeof value === 'boolean') return value ? 1 : 0;
+	return value;
+}
+
+/**
+ * @description Hashes a row's content over a fixed key set, excluding `synced`.
+ * @param {Record<string, any>} row - Row to hash.
+ * @param {Set<string>} keys - Columns included in the comparison.
+ * @returns {string} Stable signature.
+ */
+function syncContentSignature(row, keys) {
+	const ordered = [...keys].sort();
+	return JSON.stringify(ordered.map((key) => [key, normalizeSyncValue(row[key])]));
+}
+
+/**
+ * @description Reads the existing stat rows a load is about to rewrite.
+ * @param {import('node:sqlite').DatabaseSync} db - Target SQLite database.
+ * @param {string} table - Table name.
+ * @param {string} league - League key stored in the `league` column.
+ * @param {string} season - Season key stored in the `season` column.
+ * @param {string[]|undefined} gameIds - Windowed game ids, or undefined for a whole season.
+ * @returns {Record<string, any>[]} Existing rows.
+ */
+function readExistingStatRows(db, table, league, season, gameIds) {
+	const hasTable = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table));
+	if (!hasTable) return [];
+	const columns = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name));
+	if (!columns.has('synced')) return [];
+	if (Array.isArray(gameIds)) {
+		const ids = [...new Set(gameIds.map(String))].filter(Boolean);
+		if (ids.length === 0) return [];
+		const rows = [];
+		for (let start = 0; start < ids.length; start += 500) {
+			const group = ids.slice(start, start + 500);
+			const placeholders = group.map(() => '?').join(', ');
+			rows.push(...db.prepare(`SELECT * FROM ${table} WHERE league = ? AND season = ? AND game_id IN (${placeholders})`)
+				.all(league, season, ...group));
+		}
+		return rows;
+	}
+	return db.prepare(`SELECT * FROM ${table} WHERE league = ? AND season = ?`).all(league, season);
+}
+
+/**
+ * @description Carries the stored `synced` flag over when a reloaded row is unchanged.
+ *
+ * `synced = 1` means "matches the last accepted publish"; a full or windowed reload that
+ * rewrites identical content must not turn the whole season back into pending publish
+ * work. New or changed rows become pending (`synced = 0`).
+ * @param {import('node:sqlite').DatabaseSync} db - Target SQLite database.
+ * @param {string} table - Stat table name.
+ * @param {readonly string[]} keyColumns - Primary-key columns.
+ * @param {Record<string, any>[]} rows - Rows about to be inserted.
+ * @param {string} league - League key stored in the `league` column.
+ * @param {string} season - Season key stored in the `season` column.
+ * @param {string[]|undefined} gameIds - Windowed game ids, or undefined for a whole season.
+ * @returns {void}
+ */
+function preserveSyncedState(db, table, keyColumns, rows, league, season, gameIds) {
+	if (!rows.length) return;
+	const existing = readExistingStatRows(db, table, league, season, gameIds);
+	const byKey = new Map();
+	for (const row of existing) {
+		const key = statRowKey(row, keyColumns);
+		if (key !== null) byKey.set(key, row);
+	}
+	for (const row of rows) {
+		const key = statRowKey(row, keyColumns);
+		const previous = key !== null ? byKey.get(key) : null;
+		if (!previous) {
+			row.synced = 0;
+			continue;
+		}
+		const keys = new Set([...Object.keys(previous), ...Object.keys(row)].filter((name) => name !== 'synced'));
+		const unchanged = syncContentSignature(previous, keys) === syncContentSignature(row, keys);
+		row.synced = unchanged && previous.synced === 1 ? 1 : 0;
+	}
+}
+
 /**
  * Reconciles a complete authoritative catalog snapshot by deleting games absent from it.
  * Dependent rows are removed first so no orphan box-score or play-by-play data remains.
@@ -121,6 +224,7 @@ export async function initDatabase(league = 'wnba', europeLeagueId = '', dbDirec
  */
 export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 	const isPbp = options.boxscoreType === 'pbp' || options.type === 'pbp';
+	const isWindowed = options.windowed === true || options.since !== undefined;
 	console.log(`📥 Starting Stage 3 [LOAD] for ${league.toUpperCase()} - ${year}${isPbp ? ' (PBP)' : ''}`);
 
 	let data = cleanedGamesArray;
@@ -251,7 +355,7 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 	// already settled and published, or not started yet. That is not a failure, and the
 	// catalog rows still describe the season, so the load keeps going. A run without a
 	// window that finds no row is an empty season and still fails.
-	const emptyWindow = options.windowed === true && players.length === 0 && teams.length === 0;
+	const emptyWindow = isWindowed && players.length === 0 && teams.length === 0;
 
 	if (players.length === 0 && teams.length === 0 && !(league.toLowerCase() === 'wnba' && catalogGames.length > 0) && !emptyWindow) {
 		const msg = `❌ No player or team records to load for ${league.toUpperCase()} - ${year}.`;
@@ -472,11 +576,17 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 			try {
 				db.exec('BEGIN TRANSACTION');
 
+				// Normalize the 'league' column to the league ID (stat rows carry competition IDs).
+				for (const player of leagueData.players) player.league = leagueId;
+				for (const team of leagueData.teams) team.league = leagueId;
+
 				// Clear the records this load rewrites: the whole season for a backfill, only the
-				// loaded games for a windowed refresh.
-				const windowGameIds = options.windowed === true || options.since !== undefined
+				// loaded games for a windowed refresh. Unchanged rows keep their synced flag.
+				const windowGameIds = isWindowed
 					? [...leagueData.players, ...leagueData.teams].map((row) => String(row.game_id))
 					: undefined;
+				preserveSyncedState(db, 'player_game_stats', PLAYER_KEY_COLUMNS, leagueData.players, leagueId, String(year), windowGameIds);
+				preserveSyncedState(db, 'team_game_stats', TEAM_KEY_COLUMNS, leagueData.teams, leagueId, String(year), windowGameIds);
 				console.log(`🗑️ Clearing old database records for ${leagueId.toUpperCase()} - ${year}${windowGameIds ? ' (loaded games only)' : ''}...`);
 				clearSeasonStats(db, { league: leagueId, season: String(year), gameIds: windowGameIds });
 
@@ -498,10 +608,6 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 						if (removed > 0) console.log(`🧹 Reconciled ${removed} stale ${competitionId} game(s) from ${year}.`);
 					}
 				}
-
-				// Normalize the 'league' column to the league ID (stat rows carry competition IDs)
-				for (const player of leagueData.players) player.league = leagueId;
-				for (const team of leagueData.teams) team.league = leagueId;
 
 				// Batch insert players into player_game_stats
 				if (leagueData.players && leagueData.players.length > 0) {
@@ -618,9 +724,13 @@ export async function loadStage(league, year, cleanedGamesArray, options = {}) {
 
 		// Clear the records this load rewrites: the whole season for a backfill, only the loaded
 		// games for a windowed refresh, whose other games must keep their rows and sync flags.
-		const windowGameIds = options.windowed === true || options.since !== undefined
+		// Reloaded rows whose content is unchanged keep synced=1 so a full reload does not
+		// create a season-wide republish backlog.
+		const windowGameIds = isWindowed
 			? [...players, ...teams].map((row) => String(row.game_id))
 			: undefined;
+		preserveSyncedState(db, 'player_game_stats', PLAYER_KEY_COLUMNS, players, league, String(year), windowGameIds);
+		preserveSyncedState(db, 'team_game_stats', TEAM_KEY_COLUMNS, teams, league, String(year), windowGameIds);
 		console.log(`🗑️ Clearing old database records for ${league.toUpperCase()} - ${year}${windowGameIds ? ' (loaded games only)' : ''}...`);
 		clearSeasonStats(db, { league, season: String(year), gameIds: windowGameIds });
 
