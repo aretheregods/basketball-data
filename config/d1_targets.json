@@ -3,7 +3,6 @@
   "targets": {
     "nba": "sports-data-nba",
     "wnba": "sports-data-wnba",
-    "nbl": "sports-data-nbl",
     "bleague": "sports-data-bleague",
     "cba": "sports-data-cba",
     "euroleague": "sports-data-euroleague",
@@ -14,7 +13,6 @@
   "staging": {
     "nba": "sports-data-nba-staging",
     "wnba": "sports-data-wnba-staging",
-    "nbl": "sports-data-nbl-staging",
     "bleague": "sports-data-bleague-staging",
     "cba": "sports-data-cba-staging",
     "euroleague": "sports-data-euroleague-staging",

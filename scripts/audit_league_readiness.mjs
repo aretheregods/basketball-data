@@ -13,7 +13,7 @@ import { DatabaseSync } from 'node:sqlite';
  * treats an empty catalog file as an unsupported league.
  */
 
-/** The nine supported leagues and the canonical database each one writes. */
+/** The eight supported leagues and the canonical database each one writes. */
 export const SUPPORTED_LEAGUES = [
 	{ code: 'nba', database: 'NBA.sqlite' },
 	{ code: 'wnba', database: 'WNBA.sqlite' },
@@ -26,7 +26,6 @@ export const SUPPORTED_LEAGUES = [
 	{ code: 'korisliiga', database: 'KORISLIIGA.sqlite' },
 	{ code: 'bleague', database: 'BLEAGUE.sqlite' },
 	{ code: 'cba', database: 'CBA.sqlite' },
-	{ code: 'nbl', database: 'NBL.sqlite' },
 ];
 
 /** Minimum completed games before a league-season is treated as having a usable sample. */

@@ -16,7 +16,7 @@
  * itself due and does not stop the gate from finding the other leagues that are due.
  *
  * Usage:
- *   node scripts/intraday_leagues.mjs [--leagues=WNBA,BLEAGUE,CBA,NBL]
+ *   node scripts/intraday_leagues.mjs [--leagues=WNBA,BLEAGUE,CBA]
  *     [--base=https://sports-data-web-staging.likelyhigh.workers.dev] [--now=ISO]
  *     [--lead-minutes=90] [--github-env]
  */
@@ -36,7 +36,7 @@ import fs from 'node:fs';
  * and all a two-hourly cadence can afford.
  */
 export const INTRADAY_LEAGUES = Object.freeze([
-	'NBA', 'WNBA', 'EUROLEAGUE', 'EUROCUP', 'BNXT', 'KORISLIIGA', 'BLEAGUE', 'CBA', 'NBL',
+	'NBA', 'WNBA', 'EUROLEAGUE', 'EUROCUP', 'BNXT', 'KORISLIIGA', 'BLEAGUE', 'CBA',
 ]);
 
 /** How close to tip-off a scheduled game makes its league due. */

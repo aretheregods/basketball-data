@@ -17,5 +17,4 @@ export const SEASONS = Object.freeze({
 	KORISLIIGA: '2026',
 	BLEAGUE: '2026',
 	CBA: '2026',
-	NBL: '2026',
 });

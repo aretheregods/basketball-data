@@ -13,7 +13,6 @@ import { LnbpScraper } from './src/scrapers/mexico/LnbpScraper.mjs';
 import { CeblScraper } from './src/scrapers/canada/CeblScraper.mjs';
 import { BsnScraper } from './src/scrapers/puertorico/BsnScraper.mjs';
 import { SouthAmericaScraper } from './src/scrapers/southamerica/SouthAmericaScraper.mjs';
-import { NblScraper } from './src/scrapers/nbl/NblScraper.mjs';
 import { AsiaScraper } from './src/scrapers/asia/AsiaScraper.mjs';
 import { BLeagueScraper } from './src/scrapers/bleague/BLeagueScraper.mjs';
 import { CbaScraper } from './src/scrapers/cba/CbaScraper.mjs';
@@ -63,7 +62,6 @@ const LEAGUE_SCRAPERS = {
 	canada: (options) => new CeblScraper(options),
 	puertorico: (options) => new BsnScraper(options),
 	southamerica: (options) => new SouthAmericaScraper(options),
-	nbl: (options) => new NblScraper(options),
 	asia: (options) => new AsiaScraper(options),
 	bleague: (options) => new BLeagueScraper(options),
 	cba: (options) => new CbaScraper(options),
@@ -333,7 +331,7 @@ async function main() {
 						competitions,
 						since,
 						windowIds: windowed && Array.isArray(fetchedIds) ? fetchedIds : undefined,
-						...(['wnba', 'nbl', 'bleague'].includes(lowerLeague) && scraper.schedule ? { schedule: scraper.schedule } : {}),
+						...(['wnba', 'bleague'].includes(lowerLeague) && scraper.schedule ? { schedule: scraper.schedule } : {}),
 					});
 				} catch (err) {
 					console.error(`❌ Stage 2 [TRANSFORM] failed for ${lowerLeague.toUpperCase()} - ${year}:`, err.message);
