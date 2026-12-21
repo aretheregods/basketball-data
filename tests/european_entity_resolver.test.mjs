@@ -25,9 +25,11 @@ test.describe('EuropeanEntityResolver', () => {
 	test('should successfully resolve configured team aliases', () => {
 		const resolver = new EuropeanEntityResolver();
 
-		assert.equal(resolver.resolveTeam('PANATHINAIKOS AKTOR ATHENS'), 'panathinaikos');
-		assert.equal(resolver.resolveTeam('Real Madrid Baloncesto'), 'real-madrid');
-		assert.equal(resolver.resolveTeam('FC BARCELONA'), 'fc-barcelona');
+		        assert.equal(resolver.resolveTeam('PANATHINAIKOS AKTOR ATHENS'), 'panathinaikos');
+        assert.equal(resolver.resolveTeam('Real Madrid Baloncesto'), 'real-madrid');
+        assert.equal(resolver.resolveTeam('FC BARCELONA'), 'fc-barcelona');
+        assert.equal(resolver.resolveTeam('BESIKTAS ISTANBUL'), 'besiktas-istanbul');
+        assert.equal(resolver.resolveTeam('Besiktas Fuzul Istanbul'), 'besiktas-istanbul');
 	});
 
 	test('should fall back to slugifying team name and stripping sponsors', () => {

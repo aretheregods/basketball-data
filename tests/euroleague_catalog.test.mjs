@@ -133,3 +133,26 @@ test('EuroCup schedule snapshots create an isolated catalog with official local 
 		await fs.rm(root, { recursive: true, force: true });
 	}
 });
+
+test('EuroLeague schedule-only fixture keeps Besiktas on the stable archive team id', async () => {
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), 'euroleague-sponsor-'));
+	try {
+		const rawDir = path.join(root, 'raw');
+		await fs.mkdir(rawDir, { recursive: true });
+		const transformed = await transformEurope(rawDir, '2026', {
+			competitions: ['euroleague'],
+			schedule: { games: [{
+				identifier: 'E2026_2', season: { code: 'E2026', year: 2026, competitionCode: 'E' }, played: false,
+				gameStatus: 'Confirmed', localDate: '2027-01-05T20:15:00', utcDate: '2027-01-05T18:15:00Z',
+				local: { score: 0, club: { code: 'BES', name: 'Besiktas Fuzul Istanbul' } },
+				road: { score: 0, club: { code: 'VIR', name: 'Virtus Bologna' } },
+			}]},
+		});
+		const scheduled = transformed.europe_games.find(game => game.id === 'E2026_2');
+		assert.equal(scheduled.game_state, 'scheduled');
+		assert.equal(scheduled.home_team_id, 'besiktas-istanbul');
+		assert.notEqual(scheduled.home_team_id, 'besiktas-fuzul-istanbul');
+	} finally {
+		await fs.rm(root, { recursive: true, force: true });
+	}
+});
