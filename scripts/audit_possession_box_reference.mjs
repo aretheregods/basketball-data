@@ -33,12 +33,82 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { countNbaPossessions } from '../src/utils/possession_reconciliation.mjs';
 import { NUMERIC_EVENT_CODES, crosswalkProviderEvents, normaliseNumericEvent } from '../src/utils/provider_event_codes.mjs';
-import { countComponents, formulaPossessions } from './diagnose_nbl_fixture_box_gap.mjs';
-import { tightenedChargeWeight } from './audit_nbl_tightened_rule.mjs';
+import { countComponents, formulaPossessions } from '../src/utils/possession_box_formula.mjs';
 import { deriveSharedPossession } from './diagnose_bleague_possession_gap.mjs';
-import { NBL_FIXTURE_BOX_ACCEPTANCE, evaluateFixtureBoxAcceptance, summarise } from './audit_nbl_fixture_box_candidate.mjs';
 
 const DEFAULT_DATABASE_ROOT = 'data/SQL';
+
+/** Acceptance bar for a possession audit against each game's own box. */
+export const BOX_REFERENCE_ACCEPTANCE = Object.freeze({
+	maxMeanAbsoluteDifference: 2.0,
+	minWithinOneShare: 0.9,
+});
+
+/** Weights for the tightened possession rule. */
+export const BOX_REFERENCE_TIGHTENED_RULE = Object.freeze({
+	freeThrowWeightPerAttempt: 0.44,
+	periodEndWeight: 0,
+});
+
+/**
+ * @description Weight a charged possession receives under the tightened rule.
+ * @param {string} kind - The ending action reported by the counter.
+ * @param {Record<string, unknown> | undefined} detail - Charge detail.
+ * @returns {number}
+ */
+export function tightenedChargeWeight(kind, detail) {
+	if (kind === 'period-end') return BOX_REFERENCE_TIGHTENED_RULE.periodEndWeight;
+	if (kind === 'made-free-throw') {
+		return BOX_REFERENCE_TIGHTENED_RULE.freeThrowWeightPerAttempt * Number(detail?.attempts ?? 1);
+	}
+	return 1;
+}
+
+/**
+ * @description Summarises paired differences.
+ * @param {Array<{left: number, right: number}>} pairs
+ * @returns {{count: number, mae: number, bias: number, withinOne: number, withinOneShare: number, maxAbsolute: number}}
+ */
+export function summarise(pairs) {
+	if (pairs.length === 0) {
+		return { count: 0, mae: 0, bias: 0, withinOne: 0, withinOneShare: 0, maxAbsolute: 0 };
+	}
+	let absolute = 0;
+	let signed = 0;
+	let withinOne = 0;
+	let maximum = 0;
+	for (const pair of pairs) {
+		const difference = pair.left - pair.right;
+		absolute += Math.abs(difference);
+		signed += difference;
+		if (Math.abs(difference) <= 1) withinOne += 1;
+		if (Math.abs(difference) > maximum) maximum = Math.abs(difference);
+	}
+	return {
+		count: pairs.length,
+		mae: Number((absolute / pairs.length).toFixed(3)),
+		bias: Number((signed / pairs.length).toFixed(3)),
+		withinOne,
+		withinOneShare: Number((withinOne / pairs.length).toFixed(4)),
+		maxAbsolute: Number(maximum.toFixed(2)),
+	};
+}
+
+/**
+ * @description Applies the audit's own bar to a measured summary.
+ * @param {{mae: number, withinOneShare: number}} measured
+ * @returns {{accepted: boolean, reason: string | null}}
+ */
+export function evaluateFixtureBoxAcceptance(measured) {
+	const { maxMeanAbsoluteDifference, minWithinOneShare } = BOX_REFERENCE_ACCEPTANCE;
+	if (measured.mae > maxMeanAbsoluteDifference || measured.withinOneShare < minWithinOneShare) {
+		return {
+			accepted: false,
+			reason: `meanAbsoluteDifference ${measured.mae} (<= ${maxMeanAbsoluteDifference}); withinOnePossessionShare ${measured.withinOneShare} (>= ${minWithinOneShare})`,
+		};
+	}
+	return { accepted: true, reason: null };
+}
 
 /**
  * @description Resolves a positional team id (`1` home, `2` away) to the game's
@@ -68,7 +138,6 @@ export const POSSESSION_LEAGUES = Object.freeze([
 	{ database: 'NBA', catalog: 'nba', label: 'NBA' },
 	{ database: 'WNBA', catalog: 'wnba', label: 'WNBA' },
 	{ database: 'BLEAGUE', catalog: 'bleague', label: 'B.League' },
-	{ database: 'NBL', catalog: 'nbl', label: 'NBL' },
 	{ database: 'EUROLEAGUE', catalog: 'euroleague', label: 'EuroLeague' },
 	{ database: 'EUROCUP', catalog: 'eurocup', label: 'EuroCup' },
 	{ database: 'BNXT', catalog: 'bnxt', label: 'BNXT' },
@@ -370,7 +439,7 @@ export async function auditBoxReference({ databaseRoot = DEFAULT_DATABASE_ROOT }
 	return {
 		generatedAt: new Date().toISOString(),
 		reference: 'each game own box: the average of both sides` formulas (FGA + 0.44 FTA - OREB + TOV); the same endings are also scored on a count basis (FGA + made final free-throw trips - OREB + TOV)',
-		acceptanceBar: NBL_FIXTURE_BOX_ACCEPTANCE,
+		acceptanceBar: BOX_REFERENCE_ACCEPTANCE,
 		leagues,
 	};
 }

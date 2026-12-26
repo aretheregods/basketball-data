@@ -42,7 +42,7 @@ describe('league refresh plan', () => {
 	});
 
 	it('keeps the canonical order even when the provider step is skipped', () => {
-		const plan = buildRefreshPlan({ league: 'nbl', season: 2026 });
+		const plan = buildRefreshPlan({ league: 'cba', season: 2026 });
 		assert.equal(step(plan, 'provider').skipped, true);
 		assert.match(step(plan, 'provider').reason, /publishes no provider-native rating series/);
 		assert.deepEqual(assertPlanOrder(plan), ['box', 'pbp']);

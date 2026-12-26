@@ -157,7 +157,8 @@ test.describe('CBA PBP Unit Tests', () => {
 		const substitution = result.events.find((event) => event.event_type === 'SUB');
 		assert.equal(substitution.player_id, null);
 		assert.equal(substitution.secondary_player_id, 'h1');
-		assert.equal(JSON.parse(result.stints.at(-1).home_lineup_hash).length, 4);
+		// An unresolved entering player cannot shrink the five; the last valid five stays.
+		assert.equal(JSON.parse(result.stints.at(-1).home_lineup_hash).length, 5);
 	});
 
 	test('CBA lineups seed only from a valid five-per-side box-score context', () => {

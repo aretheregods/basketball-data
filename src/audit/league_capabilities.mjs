@@ -1,6 +1,6 @@
 /**
  * @file league_capabilities.mjs
- * @description Frozen capability contract for the nine supported leagues.
+ * @description Frozen capability contract for the eight supported leagues.
  *
  * The readiness audit answers "what does the catalog contain right now". This module answers the
  * different, slower question: "what is this league allowed to claim, and what would have to be
@@ -99,14 +99,6 @@ export const LEAGUE_CAPABILITY_CONTRACT = Object.freeze([
 		validation: 'measured',
 		playByPlayDepth: 'partial',
 		reason: 'Two completed box seasons after the 2025 backfill (453 league finals after Club Cup events are excluded). No provider series; the 2025 Club Cup feed needed a schema enum fix before it could be harvested.',
-	},
-	{
-		league: 'nbl',
-		modelRatingSource: 'box-derived',
-		providerSeries: 'not-published',
-		validation: 'measured',
-		playByPlayDepth: 'partial',
-		reason: 'Six box seasons make this the deepest backtest. No provider series; the box baseline must beat the naive floor before it is trusted (it has not).',
 	},
 ]);
 

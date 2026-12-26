@@ -519,13 +519,14 @@ test.describe('NBAScraper & Pipeline Integration', () => {
 			await syncStage('nba', testYear, {
 				databaseName: 'isolated-test-nba', databaseDirectory, tempDirectory,
 			});
-			const deltaFiles = await fs.readdir(tempDirectory);
-			const artifactFiles = deltaFiles.filter((file) => file.endsWith('.sql') || file.endsWith('.manifest.json'));
-			assert.equal(artifactFiles.length, 2);
-			const sqlFile = artifactFiles.find((file) => file.endsWith('.sql'));
-			assert.ok(artifactFiles.some((file) => file.endsWith('.manifest.json')));
-			assert.ok(deltaFiles.some((file) => file.endsWith('.chunks')), 'the import batch must retain its chunk bundle');
-			const deltaSql = await fs.readFile(path.join(tempDirectory, sqlFile), 'utf8');
+			const publishDirectory = path.join(
+				tempDirectory, 'publish', 'nba', testYear, 'isolated-test-nba', 'artifact',
+			);
+			const deltaFiles = await fs.readdir(publishDirectory);
+			assert.ok(deltaFiles.includes('delta.sql'));
+			assert.ok(deltaFiles.includes('manifest.json'));
+			assert.ok(deltaFiles.includes('chunks'), 'the import batch must retain its chunk bundle');
+			const deltaSql = await fs.readFile(path.join(publishDirectory, 'delta.sql'), 'utf8');
 			assert.match(deltaSql, /INSERT INTO games .*0022300002/s);
 
 		} finally {

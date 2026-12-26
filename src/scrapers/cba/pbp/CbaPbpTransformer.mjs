@@ -440,6 +440,44 @@ export function normalizeCbaListRow(row, teams = {}) {
 	return { ...row, playerCNNames: names, type: away && teamId === away ? 2 : 1 };
 }
 
+/**
+ * @description Builds roster alias entries from the unfiltered `/schedule-eventses/list`
+ * rows. That feed carries actor IDs and team IDs even when the separate roster endpoint is
+ * unavailable, so each actor contributes its full name and short alias. Team rows (ID 0)
+ * and IDs outside the game's two teams are skipped rather than guessed.
+ * @param {Array<Record<string, any>>} rows - List feed rows, normalized or raw
+ * @param {string|null} homeTeamId - Home box-score team ID
+ * @param {string|null} awayTeamId - Away box-score team ID
+ * @returns {Array<{playerId: string, cnAlias: string, gameStart: number, side: 'home'|'away'}>} Roster entries
+ */
+export function cbaPlayersFromListRows(rows, homeTeamId, awayTeamId) {
+	const home = homeTeamId !== null && homeTeamId !== undefined ? String(homeTeamId) : '';
+	const away = awayTeamId !== null && awayTeamId !== undefined ? String(awayTeamId) : '';
+	const players = [];
+	const seen = new Set();
+	for (const row of Array.isArray(rows) ? rows : []) {
+		if (!row || typeof row !== 'object') continue;
+		for (const index of [1, 2, 3]) {
+			const playerId = row[`playerID${index}`];
+			if (playerId === null || playerId === undefined || Number(playerId) === 0) continue;
+			const name = row[`playerCNName${index}`] || row[`playerCNAlias${index}`];
+			if (name === null || name === undefined || String(name).trim() === '') continue;
+			const teamId = row[`teamID${index}`] !== null && row[`teamID${index}`] !== undefined
+				? String(row[`teamID${index}`]) : '';
+			const side = teamId === away ? 'away' : teamId === home ? 'home' : null;
+			if (!side) continue;
+			const alias = row[`playerCNAlias${index}`] || name;
+			for (const candidate of new Set([String(name), String(alias)])) {
+				const key = `${side}:${String(playerId)}:${candidate}`;
+				if (seen.has(key)) continue;
+				seen.add(key);
+				players.push({ playerId: String(playerId), cnAlias: candidate, gameStart: 0, side });
+			}
+		}
+	}
+	return players;
+}
+
 export function detectCbaDeletedBreakRows(rows) {
 	const sorted = (Array.isArray(rows) ? rows : [])
 		.filter(row => row && Number.isFinite(Number(row.sequenceNum)))
@@ -745,7 +783,7 @@ export function resolveCbaPeriodStartLineups(input) {
  * @param {string} gameId - Unified game identifier (e.g. `CBA2024_100110655`)
  * @param {Object} rawJson - Normalized payload containing `events` and `players`
  * @param {string|null} [competitionId=null] - Competition identifier stamped onto every row
- * @param {{home: string[], away: string[], rosterBySide?: {home: string[], away: string[]}, statsByPlayer?: Map<string, {upTime: number, plusMinus: number}>}|null} [lineupContext=null] - Box-score starters, rosters and exact player targets
+ * @param {{home: string[], away: string[], rosterBySide?: {home: string[], away: string[]}, rosterByTeam?: Record<string, string[]>, statsByPlayer?: Map<string, {upTime: number, plusMinus: number}>}|null} [lineupContext=null] - Box-score starters, rosters and exact player targets
  * @returns {{events: Record<string, any>[], stints: Record<string, any>[]}} Event and stint rows
  */
 export function transformCbaPbp(gameId, rawJson, competitionId = null, lineupContext = null) {
@@ -825,7 +863,7 @@ export function transformCbaPbp(gameId, rawJson, competitionId = null, lineupCon
 	// upTime-only derivation below still applies.
 	/** @type {Map<number, {home: string[]|null, away: string[]|null}>} */
 	const derivedByPeriod = new Map();
-	if (hasLineupContext && lineupContext?.rosterByTeam) {
+	if (hasLineupContext && (lineupContext?.rosterBySide || lineupContext?.rosterByTeam)) {
 		/** @type {Map<string, Array<[string, string]>>} */
 		const swapsByPeriodSide = new Map();
 		/** @type {Map<number, Array<Record<string, any>>>} */
@@ -923,8 +961,13 @@ export function transformCbaPbp(gameId, rawJson, competitionId = null, lineupCon
 				const swaps = swapsByPeriodSide.get(`${period}:${side}`) || [];
 				if (period > 1) {
 					const resolvedStart = resolved?.get(period)?.[side] ?? null;
+					const teamId = side === 'home' ? homeTeamId : awayTeamId;
+					const candidates = lineupContext.rosterBySide?.[side]
+						|| lineupContext.rosterByTeam?.[side]
+						|| lineupContext.rosterByTeam?.[teamId]
+						|| [];
 					const derived = resolvedStart || (swaps.length > 0
-						? deriveCbaPeriodStartLineup(swaps, carried[side], lineupContext.rosterByTeam[side] || [])
+						? deriveCbaPeriodStartLineup(swaps, carried[side], candidates)
 						: null);
 					if (derived) {
 						entry[side] = derived;
@@ -932,8 +975,7 @@ export function transformCbaPbp(gameId, rawJson, competitionId = null, lineupCon
 					}
 				}
 				for (const [inId, outId] of swaps) {
-					carried[side].delete(outId);
-					carried[side].add(inId);
+					applyCbaSubstitution(carried[side], [inId, outId]);
 				}
 			}
 			derivedByPeriod.set(period, entry);
@@ -1114,8 +1156,7 @@ export function transformCbaPbp(gameId, rawJson, competitionId = null, lineupCon
 			if (seg.action === 'SUB') {
 				const resolvedSub = resolveSub(seg, row, rowTypeSide, knownNames);
 				const lineup = resolvedSub.side === 'home' ? lineups.home : lineups.away;
-				if (resolvedSub.inId) lineup.add(resolvedSub.inId);
-				if (resolvedSub.outId) lineup.delete(resolvedSub.outId);
+				applyCbaSubstitution(lineup, [resolvedSub.inId, resolvedSub.outId]);
 				continue;
 			}
 			if (CBA_ADMIN_EVENT_TYPES.has(seg.action)) continue;

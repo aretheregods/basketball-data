@@ -1,7 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { CbaEncryptedApiClient } from './CbaEncryptedApiClient.mjs';
-import { detectCbaDeletedBreakRows, normalizeCbaListRow } from './pbp/CbaPbpTransformer.mjs';
+import { cbaPlayersFromListRows, detectCbaDeletedBreakRows, normalizeCbaListRow } from './pbp/CbaPbpTransformer.mjs';
 import { CbaHarvester } from './harvesters/CbaHarvester.mjs';
 import { CbaClubCupClient } from './CbaClubCupClient.mjs';
 import { parseCbaGame, createUnplayedSkeleton } from './parsers/CbaParser.mjs';
@@ -473,30 +473,33 @@ export class CbaScraper extends CbaEncryptedApiClient {
 			console.warn(`⚠️ [CbaScraper] ${gameId}: the official feed deleted ${deletedBreakRows.length} period-break substitution row(s) (periods ${deletedBreakRows.map(row => row.period).join(', ')}).`);
 		}
 
-		// 2. Roster with starter flags: the feed carries no player IDs and never records
-		//    starting-lineup entry substitutions, so lineups seed from `gameStart`.
+		// 2. Roster with starter flags: `/schedule-eventses/list` carries actor IDs too, so
+		//    use its alias-to-player-ID map first. `schedule-other-data` is only the fallback
+		//    for payloads without actor IDs, because it now returns HTTP 500 on some games.
+		//    The transformer still seeds lineups from box-score starters, never `gameStart`.
 		/** @type {Array<{playerId: string, cnAlias: string, gameStart: number, side: 'home'|'away'}>} */
-		let players = [];
-		try {
-			const other = await apiClient.request('/player-match-datas/schedule-other-data', {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ scheduleId: scheduleKey })
-			}, 2, 1000);
-			players = [];
-			for (const [side, list] of [['home', other?.homePlayers], ['away', other?.visitingPlayers]]) {
-				for (const p of Array.isArray(list) ? list : []) {
-					if (!p || p.cnAlias === null || p.cnAlias === undefined || p.playerId === null || p.playerId === undefined) continue;
-					players.push({
-						playerId: String(p.playerId),
-						cnAlias: String(p.cnAlias),
-						gameStart: Number(p.gameStart) || 0,
-						side: /** @type {'home'|'away'} */ (side)
-					});
+		let players = cbaPlayersFromListRows(events, homeTeamId, awayTeamId);
+		if (players.length === 0) {
+			try {
+				const other = await apiClient.request('/player-match-datas/schedule-other-data', {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ scheduleId: scheduleKey })
+				}, 2, 1000);
+				for (const [side, list] of [['home', other?.homePlayers], ['away', other?.visitingPlayers]]) {
+					for (const p of Array.isArray(list) ? list : []) {
+						if (!p || p.cnAlias === null || p.cnAlias === undefined || p.playerId === null || p.playerId === undefined) continue;
+						players.push({
+							playerId: String(p.playerId),
+							cnAlias: String(p.cnAlias),
+							gameStart: Number(p.gameStart) || 0,
+							side: /** @type {'home'|'away'} */ (side)
+						});
+					}
 				}
+			} catch (error) {
+				console.warn(`⚠️ [CbaScraper] schedule-other-data failed for ${scheduleKey}: ${error.message}. Player IDs will not resolve.`);
 			}
-		} catch (error) {
-			console.warn(`⚠️ [CbaScraper] schedule-other-data failed for ${scheduleKey}: ${error.message}. Player IDs will not resolve.`);
 		}
 
 		if (events.length === 0) {

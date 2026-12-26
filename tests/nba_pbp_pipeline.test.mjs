@@ -198,6 +198,105 @@ test.describe('NBA Play-by-Play Unit Tests', () => {
 		assert.equal(ambiguous.events[0].secondary_player_id, null, 'ambiguous initial-plus-surname aliases remain unresolved');
 	});
 
+	test('NBA CDN substitution resolver maps diacritic and transliteration aliases', () => {
+		const raw = {
+			source: 'hanaV3',
+			actions: [
+				{ actionNumber: 1, period: 1, clock: '12:00', actionType: 8, teamId: 'H', personId: 'out1', description: 'SUB: Poeltl FOR Out One' },
+				{ actionNumber: 2, period: 1, clock: '11:00', actionType: 8, teamId: 'H', personId: 'out2', description: 'SUB: Schroder FOR Out Two' },
+				{ actionNumber: 3, period: 1, clock: '10:00', actionType: 8, teamId: 'H', personId: 'out3', description: 'SUB: Pöltl FOR Out Three' },
+			],
+		};
+		const result = transformNbaPbp('0022300999', raw, 'NBA_TEST', {
+			home: [], away: [], homeTeamId: 'H', awayTeamId: 'A',
+			rosterByTeam: {
+				H: [
+					{ id: 'poeltl', name: 'Jakob Pöltl' },
+					{ id: 'schroder', name: 'Dennis Schröder' },
+					{ id: 'out1', name: 'Out One' },
+					{ id: 'out2', name: 'Out Two' },
+					{ id: 'out3', name: 'Out Three' },
+				],
+				A: [],
+			},
+		});
+
+		assert.equal(result.events[0].secondary_player_id, 'poeltl');
+		assert.equal(result.events[1].secondary_player_id, 'schroder');
+		assert.equal(result.events[2].secondary_player_id, 'poeltl');
+	});
+
+	test('ngss paired SUB out and SUB in rows apply as one same-clock batch swap', () => {
+		const home = ['H1', 'H2', 'H3', 'H4', 'H5'];
+		const away = ['A1', 'A2', 'A3', 'A4', 'A5'];
+		const result = transformNbaPbp('0022300999', {
+			source: 'ngss',
+			actions: [
+				{ actionNumber: 1, period: 1, clock: '12:00', actionType: 12, description: 'Start Period', scoreHome: '0', scoreAway: '0' },
+				{ actionNumber: 2, period: 1, clock: '10:00', actionType: 8, teamId: 'HOME', personId: 'H1', description: 'SUB out: H1' },
+				{ actionNumber: 3, period: 1, clock: '10:00', actionType: 8, teamId: 'HOME', personId: 'H6', description: 'SUB in: H6' },
+				{ actionNumber: 4, period: 1, clock: '10:00', actionType: 8, teamId: 'HOME', personId: 'H2', description: 'SUB out: H2' },
+				{ actionNumber: 5, period: 1, clock: '10:00', actionType: 8, teamId: 'HOME', personId: 'H7', description: 'SUB in: H7' },
+				{ actionNumber: 6, period: 1, clock: '00:00', actionType: 13, description: 'End Period', scoreHome: '0', scoreAway: '0' },
+			],
+		}, 'NBA_TEST', {
+			home, away, homeTeamId: 'HOME', awayTeamId: 'AWAY',
+			rosterByTeam: {
+				HOME: ['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'H7'].map((id) => ({ id, name: id })),
+				AWAY: away.map((id) => ({ id, name: id })),
+			},
+		});
+
+		assert.equal(result.events[1].sub_type, 'out');
+		assert.equal(result.events[2].sub_type, 'in');
+		assert.equal(result.stints.length, 2);
+		assert.deepEqual(JSON.parse(result.stints[0].home_lineup_hash), [...home].sort());
+		assert.deepEqual(JSON.parse(result.stints[1].home_lineup_hash), ['H3', 'H4', 'H5', 'H6', 'H7']);
+		assert.equal(result.stints[0].duration_seconds, 120);
+		assert.equal(result.stints[1].duration_seconds, 600);
+	});
+
+	test('NBA period-start solver uses 720-second regulation and 300-second overtime lengths', () => {
+		const home = ['H1', 'H2', 'H3', 'H4', 'H5'];
+		const away = ['A1', 'A2', 'A3', 'A4', 'A5'];
+		const result = transformNbaPbp('0022300999', {
+			actions: [
+				{ actionNumber: 1, period: 1, clock: '12:00', actionType: 12, description: 'Start Period', scoreHome: '0', scoreAway: '0' },
+				{ actionNumber: 2, period: 1, clock: '11:00', actionType: 5, teamId: 'HOME', personId: 'H1', description: 'H1 Turnover' },
+				{ actionNumber: 3, period: 1, clock: '10:00', actionType: 8, teamId: 'HOME', personId: 'H1', person2Id: 'H6', description: 'SUB: H6 FOR H1' },
+				{ actionNumber: 4, period: 1, clock: '00:00', actionType: 13, description: 'End Period', scoreHome: '0', scoreAway: '0' },
+				{ actionNumber: 5, period: 5, clock: '05:00', actionType: 12, description: 'Start OT', scoreHome: '0', scoreAway: '0' },
+				{ actionNumber: 6, period: 5, clock: '04:00', actionType: 1, teamId: 'HOME', personId: 'H6', description: 'H6 Layup (2 PTS)', scoreHome: '2', scoreAway: '0' },
+				{ actionNumber: 7, period: 5, clock: '03:00', actionType: 8, teamId: 'HOME', personId: 'H6', person2Id: 'H1', description: 'SUB: H1 FOR H6' },
+				{ actionNumber: 8, period: 5, clock: '00:00', actionType: 13, description: 'End OT', scoreHome: '2', scoreAway: '0' },
+			],
+		}, 'NBA_TEST', {
+			home, away, homeTeamId: 'HOME', awayTeamId: 'AWAY',
+			rosterByTeam: {
+				HOME: [...home, 'H6'].map((id) => ({ id, name: id })),
+				AWAY: away.map((id) => ({ id, name: id })),
+			},
+			statsByPlayer: new Map([
+				['H1', { upTime: 300 }],
+				['H2', { upTime: 1020 }],
+				['H3', { upTime: 1020 }],
+				['H4', { upTime: 1020 }],
+				['H5', { upTime: 1020 }],
+				['H6', { upTime: 720 }],
+				...away.map((id) => [id, { upTime: 1020 }]),
+			]),
+		});
+
+		assert.equal(result.lineupResolution, 'box-minutes-solver');
+		assert.equal(result.lineupResolutionReason, null);
+		const overtimeStints = result.stints.filter((stint) => Number(stint.period) === 5);
+		assert.equal(overtimeStints.reduce((sum, stint) => sum + stint.duration_seconds, 0), 300);
+		assert.deepEqual(JSON.parse(overtimeStints[0].home_lineup_hash), ['H2', 'H3', 'H4', 'H5', 'H6']);
+		assert.deepEqual(JSON.parse(overtimeStints[1].home_lineup_hash), ['H1', 'H2', 'H3', 'H4', 'H5']);
+		assert.equal(overtimeStints[0].duration_seconds, 120);
+		assert.equal(overtimeStints[1].duration_seconds, 180);
+	});
+
 	test('transformNbaPbp should clean Stats API PBP rowSet array and handle scores correctly', () => {
 		const result = transformNbaPbp('0022300002', mockStatsApiPbpResponse);
 
@@ -274,6 +373,8 @@ test.describe('NBA Play-by-Play Unit Tests', () => {
 	});
 
 	test('fetchNbaPbp should fetch from CDN Live endpoint', async () => {
+		const os = await import('os');
+		const cacheRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'nba-pbp-fetch-'));
 		let fetchedUrl = null;
 		try {
 			fetchMock = async (url) => {
@@ -285,12 +386,13 @@ test.describe('NBA Play-by-Play Unit Tests', () => {
 				};
 			};
 
-			const harvester = new (await import('../src/scrapers/nba/harvesters/NbaPbpHarvester.mjs')).NbaPbpHarvester();
+			const harvester = new (await import('../src/scrapers/nba/harvesters/NbaPbpHarvester.mjs')).NbaPbpHarvester({ cacheRoot });
 			const payload = await harvester.fetchNbaPbp('0022300001', '2023');
 
 			assert.equal(fetchedUrl, 'https://cdn.nba.com/static/json/liveData/playbyplay/playbyplay_0022300001.json');
 			assert.ok(payload);
 		} finally {
+			await fs.rm(cacheRoot, { recursive: true, force: true });
 		}
 	});
 

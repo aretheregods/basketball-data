@@ -650,7 +650,7 @@ test('all supported ETL league IDs route to their dedicated D1 without legacy fa
 			);
 		}
 	}
-	assert.equal(registry.length, 9);
+	assert.equal(registry.length, 8);
 	assert.equal(new Set(registry.map((league) => league.d1)).size, registry.length, 'every league must have an isolated D1');
 });
 

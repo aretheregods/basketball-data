@@ -315,14 +315,14 @@ export function transformBLeaguePbp(gameId, rawJson, competitionId = null, canon
 		const parsedScore = parseBLeagueScore(row.Score);
 		const periodStartSeconds = period <= 4 ? 600 : 300;
 		const isPeriodStartScoreCorrection = curPeriod !== null && period !== curPeriod
-			&& isAdmin && secs === periodStartSeconds && parsedScore !== null;
+			&& eventType === 'PERIOD_START' && secs === periodStartSeconds && parsedScore !== null;
 		const teamId = row.TeamID !== null && row.TeamID !== undefined && row.TeamID !== '' ? String(row.TeamID) : null;
 		const playerId = row.PlayerID1 !== null && row.PlayerID1 !== undefined && row.PlayerID1 !== ''
 			? String(row.PlayerID1) : null;
 		const side = resolveSide(row, teamId, homeTeamId, awayTeamId);
 
 		// The official feed sometimes publishes a corrected cumulative score on the first
-		// administrative row at a new period's full clock. There was no live play at that
+		// PERIOD_START row at a new period's full clock. There was no live play at that
 		// timestamp, so include the correction in the closing stint before closing it.
 		if (isPeriodStartScoreCorrection) {
 			runningHome = parsedScore.home;
@@ -341,10 +341,16 @@ export function transformBLeaguePbp(gameId, rawJson, competitionId = null, canon
 			prevWasSub = false;
 		}
 
-		// 2. Apply this row's post-action score to the running totals.
+		// 2. Apply this row's post-action score to the running totals. Substitution rows can
+		//    carry a stale score, and other administrative rows can carry a stale score too,
+		//    so ignore substitution scores and accept other administrative scores only when
+		//    they do not move either side backwards. Period-start corrections are above.
 		if (parsedScore && !isPeriodStartScoreCorrection) {
-			runningHome = parsedScore.home;
-			runningAway = parsedScore.away;
+			const monotonic = parsedScore.home >= runningHome && parsedScore.away >= runningAway;
+			if (!isSub && (!isAdmin || monotonic)) {
+				runningHome = parsedScore.home;
+				runningAway = parsedScore.away;
+			}
 		}
 
 		// 3. Substitution runs (consecutive SUB_IN/SUB_OUT rows) close the stint before any

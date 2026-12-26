@@ -33,7 +33,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { countNbaPossessions } from '../src/utils/possession_reconciliation.mjs';
 import { crosswalkProviderEvents, freeThrowTrips } from '../src/utils/provider_event_codes.mjs';
-import { countComponents, formulaPossessions } from './diagnose_nbl_fixture_box_gap.mjs';
+import { countComponents, formulaPossessions } from '../src/utils/possession_box_formula.mjs';
 
 const DEFAULT_DATABASE_ROOT = 'data/SQL';
 

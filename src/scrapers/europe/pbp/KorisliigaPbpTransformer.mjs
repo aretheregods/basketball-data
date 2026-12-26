@@ -229,21 +229,26 @@ export function korisliigaPlayerIds(rawPayload, rosterPlayers = null) {
  * @param {{home: string[], away: string[]}|null} starters - Declared opening five.
  * @returns {Object[]} Stint rows.
  */
-function buildStintsFromEvents(gameId, competitionId, events, starters = null) {
+function buildStintsFromEvents(gameId, competitionId, events, starters = null, teamIds = null) {
 	const stints = [];
 
-	let homeTeamId = null;
-	let awayTeamId = null;
+	// The fixture declares which entity is home. Deriving home from the first
+	// event's team swaps the sides whenever the first logged action belongs to
+	// the away team, which then applies substitutions to the wrong lineup.
+	let homeTeamId = teamIds?.homeTeamId || null;
+	let awayTeamId = teamIds?.awayTeamId || null;
 
-	for (const evt of events) {
-		if (evt.team_id) {
-			if (!homeTeamId) {
-				homeTeamId = evt.team_id;
-			} else if (!awayTeamId && evt.team_id !== homeTeamId) {
-				awayTeamId = evt.team_id;
+	if (!homeTeamId || !awayTeamId) {
+		for (const evt of events) {
+			if (evt.team_id) {
+				if (!homeTeamId) {
+					homeTeamId = evt.team_id;
+				} else if (!awayTeamId && evt.team_id !== homeTeamId) {
+					awayTeamId = evt.team_id;
+				}
 			}
+			if (homeTeamId && awayTeamId) break;
 		}
-		if (homeTeamId && awayTeamId) break;
 	}
 
 	const periodMap = new Map();
@@ -380,14 +385,20 @@ function buildStintsFromEvents(gameId, competitionId, events, starters = null) {
 				if (homeLineup.size === 5 && awayLineup.size === 5 && durationSecs > 0) {
 					pushStint(durationSecs, evt.clock, runningHomeScore, runningAwayScore, possEst);
 				}
-				stintStartClock = evt.clock;
-				stintStartSecs = evt.seconds_remaining;
-				stintStartHomePts = runningHomeScore;
-				stintStartAwayPts = runningAwayScore;
-				stintFga = 0;
-				stintFta = 0;
-				stintOreb = 0;
-				stintTov = 0;
+				// Several provider substitution rows can share one clock, with scoring
+				// rows between them (for example free throws before the second team's
+				// swap). A zero-duration row changes the lineup but not the interval
+				// boundary, so it must not reset the score and possession baseline.
+				if (durationSecs > 0) {
+					stintStartClock = evt.clock;
+					stintStartSecs = evt.seconds_remaining;
+					stintStartHomePts = runningHomeScore;
+					stintStartAwayPts = runningAwayScore;
+					stintFga = 0;
+					stintFta = 0;
+					stintOreb = 0;
+					stintTov = 0;
+				}
 			}
 
 			if (evt.player_id) {
@@ -424,6 +435,25 @@ function buildStintsFromEvents(gameId, competitionId, events, starters = null) {
 		if (stintStartSecs > 0 && homeLineup.size === 5 && awayLineup.size === 5) {
 			const possEst = Math.max(0, Number((stintFga + (0.44 * stintFta) - stintOreb + stintTov).toFixed(1)));
 			pushStint(stintStartSecs, '00:00', runningHomeScore, runningAwayScore, possEst);
+		} else if (
+			stintStartSecs === 0 &&
+			(runningHomeScore !== stintStartHomePts || runningAwayScore !== stintStartAwayPts)
+		) {
+			// Free throws logged at 00:00 after the period's last substitution have
+			// zero duration. Attach those boundary points to the period's last
+			// positive-duration stint instead of dropping them with a zero-length row.
+			const deltaHome = runningHomeScore - stintStartHomePts;
+			const deltaAway = runningAwayScore - stintStartAwayPts;
+			for (let index = stints.length - 1; index >= 0; index--) {
+				if (Number(stints[index].period) === Number(period)) {
+					stints[index] = {
+						...stints[index],
+						home_pts: stints[index].home_pts + deltaHome,
+						away_pts: stints[index].away_pts + deltaAway
+					};
+					break;
+				}
+			}
 		}
 	}
 
@@ -469,7 +499,10 @@ function attachLineups(gameId, competitionId, events, starterContext, playerIdBy
 		&& new Set(seeded.away).size === 5;
 	if (!startersValid) return { events, stints: [] };
 
-	return { events, stints: buildStintsFromEvents(gameId, competitionId, events, seeded) };
+	const teamIds = starterContext
+		? { homeTeamId: starterContext.homeTeamId, awayTeamId: starterContext.awayTeamId }
+		: null;
+	return { events, stints: buildStintsFromEvents(gameId, competitionId, events, seeded, teamIds) };
 }
 
 /**

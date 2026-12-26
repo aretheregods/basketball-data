@@ -56,49 +56,130 @@ function formatSecondsToClock(totalSeconds) {
 }
 
 /** @param {unknown} value @returns {string} */
+function transliteratePlayerName(value) {
+	return String(value ?? '')
+		.replace(/ä/gi, 'ae')
+		.replace(/ö/gi, 'oe')
+		.replace(/ü/gi, 'ue')
+		.replace(/ß/g, 'ss')
+		.replace(/ø/gi, 'o')
+		.replace(/ł/gi, 'l')
+		.replace(/đ/gi, 'd')
+		.replace(/ð/gi, 'd')
+		.replace(/þ/gi, 'th')
+		.replace(/æ/gi, 'ae')
+		.replace(/œ/gi, 'oe')
+		.replace(/ı/g, 'i');
+}
+
+/** @param {unknown} value @returns {string} */
 function normalizePlayerAlias(value) {
-	return String(value ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+	return transliteratePlayerName(value).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+/** @param {unknown} value @param {boolean} useTransliteration @returns {{tokens: string[], suffix: string|null, full: string, fullWithSuffix: string}} */
+function parsePlayerNameVariant(value, useTransliteration) {
+	const NAME_SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv', 'v']);
+	const base = useTransliteration ? transliteratePlayerName(value) : String(value ?? '');
+	const transliterated = base.normalize('NFKD').replace(/\p{M}/gu, '').trim();
+	const rawTokens = transliterated.includes(',')
+		? `${transliterated.split(',')[1] || ''} ${transliterated.split(',')[0] || ''}`
+			.replace(/[.,]/g, ' ').split(/\s+/).filter(Boolean)
+		: transliterated.replace(/[.,]/g, ' ').split(/\s+/).filter(Boolean);
+	const tokens = rawTokens.map((token) => token.toLowerCase());
+	let suffix = null;
+	if (tokens.length > 1 && NAME_SUFFIXES.has(tokens.at(-1))) suffix = tokens.pop() ?? null;
+	return {
+		tokens,
+		suffix,
+		full: tokens.join(''),
+		fullWithSuffix: `${tokens.join('')}${suffix || ''}`,
+	};
+}
+
+/** @param {unknown} value @returns {Array<{tokens: string[], suffix: string|null, full: string, fullWithSuffix: string}>} */
+function parsePlayerName(value) {
+	const variants = [];
+	const seen = new Set();
+	for (const mode of [true, false]) {
+		const parsed = parsePlayerNameVariant(value, mode);
+		const key = `${parsed.fullWithSuffix}|${parsed.suffix || ''}|${parsed.tokens.join('|')}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		variants.push(parsed);
+	}
+	return variants;
 }
 
 /** Resolve CDN substitution text only against a unique same-team roster identity. */
 function resolveSubstitutionPlayers(events, lineupContext) {
 	const rosterByTeam = lineupContext?.rosterByTeam;
 	if (!rosterByTeam || typeof rosterByTeam !== 'object') return;
-	const aliasesByTeam = new Map();
+	const parsedByTeam = new Map();
 	for (const [teamId, players] of Object.entries(rosterByTeam)) {
-		const aliasMap = new Map();
+		const list = [];
 		for (const player of players || []) {
 			const id = String(player.player_id ?? player.id ?? '');
 			const name = String(player.player_name ?? player.name ?? '').trim();
 			if (!id || !name) continue;
-			const parts = name.split(/[\s,]+/).filter(Boolean);
-			const aliases = new Set([normalizePlayerAlias(name)]);
-			if (name.includes(',')) aliases.add(normalizePlayerAlias(name.split(',')[0]));
-			if (parts.length) aliases.add(normalizePlayerAlias(parts.at(-1)));
-			if (parts.length > 1) aliases.add(normalizePlayerAlias(parts.slice(-2).join(' ')));
-			if (parts.length > 1) aliases.add(normalizePlayerAlias(`${parts[0][0]}${parts.at(-1)}`));
-			// The provider sometimes writes the part of the name it displays, not the
-			// surname: "SUB: Hansen FOR Clingan" names Hansen Yang. Any full name part
-			// is a candidate, but resolution still requires a unique same-team match,
-			// so a shared token (two Johnsons) stays unresolved rather than guessed.
-			for (const part of parts) {
-				if (normalizePlayerAlias(part).length >= 3) aliases.add(normalizePlayerAlias(part));
-			}
-			for (const alias of aliases) {
-				if (!alias) continue;
-				if (!aliasMap.has(alias)) aliasMap.set(alias, new Set());
-				aliasMap.get(alias).add(id);
-			}
+			list.push({ id, name, parsed: parsePlayerName(name) });
 		}
-		aliasesByTeam.set(String(teamId), aliasMap);
+		parsedByTeam.set(String(teamId), list);
 	}
 	for (const event of events) {
 		if (event.event_type !== 8 || event.secondary_player_id || ['in', 'out'].includes(String(event.sub_type || '').toLowerCase())) continue;
 		const match = String(event.description || '').match(/\bSUB(?:STITUTION)?\s*:\s*(.+?)\s+FOR\s+(.+)$/i);
 		if (!match) continue;
-		const aliasMap = aliasesByTeam.get(String(event.team_id ?? ''));
-		const candidates = aliasMap?.get(normalizePlayerAlias(match[1]));
-		if (candidates?.size === 1) event.secondary_player_id = [...candidates][0];
+		const descriptionName = match[1].trim();
+		if (!descriptionName) continue;
+		const players = parsedByTeam.get(String(event.team_id ?? ''));
+		if (!players || players.length === 0) continue;
+		const describedVariants = parsePlayerName(descriptionName).filter((variant) => variant.full);
+		if (describedVariants.length === 0) continue;
+		const scored = [];
+		for (const player of players) {
+			let best = 0;
+			for (const candidate of player.parsed) {
+				for (const described of describedVariants) {
+					const candidateSurname = candidate.tokens.at(-1) || '';
+					const describedSurname = described.tokens.at(-1) || '';
+					let score = 0;
+					if (candidate.full === described.full && candidate.suffix === described.suffix) {
+						score = 100;
+					} else if (candidate.full === described.full && !described.suffix) {
+						score = 95;
+					} else {
+						if (candidateSurname && candidateSurname === describedSurname) {
+							if (described.suffix && candidate.suffix === described.suffix) score = 90;
+							else if (!described.suffix && !candidate.suffix) score = 80;
+							else if (!described.suffix && candidate.suffix) score = 75;
+							else if (described.suffix && !candidate.suffix) score = 70;
+							else score = 60;
+						} else if (described.tokens.length > 2) {
+							const joinedSurname = described.tokens.slice(1).join('');
+							if (candidateSurname === joinedSurname) score = 80;
+						}
+						if (score > 0 && described.tokens.length > 1) {
+							const describedFirst = described.tokens[0];
+							const candidateFirst = candidate.tokens[0] || '';
+							const firstMatches = candidateFirst.startsWith(describedFirst);
+							score += firstMatches ? 15 : -20;
+						}
+						// The provider sometimes writes a first name alone ("Hansen FOR Clingan"
+						// names Hansen Yang). Keep that as a lower-priority unique match.
+						if (described.tokens.length === 1 && candidate.tokens[0] === described.tokens[0]) {
+							score = Math.max(score, 40);
+						}
+					}
+					if (score > best) best = score;
+				}
+			}
+			if (best > 0) scored.push({ id: player.id, score: best });
+		}
+		if (scored.length === 0) continue;
+		const bestScore = Math.max(...scored.map((entry) => entry.score));
+		const bestIds = [...new Set(scored.filter((entry) => entry.score === bestScore).map((entry) => entry.id))];
+		if (bestIds.length === 1) event.secondary_player_id = bestIds[0];
 	}
 }
 
@@ -392,6 +473,8 @@ function buildStintsFromEvents(gameId, events, competitionId = null, initialLine
 		possessionSegments.set(period, segments);
 	}
 
+	let runningHomeScore = 0;
+	let runningAwayScore = 0;
 	for (const [period, pEvents] of periodMap.entries()) {
 		const periodStartLineups = initialLineups?.lineupsByPeriod?.[String(period)];
 		if (periodStartLineups !== undefined) {
@@ -416,17 +499,14 @@ function buildStintsFromEvents(gameId, events, competitionId = null, initialLine
 		let stintStartIndex = 0;
 		let stintStartClock = pEvents[0]?.clock || (period <= 4 ? "12:00" : "05:00");
 		let stintStartSecs = pEvents[0]?.seconds_remaining ?? (period <= 4 ? 720 : 300);
-		let stintStartHomePts = pEvents[0]?.home_score || 0;
-		let stintStartAwayPts = pEvents[0]?.away_score || 0;
+		let stintStartHomePts = runningHomeScore;
+		let stintStartAwayPts = runningAwayScore;
 		let stintFga = 0;
 		let stintFta = 0;
 		let stintOreb = 0;
 		let stintTov = 0;
 		let previousEventWasSubAtSameClock = false;
 		let previousEventSecondsRemaining = null;
-
-		let runningHomeScore = stintStartHomePts;
-		let runningAwayScore = stintStartAwayPts;
 
 		for (let i = 0; i < pEvents.length; i++) {
 			const evt = pEvents[i];
@@ -622,12 +702,333 @@ function applyRotationLineups(stints, intervals, homeTeamId, awayTeamId, rosterB
 }
 
 /**
+ * @description Minutes tolerance when matching an NBA period-start five to the box score.
+ * The box records minutes to a fraction of a minute; the tolerance absorbs source rounding
+ * and is a measurement tolerance, not a fitting parameter.
+ * @type {number}
+ */
+export const NBA_UP_TIME_TOLERANCE_SECONDS = 10;
+
+/** @param {unknown} value @returns {string|null} */
+function normalizeOptionalId(value) {
+	const text = String(value ?? '').trim();
+	if (!text || text === '0' || text === 'null' || text === 'undefined') return null;
+	return text;
+}
+
+/**
+ * @description Enumerates every `size`-item combination of `items`.
+ * @param {string[]} items - Candidate player ids
+ * @param {number} size - Combination size
+ * @returns {string[][]} Every combination
+ */
+function combinations(items, size) {
+	const result = [];
+	if (items.length < size) return result;
+	const indices = Array.from({ length: size }, (_, index) => index);
+	while (true) {
+		result.push(indices.map((index) => items[index]));
+		let index = size - 1;
+		while (index >= 0 && indices[index] === index + items.length - size) index -= 1;
+		if (index < 0) return result;
+		indices[index] += 1;
+		for (let next = index + 1; next < size; next += 1) indices[next] = indices[next - 1] + 1;
+	}
+}
+
+/**
+ * @description Replays one NBA period for one side from a candidate period-start five.
+ * @param {string[]} startIds - Candidate five on court at the period tip
+ * @param {Array<{kind: string, secs: number, teamId: string, inIds?: string[], outIds?: string[], playerId?: string}>} rows - Period rows
+ * @param {number} periodLength - Period length in seconds (720 regulation, 300 overtime)
+ * @param {string} teamId - Side the five belongs to
+ * @returns {{seconds: Map<string, number>}|null} Replayed seconds, or null when a row contradicts the five
+ */
+function simulateNbaPeriod(startIds, rows, periodLength, teamId) {
+	const lineup = new Set(startIds);
+	const seconds = new Map(startIds.map((id) => [id, 0]));
+	let clock = periodLength;
+	for (const row of rows) {
+		const rowSeconds = Number(row.secs);
+		if (!Number.isFinite(rowSeconds) || rowSeconds < 0 || rowSeconds > periodLength + 0.01) return null;
+		const elapsed = clock - Math.min(periodLength, rowSeconds);
+		if (elapsed < -0.001) return null;
+		if (elapsed > 0) {
+			for (const id of lineup) seconds.set(id, (seconds.get(id) || 0) + elapsed);
+		}
+		clock = Math.min(clock, rowSeconds);
+		if (row.teamId !== teamId) continue;
+		if (row.kind === 'subs') {
+			const outIds = row.outIds || [];
+			const inIds = row.inIds || [];
+			if (new Set(outIds).size !== outIds.length || new Set(inIds).size !== inIds.length) return null;
+			if (outIds.length === 0 || outIds.length !== inIds.length) return null;
+			for (const id of outIds) {
+				if (!lineup.has(id)) return null;
+			}
+			for (const id of inIds) {
+				if (lineup.has(id)) return null;
+			}
+			for (const id of outIds) lineup.delete(id);
+			for (const id of inIds) {
+				lineup.add(id);
+				if (!seconds.has(id)) seconds.set(id, 0);
+			}
+			continue;
+		}
+		if (row.kind === 'actor' && row.playerId && !lineup.has(row.playerId)) return null;
+	}
+	if (clock > 0) {
+		for (const id of lineup) seconds.set(id, (seconds.get(id) || 0) + clock);
+	}
+	return { seconds };
+}
+
+/**
+ * @description Counts the period-start assignments whose summed minutes match the box score.
+ * @param {Array<Array<{start: string[], seconds: Map<string, number>}>>} periodCandidates - Admitted fives per period
+ * @param {Map<string, number>} target - Remaining box seconds per player
+ * @param {number} tolerance - Per-player seconds tolerance
+ * @param {number} [limit] - Cap on solutions counted
+ * @returns {{count: number, starts: string[][]}} Solution count (capped) and first start list
+ */
+function solveNbaPeriodStarts(periodCandidates, target, tolerance, limit = 2) {
+	const players = [...target.keys()];
+	const playerCount = players.length;
+	const minSeconds = Array.from({ length: periodCandidates.length + 1 }, () => new Float64Array(playerCount));
+	const maxSeconds = Array.from({ length: periodCandidates.length + 1 }, () => new Float64Array(playerCount));
+	for (let index = periodCandidates.length - 1; index >= 0; index -= 1) {
+		for (let player = 0; player < playerCount; player += 1) {
+			let low = Infinity;
+			let high = -Infinity;
+			for (const candidate of periodCandidates[index]) {
+				const value = candidate.seconds.get(players[player]) || 0;
+				if (value < low) low = value;
+				if (value > high) high = value;
+			}
+			minSeconds[index][player] = minSeconds[index + 1][player] + (low === Infinity ? 0 : low);
+			maxSeconds[index][player] = maxSeconds[index + 1][player] + (high === -Infinity ? 0 : high);
+		}
+	}
+	let count = 0;
+	/** @type {string[][]} */
+	const starts = [];
+	/** @type {Array<{start: string[], seconds: Map<string, number>}>} */
+	const chosen = [];
+	const visit = (index, remaining) => {
+		if (count >= limit) return;
+		if (index === periodCandidates.length) {
+			if (remaining.every((value) => Math.abs(value) <= tolerance)) {
+				count += 1;
+				if (starts.length < limit) starts.push(chosen.map((candidate) => candidate.start.slice()));
+			}
+			return;
+		}
+		for (const candidate of periodCandidates[index]) {
+			const next = Float64Array.from(remaining);
+			let possible = true;
+			for (let player = 0; player < playerCount; player += 1) {
+				next[player] -= candidate.seconds.get(players[player]) || 0;
+				if (next[player] < minSeconds[index + 1][player] - tolerance
+					|| next[player] > maxSeconds[index + 1][player] + tolerance) {
+					possible = false;
+					break;
+				}
+			}
+			if (!possible) continue;
+			chosen.push(candidate);
+			visit(index + 1, next);
+			chosen.pop();
+			if (count >= limit) return;
+		}
+	};
+	visit(0, Float64Array.from(players.map((id) => target.get(id) || 0)));
+	return { count, starts };
+}
+
+/**
+ * @description Builds per-period substitution and on-court-actor rows for the NBA solver.
+ * Paired `ngss` SUB out / SUB in rows at one clock become one batch swap. HANA rows already
+ * carry one outgoing id and one resolved incoming id.
+ * @param {Object[]} events - Parsed events
+ * @param {Record<string, Array<Object>>} rosterByTeam - Roster by team
+ * @param {string} homeTeamId - Home team id
+ * @param {string} awayTeamId - Away team id
+ * @returns {Map<number, Array<Object>>|null} Period rows, or null when a swap is incomplete
+ */
+function collectNbaPeriodRows(events, rosterByTeam, homeTeamId, awayTeamId) {
+	const periodSet = new Set();
+	for (const event of events) {
+		const period = Number(event.period);
+		if (Number.isFinite(period) && period >= 1) periodSet.add(period);
+	}
+	const rowsByPeriod = new Map();
+	for (const period of periodSet) rowsByPeriod.set(period, []);
+	const rosterIdsByTeam = new Map();
+	for (const [teamId, players] of Object.entries(rosterByTeam || {})) {
+		rosterIdsByTeam.set(String(teamId), new Set((players || [])
+			.map((player) => normalizeOptionalId(player?.player_id ?? player?.id)).filter(Boolean)));
+	}
+	const pairedGroups = new Map();
+	for (const event of events) {
+		if (Number(event.event_type) !== 8) continue;
+		const role = String(event.sub_type || '').toLowerCase();
+		if (role !== 'in' && role !== 'out') continue;
+		const teamId = normalizeOptionalId(event.team_id);
+		const playerId = normalizeOptionalId(event.player_id);
+		const period = Number(event.period);
+		const secs = Number(event.seconds_remaining);
+		if (!teamId || !playerId || !Number.isFinite(period) || !Number.isFinite(secs)) return null;
+		const key = `${period}|${teamId}|${secs}`;
+		if (!pairedGroups.has(key)) {
+			pairedGroups.set(key, { period, teamId, secs, outIds: [], inIds: [] });
+		}
+		const group = pairedGroups.get(key);
+		if (role === 'out') group.outIds.push(playerId);
+		else group.inIds.push(playerId);
+	}
+	for (const group of pairedGroups.values()) {
+		if (group.outIds.length === 0 || group.outIds.length !== group.inIds.length) return null;
+		group.paired = 0;
+	}
+	for (const event of events) {
+		const period = Number(event.period);
+		const rows = rowsByPeriod.get(period);
+		if (!rows) continue;
+		if (Number(event.event_type) === 8) {
+			const role = String(event.sub_type || '').toLowerCase();
+			const teamId = normalizeOptionalId(event.team_id);
+			if (role === 'in' || role === 'out') {
+				if (role === 'in') continue;
+				const secs = Number(event.seconds_remaining);
+				const key = `${period}|${teamId}|${secs}`;
+				const group = pairedGroups.get(key);
+				if (!group || group.paired >= group.outIds.length) return null;
+				const outId = group.outIds[group.paired];
+				const inId = group.inIds[group.paired];
+				group.paired += 1;
+				if (outId === inId) continue;
+				rows.push({ kind: 'subs', secs: group.secs, teamId: group.teamId, outIds: [outId], inIds: [inId] });
+				continue;
+			}
+			const inId = normalizeOptionalId(event.secondary_player_id);
+			const outId = normalizeOptionalId(event.player_id);
+			const secs = Number(event.seconds_remaining);
+			if (!teamId || !inId || !outId || inId === outId || !Number.isFinite(secs)) return null;
+			rows.push({ kind: 'subs', secs, teamId, outIds: [outId], inIds: [inId] });
+			continue;
+		}
+		const eventType = Number(event.event_type);
+		if (![1, 2, 3, 4, 5, 6, 10].includes(eventType)) continue;
+		if (eventType === 6 && /technical|\bt\.?\s*foul\b/i.test(String(event.description || ''))) continue;
+		const teamId = normalizeOptionalId(event.team_id);
+		const playerId = normalizeOptionalId(event.player_id);
+		if (!teamId || !playerId || (teamId !== homeTeamId && teamId !== awayTeamId)) continue;
+		const roster = rosterIdsByTeam.get(teamId);
+		if (!roster || !roster.has(playerId)) continue;
+		const secs = Number(event.seconds_remaining);
+		if (!Number.isFinite(secs)) return null;
+		rows.push({ kind: 'actor', secs, teamId, playerId });
+	}
+	return rowsByPeriod;
+}
+
+/**
+ * @description Resolves every period's starting five from a payload that omits quarter-break
+ * substitutions. Period rows constrain each candidate five; box minutes across periods must
+ * match within tolerance, and only a uniquely determined assignment is returned.
+ * @param {Object[]} events - Parsed events with resolved substitution actors
+ * @param {{homeTeamId?: string, awayTeamId?: string, home?: string[], away?: string[], rosterByTeam?: Record<string, Array<Object>>, statsByPlayer?: Map<string, {upTime: number}>}} lineupContext - Starters, rosters and box seconds
+ * @param {{toleranceSeconds?: number}} [options] - Tolerance override
+ * @returns {{lineupsByPeriod: Record<string, {home: string[], away: string[]}>, periods: number[]}|null} Period lineups, or null when not unique
+ */
+export function resolveNbaPeriodLineups(events, lineupContext, options = {}) {
+	const tolerance = Number(options.toleranceSeconds ?? NBA_UP_TIME_TOLERANCE_SECONDS);
+	const diagnostics = options?.diagnostics && typeof options.diagnostics === 'object' ? options.diagnostics : null;
+	const fail = (reason) => {
+		if (diagnostics) diagnostics.reason = String(reason);
+		return null;
+	};
+	const homeTeamId = normalizeOptionalId(lineupContext?.homeTeamId);
+	const awayTeamId = normalizeOptionalId(lineupContext?.awayTeamId);
+	const statsByPlayer = lineupContext?.statsByPlayer instanceof Map ? lineupContext.statsByPlayer : null;
+	if (!homeTeamId || !awayTeamId || !statsByPlayer) return fail('missing_context');
+	const rosterByTeam = lineupContext?.rosterByTeam || {};
+	const rosterBySide = { home: [], away: [] };
+	for (const [side, teamId] of /** @type {const} */ ([['home', homeTeamId], ['away', awayTeamId]])) {
+		const players = Array.isArray(rosterByTeam[teamId]) ? rosterByTeam[teamId] : [];
+		rosterBySide[side] = [...new Set(players
+			.map((player) => normalizeOptionalId(player?.player_id ?? player?.id))
+			.filter(Boolean))];
+		if (rosterBySide[side].length < 5) return fail(`roster_too_small_${side}_${rosterBySide[side].length}`);
+	}
+	const rowsByPeriod = collectNbaPeriodRows(events, rosterByTeam, homeTeamId, awayTeamId);
+	if (!rowsByPeriod || rowsByPeriod.size === 0) return fail('incomplete_period_rows');
+	const periods = [...rowsByPeriod.keys()].sort((left, right) => left - right);
+	const trustedStarters = [lineupContext?.home, lineupContext?.away].every((starters, index) => {
+		const side = index === 0 ? 'home' : 'away';
+		const roster = new Set(rosterBySide[side]);
+		return Array.isArray(starters) && starters.length === 5 && new Set(starters.map(String)).size === 5
+			&& starters.every((id) => roster.has(String(id)));
+	});
+	const periodsToSolve = trustedStarters ? periods.filter((period) => period > 1) : periods;
+	const startsBySide = { home: [], away: [] };
+	for (const side of /** @type {const} */ (['home', 'away'])) {
+		const teamId = side === 'home' ? homeTeamId : awayTeamId;
+		const roster = rosterBySide[side];
+		const target = new Map(roster.map((id) => [id, Number(statsByPlayer.get(id)?.upTime) || 0]));
+		if (trustedStarters) {
+			const starters = (side === 'home' ? lineupContext.home : lineupContext.away).map(String);
+			const first = simulateNbaPeriod(starters, rowsByPeriod.get(1) || [], 720, teamId);
+			if (!first) return fail(`q1_contradiction_${side}`);
+			for (const [id, seconds] of first.seconds) target.set(id, (target.get(id) || 0) - seconds);
+		}
+		const candidatesByPeriod = [];
+		for (const period of periodsToSolve) {
+			const periodLength = period <= 4 ? 720 : 300;
+			const rows = rowsByPeriod.get(period) || [];
+			const pool = roster.filter((id) => (Number(statsByPlayer.get(id)?.upTime) || 0) > 0
+				|| rows.some((row) => row.teamId === teamId
+					&& ((row.outIds || []).includes(id) || (row.inIds || []).includes(id) || row.playerId === id)));
+			const admitted = [];
+			for (const candidate of combinations(pool, 5)) {
+				const simulated = simulateNbaPeriod(candidate, rows, periodLength, teamId);
+				if (simulated) admitted.push({ start: candidate, seconds: simulated.seconds });
+			}
+			if (admitted.length === 0) return fail(`no_candidates_period_${period}_${side}_pool_${pool.length}_rows_${rows.length}`);
+			candidatesByPeriod.push(admitted);
+		}
+		const solved = solveNbaPeriodStarts(candidatesByPeriod, target, tolerance);
+		if (solved.count !== 1) return fail(`solve_count_${solved.count}_${side}`);
+		startsBySide[side] = solved.starts[0];
+	}
+	const lineupsByPeriod = {};
+	for (const period of periodsToSolve) {
+		const position = periodsToSolve.indexOf(period);
+		lineupsByPeriod[String(period)] = {
+			home: startsBySide.home[position].slice(),
+			away: startsBySide.away[position].slice(),
+		};
+	}
+	if (trustedStarters) {
+		lineupsByPeriod['1'] = {
+			home: lineupContext.home.map(String),
+			away: lineupContext.away.map(String),
+		};
+	}
+	return { lineupsByPeriod, periods: [...periods] };
+}
+
+/**
  * @description Main transformation function for NBA play-by-play payloads.
  * @param {string} gameId
  * @param {Object} rawJson
- * @returns {{ events: Object[], stints: Object[] }}
+ * @param {string|null} [competitionId]
+ * @param {Object|null} [initialLineups]
+ * @param {Object} [options] - Optional transform options (`solverOptions` passes to the period solver)
+ * @returns {{ events: Object[], stints: Object[], lineupResolution: string, lineupResolutionReason: string|null }}
  */
-export function transformNbaPbp(gameId, rawJson, competitionId = null, initialLineups = null) {
+export function transformNbaPbp(gameId, rawJson, competitionId = null, initialLineups = null, options = {}) {
 	let rawActions = [];
 	let headerMap = null;
 	const sourceProvider = String(rawJson?.source || (rawJson?.resultSets ? 'nba_stats_api' : 'nba_cdn'));
@@ -698,7 +1099,27 @@ export function transformNbaPbp(gameId, rawJson, competitionId = null, initialLi
 	}
 	resolveSubstitutionPlayers(events, initialLineups);
 
-	const stints = buildStintsFromEvents(gameId, events, compId, initialLineups);
+	let effectiveLineups = initialLineups;
+	let lineupResolution = 'not-requested';
+	let lineupResolutionReason = null;
+	if (initialLineups?.lineupsByPeriod) {
+		lineupResolution = 'provided';
+	} else if (initialLineups?.statsByPlayer instanceof Map) {
+		const diagnostics = {};
+		const resolved = resolveNbaPeriodLineups(events, initialLineups, {
+			...(options?.solverOptions || {}),
+			diagnostics,
+		});
+		if (resolved) {
+			effectiveLineups = { ...initialLineups, lineupsByPeriod: resolved.lineupsByPeriod };
+			lineupResolution = 'box-minutes-solver';
+		} else {
+			effectiveLineups = { ...initialLineups, home: [], away: [] };
+			lineupResolution = 'unresolved';
+			lineupResolutionReason = diagnostics.reason || 'unresolved';
+		}
+	}
+	const stints = buildStintsFromEvents(gameId, events, compId, effectiveLineups);
 	applyRotationLineups(
 		stints,
 		initialLineups?.rotationIntervals,
@@ -707,5 +1128,5 @@ export function transformNbaPbp(gameId, rawJson, competitionId = null, initialLi
 		initialLineups?.rosterByTeam || {},
 	);
 
-	return { events, stints };
+	return { events, stints, lineupResolution, lineupResolutionReason };
 }

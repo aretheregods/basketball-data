@@ -31,7 +31,7 @@ function game(overrides = {}) {
 describe('intraday league gate', () => {
 	it('covers every product league, registry order', () => {
 		assert.deepEqual([...INTRADAY_LEAGUES], [
-			'NBA', 'WNBA', 'EUROLEAGUE', 'EUROCUP', 'BNXT', 'KORISLIIGA', 'BLEAGUE', 'CBA', 'NBL',
+			'NBA', 'WNBA', 'EUROLEAGUE', 'EUROCUP', 'BNXT', 'KORISLIIGA', 'BLEAGUE', 'CBA',
 		]);
 	});
 
@@ -43,10 +43,10 @@ describe('intraday league gate', () => {
 	it('selects a game that is past its tip-off without a result', () => {
 		// The daily publish ran before this game finished; the catalog still says scheduled.
 		const due = selectDueLeagues(
-			[{ code: 'NBL', games: [game({ gameId: 'NBL_1', scheduledStart: '2026-12-11T08:00:00Z' })] }],
+			[{ code: 'CBA', games: [game({ gameId: 'CBA_1', scheduledStart: '2026-12-11T08:00:00Z' })] }],
 			{ now: NOW },
 		);
-		assert.deepEqual(due.map((entry) => entry.code), ['NBL']);
+		assert.deepEqual(due.map((entry) => entry.code), ['CBA']);
 		assert.match(due[0].reasons[0], /scheduled 2026-12-11T08:00:00Z/);
 	});
 
@@ -96,12 +96,12 @@ describe('intraday league gate', () => {
 			return Response.json({ data: [game({ date: url.searchParams.get('date') })] });
 		};
 		try {
-			const games = await readPublishedSlates({ base: 'https://api.test', code: 'NBL', now: NOW });
+			const games = await readPublishedSlates({ base: 'https://api.test', code: 'CBA', now: NOW });
 			assert.deepEqual(requested, [
-				'/v1/leagues/NBL/dates',
-				'/v1/leagues/NBL/games?date=2026-12-10',
-				'/v1/leagues/NBL/games?date=2026-12-11',
-				'/v1/leagues/NBL/games?date=2026-12-12',
+				'/v1/leagues/CBA/dates',
+				'/v1/leagues/CBA/games?date=2026-12-10',
+				'/v1/leagues/CBA/games?date=2026-12-11',
+				'/v1/leagues/CBA/games?date=2026-12-12',
 			]);
 			assert.equal(games.length, 3);
 		} finally {
@@ -125,10 +125,10 @@ describe('intraday league gate', () => {
 	it('marks an unreadable league due without hiding other due leagues', () => {
 		const due = selectDueLeagues([
 			{ code: 'NBA', games: [], readError: 'NBA /v1/leagues/NBA/dates answered 503' },
-			{ code: 'NBL', games: [game({ gameState: 'live' })] },
+			{ code: 'BLEAGUE', games: [game({ gameState: 'live' })] },
 			{ code: 'CBA', games: [game({ gameState: 'final' })] },
 		], { now: NOW });
-		assert.deepEqual(due.map((entry) => entry.code), ['NBA', 'NBL']);
+		assert.deepEqual(due.map((entry) => entry.code), ['NBA', 'BLEAGUE']);
 		assert.match(due[0].readError, /answered 503/);
 		assert.equal(due[1].reasons.length, 1);
 	});

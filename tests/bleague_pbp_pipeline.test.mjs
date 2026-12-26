@@ -380,6 +380,52 @@ test.describe('B.League PBP Unit Tests', () => {
 		assert.equal(stints[0].possessions, 1);
 	});
 
+	test('transformBLeaguePbp should ignore a stale score on an administrative row', () => {
+		const payload = {
+			Game: { HomeTeamID: 'A', AwayTeamID: 'B', HomeTeamScore: 2, AwayTeamScore: 0 },
+			PlayByPlays: [
+				makeRow({ No: 1, ActionCD1: 80, Score: '0-0', RestTime: '10:00' }),
+				makeRow({ No: 2, ActionCD1: 4, TeamID: 'A', PlayerID1: 'P1', Score: '2-0', RestTime: '9:00' }),
+				makeRow({ No: 3, ActionCD1: 85, Score: '0-0', RestTime: '0:00' }),
+				makeRow({ No: 4, ActionCD1: 83, Score: '0-0', RestTime: '0:00' }),
+				makeRow({ No: 5, ActionCD1: 81, Score: '0-0', RestTime: '0:00' })
+			]
+		};
+		const { events, stints } = transformBLeaguePbp('BLEAGUE2024_29997', payload, 'BLEAGUE2024');
+
+		assert.equal(events.at(-1).event_type, 'GAME_END');
+		assert.equal(events.at(-1).home_score, 2);
+		assert.equal(events.at(-1).away_score, 0);
+		assert.equal(events[2].home_score, 2);
+		assert.deepEqual(stints.reduce((score, stint) => [score[0] + stint.home_pts, score[1] + stint.away_pts], [0, 0]), [2, 0]);
+	});
+
+	test('transformBLeaguePbp should ignore stale scores on period-start substitution rows', () => {
+		const payload = {
+			Game: { HomeTeamID: 'A', AwayTeamID: 'B', HomeTeamScore: 3, AwayTeamScore: 2 },
+			PlayByPlays: [
+				makeRow({ No: 1, ActionCD1: 80, Score: '0-0', RestTime: '10:00' }),
+				makeRow({ No: 2, ActionCD1: 86, TeamID: 'A', PlayerID1: 'P1', Score: null, RestTime: '10:00' }),
+				makeRow({ No: 3, ActionCD1: 4, TeamID: 'A', PlayerID1: 'P1', Score: '2-0', RestTime: '9:00' }),
+				makeRow({ No: 4, ActionCD1: 83, Score: '2-0', RestTime: '0:00' }),
+				makeRow({ No: 5, ActionCD1: 87, TeamID: 'A', PlayerID1: 'P1', Score: '3-2', RestTime: '10:00', Period: 2 }),
+				makeRow({ No: 6, ActionCD1: 86, TeamID: 'A', PlayerID1: 'P2', Score: '3-2', RestTime: '10:00', Period: 2 }),
+				makeRow({ No: 7, ActionCD1: 7, TeamID: 'A', PlayerID1: 'P2', Score: '3-0', RestTime: '9:30', Period: 2 }),
+				makeRow({ No: 8, ActionCD1: 4, TeamID: 'B', PlayerID1: 'P9', Score: '3-2', RestTime: '9:00', Period: 2 }),
+				makeRow({ No: 9, ActionCD1: 83, Score: '3-2', RestTime: '0:00', Period: 2 }),
+				makeRow({ No: 10, ActionCD1: 81, Score: '3-2', RestTime: '0:00', Period: 2 })
+			]
+		};
+		const { events, stints } = transformBLeaguePbp('BLEAGUE2024_29996', payload, 'BLEAGUE2024');
+
+		assert.equal(stints[0].period, 1);
+		assert.equal(stints[0].home_pts, 2);
+		assert.equal(stints[0].away_pts, 0);
+		assert.deepEqual(stints.reduce((score, stint) => [score[0] + stint.home_pts, score[1] + stint.away_pts], [0, 0]), [3, 2]);
+		assert.equal(events.at(-1).home_score, 3);
+		assert.equal(events.at(-1).away_score, 2);
+	});
+
 	test('transformBLeaguePbp should flag made shots as scoring even when the feed omits the score', () => {
 		const payload = {
 			Game: { HomeTeamID: 'A', AwayTeamID: 'B' },
@@ -478,10 +524,10 @@ test.describe('B.League Scraper fetchPbp Tests', () => {
 
 test.describe('Play-by-Play Support Guard Tests', () => {
 	test('isPbpSupported should accept implemented leagues and reject the rest', () => {
-		for (const supported of ['nba', 'wnba', 'nbl', 'europe', 'bleague', 'BLEAGUE', 'bleague_pbp_test', 'nbl_pbp_test', 'europe_pbp_test', 'europe_lkl_test', 'cba', 'cba_test', 'cba_pbp_test']) {
+		for (const supported of ['nba', 'wnba', 'europe', 'bleague', 'BLEAGUE', 'bleague_pbp_test', 'europe_pbp_test', 'europe_lkl_test', 'cba', 'cba_test', 'cba_pbp_test']) {
 			assert.equal(isPbpSupported(supported), true, `${supported} should support PBP`);
 		}
-		for (const unsupported of ['asia', 'mexico', 'canada', 'puertorico', 'southamerica', 'unknown_league']) {
+		for (const unsupported of ['nbl', 'nbl_pbp_test', 'asia', 'mexico', 'canada', 'puertorico', 'southamerica', 'unknown_league']) {
 			assert.equal(isPbpSupported(unsupported), false, `${unsupported} should not support PBP`);
 		}
 		assert.ok(PBP_SUPPORTED_LEAGUES.has('bleague'));
@@ -492,9 +538,9 @@ test.describe('Play-by-Play Support Guard Tests', () => {
 		assert.equal(assertPbpSupported('cba', 'traditional'), true);
 		assert.equal(assertPbpSupported('cba', 'pbp'), true);
 		assert.equal(assertPbpSupported('bleague', 'pbp'), true);
-		assert.equal(assertPbpSupported('nbl', 'pbp'), true);
+		assert.throws(() => assertPbpSupported('nbl', 'pbp'), /not supported for league "nbl"/);
 		assert.throws(() => assertPbpSupported('asia', 'pbp'), /not supported for league "asia"/);
-		assert.throws(() => assertPbpSupported('mexico', 'pbp'), /Supported PBP leagues: nba, wnba, nbl, europe, bleague, cba/);
+		assert.throws(() => assertPbpSupported('mexico', 'pbp'), /Supported PBP leagues: nba, wnba, europe, bleague, cba/);
 	});
 
 	test('extractStage should reject an unsupported league before creating any output or request', async () => {

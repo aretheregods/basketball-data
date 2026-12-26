@@ -31,7 +31,7 @@ function measurement(league, overrides = {}) {
 }
 
 describe('league capability contract', () => {
-	it('covers exactly the nine supported leagues, once each', () => {
+	it('covers exactly the eight supported leagues, once each', () => {
 		const contracted = LEAGUE_CAPABILITY_CONTRACT.map((entry) => entry.league).sort();
 		const supported = SUPPORTED_LEAGUES.map((entry) => entry.code).sort();
 		assert.deepEqual(contracted, supported);
@@ -74,7 +74,7 @@ describe('league capability contract', () => {
 		const violations = verifyContract(LEAGUE_CAPABILITY_CONTRACT, measurements);
 		assert.ok(violations.some((entry) => entry.league === 'nba' && /full play-by-play/.test(entry.violation)));
 		// A league that only claims partial depth is unaffected by partial coverage.
-		assert.ok(!violations.some((entry) => entry.league === 'nbl'));
+		assert.ok(!violations.some((entry) => entry.league === 'wnba'));
 	});
 
 	it('flags a missing measurement and an empty catalog behind a real claim', () => {
@@ -94,7 +94,7 @@ describe('league capability contract', () => {
 		const measurements = LEAGUE_CAPABILITY_CONTRACT.map((claim) => measurement(claim.league));
 		const report = buildCapabilityReport(LEAGUE_CAPABILITY_CONTRACT, measurements, '2026-12-02');
 		assert.equal(report.contractHolds, true);
-		assert.equal(report.leagues.length, 9);
+		assert.equal(report.leagues.length, 8);
 		assert.equal(report.leagues[0].measured.usableSeasons, 2);
 		assert.equal(report.auditVersion, 'league-capability-contract-v1');
 	});
